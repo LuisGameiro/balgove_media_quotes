@@ -201,7 +201,7 @@ def test_backfill_rejects_unknown_source_id_before_estimate(
     assert "unknown --source-id: does-not-exist" in capsys.readouterr().err
 
 
-def test_backfill_accepts_explicit_tier4_source_id(tmp_path: Path, monkeypatch: Any) -> None:
+def test_backfill_accepts_explicit_non_usable_source_id(tmp_path: Path, monkeypatch: Any) -> None:
     _, calls = _spy_backfill_pipeline(tmp_path, monkeypatch)
     rc = app.main(
         [
@@ -223,11 +223,11 @@ def test_backfill_accepts_explicit_tier4_source_id(tmp_path: Path, monkeypatch: 
     assert all(call["source_mode"] == "fixtures" for call in calls)
 
 
-def test_backfill_without_ids_excludes_tier4_and_passes_resolved_ids(
+def test_backfill_without_ids_excludes_non_usable_and_passes_resolved_ids(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
     settings, calls = _spy_backfill_pipeline(tmp_path, monkeypatch)
-    expected = {row.source_id for row in _load_registry(settings) if row.tier < 4}
+    expected = {row.source_id for row in _load_registry(settings) if row.usable}
     rc = app.main(
         [
             "backfill",
@@ -244,7 +244,9 @@ def test_backfill_without_ids_excludes_tier4_and_passes_resolved_ids(
     assert len(calls) == 2
     assert all(call["source_ids"] == expected for call in calls)
     assert not any(
-        row.source_id in calls[0]["source_ids"] for row in _load_registry(settings) if row.tier == 4
+        row.source_id in calls[0]["source_ids"]
+        for row in _load_registry(settings)
+        if not row.usable
     )
 
 

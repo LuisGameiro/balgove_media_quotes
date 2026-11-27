@@ -12,6 +12,7 @@ from datetime import date
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import quote
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,7 +29,7 @@ GOLD_SET_VERSION: Final = "synthetic-v1"
 DEFAULT_TOPIC_ID: Final = "ukraine-war"
 
 # DEC-10 licence-limit policy — enforced by the renderer, never by the frozen schema.
-MAX_QUOTE_WORDS: Final = 30
+MAX_QUOTE_WORDS: Final = 60
 
 
 class Settings(BaseSettings):
@@ -46,6 +47,10 @@ class Settings(BaseSettings):
         else:
             super().__init__(_env_file=_env_file, **values)
 
+    # Compose and Python share these three values; DATABASE_URL is derived from them.
+    postgres_user: str = "news"
+    postgres_password: SecretStr = SecretStr("news")
+    postgres_db: str = "news"
     database_url: SecretStr = Field(
         default=SecretStr("postgresql+psycopg://news:news@127.0.0.1:5432/news")
     )
@@ -85,10 +90,10 @@ class Settings(BaseSettings):
     enable_tier1_schedules: bool = False
     enable_review_sla_sensor: bool = False
 
-    # Inference provider is selected by environment only. There is no CLI flag.
+    # Inference provider comes from the environment; --inference overrides it per run.
     # local keeps all runs offline; openrouter uses the OpenAI-compatible API.
     llm_provider: str = "local"
-    llm_model_snapshot: str = "unset"
+    llm_model_snapshot: str = ""
     prompt_version: str = "standalone-inference-v1"
     openrouter_api_key: SecretStr | None = None
     dashboard_password: SecretStr | None = None
@@ -101,7 +106,7 @@ class Settings(BaseSettings):
     # Optional workstreams: classify/translate quotes and AI-assisted review.
     translation_mode: str = "off"
     ai_judge_mode: str = "off"
-    ai_judge_model_snapshot: str = "unset"
+    ai_judge_model_snapshot: str = ""
     judge_prompt_version: str = "judge-v1"
     translation_prompt_version: str = "translation-v1"
     extraction_fallback: str = "off"  # off | static | rendered
@@ -113,10 +118,13 @@ class Settings(BaseSettings):
     # Live fetch policy (used by scripts/diagnostics/test_scraper.py and mq fetch).
     fetch_timeout_seconds: float = Field(default=10.0, gt=0)
     fetch_requests_per_second: float = Field(default=1.0, gt=0)
-    fetch_max_bytes: int = Field(default=5_000_000, gt=0)
+    fetch_max_bytes: int = Field(default=10_000_000, gt=0)
     fetch_max_connections: int = Field(default=10, gt=0)
     live_article_limit: int = Field(default=5, gt=0)
-    archive_article_limit: int = Field(default=500, gt=0)
+    archive_article_limit: int = Field(default=10000, gt=0)
+    # Archive backfill only: bounded parallel body fetches with a higher shared rate.
+    archive_requests_per_second: float = Field(default=5.0, gt=0)
+    archive_fetch_concurrency: int = Field(default=4, ge=1)
 
     # Neo4j derived graph projection (opt-in; Postgres remains system of record)
     sync_to_neo4j: bool = False
@@ -124,6 +132,20 @@ class Settings(BaseSettings):
     neo4j_user: str = "neo4j"
     neo4j_password: SecretStr | None = None
     neo4j_database: str = "neo4j"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_database_url(cls, values: object) -> object:
+        if not isinstance(values, dict) or values.get("database_url"):
+            return values
+        prepared = dict(values)
+        password = prepared.get("postgres_password", "news")
+        raw = password.get_secret_value() if isinstance(password, SecretStr) else str(password)
+        user = quote(str(prepared.get("postgres_user", "news")), safe="")
+        secret = quote(raw, safe="")
+        name = quote(str(prepared.get("postgres_db", "news")), safe="")
+        prepared["database_url"] = f"postgresql+psycopg://{user}:{secret}@127.0.0.1:5432/{name}"
+        return prepared
 
     @model_validator(mode="before")
     @classmethod
@@ -263,6 +285,16 @@ class Settings(BaseSettings):
     def quote_within_limits(self, quote_text: str) -> bool:
         """DEC-10 word-count gate; strict counting on Unicode whitespace."""
         return word_count(quote_text) <= self.max_quote_words
+
+    def offline_copy(self) -> Settings:
+        """A per-run copy with every live inference path disabled."""
+        return self.model_copy(
+            update={
+                "llm_provider": "local",
+                "translation_mode": "off",
+                "ai_judge_mode": "off",
+            }
+        )
 
 
 def unknown_setting_env_vars(environ: Mapping[str, str]) -> list[str]:

@@ -2,9 +2,9 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      # Local-development defaults only. Replace values in .env for shared deployments.
+      # Set the password in .env before the first `docker compose up`.
       POSTGRES_USER: ${POSTGRES_USER:-news}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-news}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-news}
     ports:
       - "127.0.0.1:5432:5432"
@@ -30,7 +30,7 @@ services:
     profiles: ["graph"]
     image: neo4j:5.26.33-community
     environment:
-      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-password123}
+      NEO4J_AUTH: ${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
     ports:
       - "127.0.0.1:7474:7474"
       - "127.0.0.1:7687:7687"

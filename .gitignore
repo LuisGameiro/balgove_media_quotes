@@ -27,6 +27,7 @@ Thumbs.db
 desktop.ini
 
 # Runtime artifacts
+var/backfill.yaml
 var/dagster/*
 !var/dagster/.gitkeep
 !var/dagster/dagster.yaml

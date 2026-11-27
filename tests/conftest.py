@@ -6,9 +6,11 @@ are declared in pyproject.toml and must be opted into explicitly.
 
 from __future__ import annotations
 
+import os
 import warnings
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _pytest.config import Config
@@ -17,6 +19,21 @@ from pydantic import SecretStr
 from media_quotes.config import Settings
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def integration_env(settings: Settings) -> dict[str, str]:
+    """Opt integration tests into the services the local .env has enabled."""
+    values: dict[str, str] = {}
+    if settings.persist_to_postgres:
+        values["MQ_TEST_DATABASE_URL"] = settings.database_url_value
+    if settings.sync_to_neo4j and settings.neo4j_password:
+        values["RUN_NEO4J_INTEGRATION"] = "1"
+        values["NEO4J_PASSWORD"] = settings.neo4j_password_value
+    return values
+
+
+for _key, _value in integration_env(Settings()).items():
+    os.environ.setdefault(_key, _value)
 
 
 def pytest_configure(config: Config) -> None:
@@ -42,12 +59,21 @@ def pytest_configure(config: Config) -> None:
 
 
 @pytest.fixture(autouse=True)
-def isolate_unit_test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """Isolate unit tests from host .env and ensure fail-closed offline defaults."""
+def isolate_unit_test_env(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[None]:
+    """Isolate unit tests from host .env; integration tests keep their service env."""
+    if "integration" in request.keywords:
+        yield
+        return
     monkeypatch.setenv("PERSIST_TO_POSTGRES", "false")
     monkeypatch.setenv("LLM_PROVIDER", "local")
+    monkeypatch.setenv("AI_JUDGE_MODE", "off")
     monkeypatch.setenv("SYNC_TO_NEO4J", "false")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
+    monkeypatch.delenv("MQ_TEST_DATABASE_URL", raising=False)
+    monkeypatch.delenv("RUN_NEO4J_INTEGRATION", raising=False)
     yield
 
 
@@ -87,6 +113,28 @@ def settings_for(tmp_path: Path, **overrides: object) -> Settings:
     }
     values.update(overrides)
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def enabled_sources_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Legacy tests that exercise Tier-2/3/4 routes can temporarily re-enable them."""
+    from media_quotes import registry, source_configs
+
+    real_file = source_configs.load_source_config_file
+
+    def patched_file(path: Path) -> Any:
+        config = real_file(path)
+        return config if config.enabled else config.model_copy(update={"enabled": True})
+
+    monkeypatch.setattr(source_configs, "load_source_config_file", patched_file)
+
+    real_csv = registry.load_sources_csv
+
+    def patched_csv(path: Path, *args: object, **kwargs: object) -> Any:
+        rows = real_csv(path, *args, **kwargs)  # type: ignore[arg-type]
+        return [row.model_copy(update={"enabled": True}) for row in rows]
+
+    monkeypatch.setattr(registry, "load_sources_csv", patched_csv)
 
 
 def llm_settings(**overrides: object) -> Settings:

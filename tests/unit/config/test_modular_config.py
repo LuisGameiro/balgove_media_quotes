@@ -6,7 +6,6 @@ import json
 import shutil
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 import pytest
 from scripts import test_scraper as scraper
@@ -24,7 +23,7 @@ from media_quotes.adapters import (
 from media_quotes.adapters import registry as adapter_registry
 from media_quotes.ai.llm import LocalStandInProvider
 from media_quotes.cli import main as cli_main
-from media_quotes.processing.curation import allowed_sections, assign_section, group_by_section
+from media_quotes.processing.curation import allowed_sections, assign_section
 from media_quotes.processing.digest import render_digest
 from media_quotes.processing.export import content_hash, quote_record
 from media_quotes.source_configs import (
@@ -61,6 +60,18 @@ def test_builtin_topic_packs_load_and_evaluate() -> None:
     assert ukraine.default_section == "other"
     assert ukraine.is_relevant("Air defence deliveries to Kyiv accelerated.", title="Ukraine war")
     assert not ukraine.is_relevant("Local bakery launches sourdough loaf.", title="Food review")
+    assert (
+        ukraine.infer_section_with_context(
+            "unprecedented sanctions pressure", "The leaders discussed talks and negotiations."
+        )
+        == "sanctions"
+    )
+    assert (
+        ukraine.infer_section_with_context(
+            "move forward steadily and boldly", "Tensions between the powers preceded talks."
+        )
+        == "other"
+    )
 
     ai_policy = packs["ai-policy"]
     assert "regulation" in ai_policy.section_ids()
@@ -268,7 +279,6 @@ def test_zero_code_extensibility_custom_topic_and_source_end_to_end(tmp_path: Pa
     )
     assert sec_id == "grid_storage"
     provider = LocalStandInProvider(topic_pack=loaded_pack)
-    grouped = group_by_section([record], topic_pack=loaded_pack)
     summary = provider.infer(
         section_id=sec_id,
         section_name="Grid storage & batteries",
@@ -276,7 +286,7 @@ def test_zero_code_extensibility_custom_topic_and_source_end_to_end(tmp_path: Pa
     )
     assert "Storage deployments" in summary
     digest_md = render_digest(
-        grouped[sec_id],
+        [record],
         report_date=date(2026, 11, 19),
         window_start=date(2026, 11, 13),
         window_end=date(2026, 11, 19),
@@ -304,25 +314,25 @@ def test_sync_sources_to_csv_and_modular_validation(tmp_path: Path) -> None:
     assert validate_data_dir(data) == []
 
     # Introduce drift between JSON and CSV -> validation catches it
-    guardian_path = data / "sources" / "guardian.json"
-    payload = json.loads(guardian_path.read_text(encoding="utf-8"))
+    reuters_path = data / "sources" / "reuters.json"
+    payload = json.loads(reuters_path.read_text(encoding="utf-8"))
     payload["enabled"] = False
-    guardian_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    reuters_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     drift_errors = validate_data_dir(data)
     assert any("differs from sources.csv" in err for err in drift_errors)
 
     # Introduce unknown topic_id on a route -> validation catches it
     payload["enabled"] = True
     payload["routes"][0]["topic_id"] = "nonexistent-topic"
-    guardian_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    reuters_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     topic_errors = validate_data_dir(data)
     assert any("unknown topic_id" in err for err in topic_errors)
 
 
 def test_adapter_plugin_registry_hooks() -> None:
     class CustomPluginAdapter(SourceAdapter):
-        def fetch(self, start: date, end: date) -> list[dict[str, Any]]:
-            return []
+        def fetch(self, article_ref: str) -> bytes:
+            return b""
 
     guardian_cfg = load_source_config("guardian", DATA_DIR / "sources")
     guardian_row = guardian_cfg.to_registry_row()

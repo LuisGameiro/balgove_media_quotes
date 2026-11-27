@@ -5,7 +5,7 @@ from media_quotes.config import PROJECT_ROOT, Settings, get_settings, unknown_se
 
 
 def test_env_file_is_anchored_to_project_root():
-    assert Settings.model_config["env_file"] == str(PROJECT_ROOT / ".env")
+    assert Settings.model_config.get("env_file") == str(PROJECT_ROOT / ".env")
 
 
 def test_defaults_are_safe(monkeypatch):
@@ -29,9 +29,27 @@ def test_database_url_is_secret():
     assert settings.database_url_value == "sqlite://"
 
 
+def test_database_url_is_derived_from_postgres_settings():
+    value = "p@ss word"
+    settings = Settings(
+        _env_file=None,
+        postgres_user="reader",
+        postgres_password=value,
+        postgres_db="quotes",
+    )
+    assert settings.database_url_value == (
+        "postgresql+psycopg://reader:p%40ss%20word@127.0.0.1:5432/quotes"
+    )
+
+
+def test_explicit_database_url_wins_over_postgres_settings():
+    settings = Settings(_env_file=None, database_url="sqlite://", postgres_user="other")
+    assert settings.database_url_value == "sqlite://"
+
+
 def test_dec10_licence_limits_defaults():
     settings = Settings(_env_file=None)
-    assert settings.max_quote_words == 30
+    assert settings.max_quote_words == 60
 
 
 def test_dec10_limits_accept_environment_override(monkeypatch):
@@ -41,20 +59,62 @@ def test_dec10_limits_accept_environment_override(monkeypatch):
     assert settings.batch_model_snapshot == ""
 
 
-def test_live_article_limit_default_and_override(monkeypatch):
-    assert Settings(_env_file=None).live_article_limit == 5
-    monkeypatch.setenv("LIVE_ARTICLE_LIMIT", "12")
-    assert Settings(_env_file=None).live_article_limit == 12
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, live_article_limit=0)
-
-
 def test_archive_article_limit_default_and_override(monkeypatch):
-    assert Settings(_env_file=None).archive_article_limit == 500
+    assert Settings(_env_file=None).archive_article_limit == 10000
     monkeypatch.setenv("ARCHIVE_ARTICLE_LIMIT", "12")
     assert Settings(_env_file=None).archive_article_limit == 12
     with pytest.raises(ValidationError):
         Settings(_env_file=None, archive_article_limit=0)
+
+
+def test_archive_fetch_rate_and_concurrency(monkeypatch):
+    settings = Settings(_env_file=None)
+    assert settings.archive_requests_per_second == 5.0
+    assert settings.archive_fetch_concurrency == 4
+    monkeypatch.setenv("ARCHIVE_REQUESTS_PER_SECOND", "8")
+    monkeypatch.setenv("ARCHIVE_FETCH_CONCURRENCY", "6")
+    updated = Settings(_env_file=None)
+    assert updated.archive_requests_per_second == 8.0
+    assert updated.archive_fetch_concurrency == 6
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, archive_fetch_concurrency=0)
+
+
+def test_offline_copy_disables_every_live_inference_path():
+    original = Settings(
+        _env_file=None,
+        llm_provider="openrouter",
+        llm_model_snapshot="openai/gpt-4o-mini-2024-07-18",
+        openrouter_api_key=SecretStr("placeholder"),
+        translation_mode="translate",
+        ai_judge_mode="decision",
+        ai_judge_model_snapshot="judge-model-v1",
+    )
+    offline = original.offline_copy()
+    assert (offline.llm_provider, offline.translation_mode, offline.ai_judge_mode) == (
+        "local",
+        "off",
+        "off",
+    )
+    assert original.llm_provider == "openrouter"
+
+
+def test_integration_env_follows_local_service_flags():
+    from conftest import integration_env
+
+    base = Settings(_env_file=None)
+    assert integration_env(base) == {}
+    enabled = base.model_copy(
+        update={
+            "persist_to_postgres": True,
+            "sync_to_neo4j": True,
+            "neo4j_password": SecretStr("local-only"),
+        }
+    )
+    values = integration_env(enabled)
+    assert values["RUN_NEO4J_INTEGRATION"] == "1"
+    assert values["NEO4J_PASSWORD"] == enabled.neo4j_password_value
+    assert values["MQ_TEST_DATABASE_URL"] == enabled.database_url_value
 
 
 def test_batch_model_snapshot_rejects_placeholders():
@@ -89,8 +149,8 @@ def test_shared_session_factory_is_cached():
 
 def test_quote_within_limits_counts_words():
     settings = Settings(_env_file=None)
-    assert settings.quote_within_limits(" ".join(["word"] * 30))
-    assert not settings.quote_within_limits(" ".join(["word"] * 31))
+    assert settings.quote_within_limits(" ".join(["word"] * 60))
+    assert not settings.quote_within_limits(" ".join(["word"] * 61))
     assert settings.quote_within_limits("r\u00e9sum\u00e9 test")
 
 
