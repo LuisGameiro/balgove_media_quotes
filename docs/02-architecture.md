@@ -1,5 +1,9 @@
 # 02 — Architecture
 
+This is the system map: where data comes from, which component owns each decision, and where the
+deterministic/model, registry/HTTP and canonical/scoped boundaries sit. The same pipeline is exposed
+by the CLI and by Dagster; Postgres is authoritative when persistence is enabled.
+
 ## Stack
 
 Python 3.12+, Pydantic v2 strict models, SQLAlchemy 2 Core with psycopg, httpx and trafilatura for
@@ -13,7 +17,7 @@ derived projection.
    `cli/run.py` calls it, then `pipeline.run_daily_pipeline`.
 2. The pipeline processes fixture references, cached blobs or articles collected in the same run.
    `mq run --live` and `mq backfill ... --execute --live` use official feeds and sitemaps first;
-   Bing News is an opt-in discovery fallback. `mq fetch --live` is a separate download step.
+   Third-party discovery is not used. `mq fetch --live` is a separate download step.
 3. Verification stages apply a deterministic pre-filter, then check exact span, metadata,
    attribution, first-hand evidence and policy flags.
 4. Curation assigns sections and removes duplicates; the rights guard applies word and attribution
@@ -22,7 +26,8 @@ derived projection.
 5. `_audit_report` builds the audit JSON and Markdown; `db/repository.py` persists rows when
    persistence is enabled.
 6. `cli/app.py` dispatches commands; `orchestration.py` exposes the same pipeline as a Dagster asset
-   with checks, schedules and a review sensor.
+   with checks, schedules and a review sensor. Its `archive_backfill` asset walks a selected date
+   range in 5-day batches, each delegating to the same `run_historical_backfill` service as the CLI.
 
 The topic gate and optional topic judge are built once per collection and reused for every article.
 Malformed feed XML and per-article failures are disclosed as gaps without aborting the run.
@@ -31,20 +36,26 @@ Malformed feed XML and per-article failures are disclosed as gaps without aborti
 
 - **Registry and rights.** `data/sources/*.json` is authoritative; `sources.csv` is a generated
   mirror. `registry.py` defines the T0 gate, and `src/media_quotes/ingestion/fetch.py` enforces it at the HTTP boundary.
-- **HTTP.** `src/media_quotes/ingestion/fetch.py` uses timeouts, connection limits, a 5 MB byte cap, HTTPS-only host allowlists
+- **HTTP.** `src/media_quotes/ingestion/fetch.py` uses timeouts, connection limits, a 10 MB byte cap, HTTPS-only host allowlists
   and DNS-validated IP pinning with the original Host and TLS SNI preserved. Redirects are rejected
   unless safe following is enabled. A shared token bucket spaces requests.
+- **Extraction.** Static HTML and PDF are the default. `EXTRACTION_FALLBACK=rendered` uses headless
+  Chromium for JS-heavy pages and needs the `render` group. Reuters backfill instead uses an opt-in
+  **headful** Playwright browser for its challenge; neither path changes the source gate. The browser
+  route is limited to approved Reuters URLs: Playwright re-resolves DNS after preflight, so it does
+  not provide the HTTP path's IP pinning.
 - **LLM.** `src/media_quotes/ai/llm_live.py` checks pinned snapshots, consults the decision cache, blocks obvious
   instruction overrides and rejects refusal or incomplete output. Live OpenRouter use requires
   Postgres. A failed section inference is disclosed in the digest with a fixed marker and an audit
   event; quotes and logs are kept.
 - **Database.** `db/engine.py` builds the engine; `db/repository.py` owns writes. Business rows use
-  idempotent upserts and audit events are append-only. Quote text and offsets are immutable.
+  idempotent upserts. Audit events are replaced per run ID on retry so reruns stay idempotent.
+  Quote text and offsets are immutable.
 - **Files.** `src/media_quotes/processing/export.py` uses atomic replace for JSONL, audit and digest artifacts.
 - **Artifact scoping.** Canonical daily paths belong to a complete `live_feed` run with no filter.
   Scoped runs write under `<artifact-root>/runs/<scope>/` and create no canonical digest manifest.
   Fixture replay keeps its own `fixtures/` tree.
-- **Provenance.** `fixture`, `live_feed`, `live_bing` and `manual_sample` travel with articles,
+- **Provenance.** `fixture`, `live_feed` and `manual_sample` travel with articles,
   quotes, exports, digests and review queues. Fixtures are never promoted to live evidence.
 - **Graph.** `graph/` projects verified quotes into Neo4j with idempotent MERGE statements. With
   `SYNC_TO_NEO4J=true` a projection failure raises and fails the Dagster asset; with sync disabled
@@ -74,40 +85,58 @@ load in `orchestration.py`.
 
 ## Background work and dashboard
 
-Dagster materialises `daily_quotes_digest` from 2026-10-01. Schedules and the review sensor are
-stopped by default; enabling them takes both the matching `ENABLE_*` flag and the explicit
-`-EnableSchedules` / `-EnableSensor` switch on `scripts/ops/enable_automation.ps1`. When enabled,
-scheduled runs request live sources; manual materialisations still use fixtures. `cadence_hours` is
-registry metadata, not scheduler configuration. See
-[05 — Command reference](05-command-reference.md#dagster-automation).
+The current checkout exposes live collection through both the CLI and Dagster:
+
+- `mq run --live`, `mq fetch --live` and live CLI backfills execute in the calling process.
+- `dagster dev` starts the webserver **and** daemon. Runs launched from the UI are submitted to the
+  daemon and can be inspected or terminated in **Runs**.
+- `dagster asset materialize` is an in-process execution path. It does not become daemon-managed
+  just because Dagster produced the run record.
+
+Closing the Dagster browser tab does not stop the daemon or its schedules. Closing a terminal tab
+does not reliably stop child processes or tasks launched by a background shell/agent service.
+Schedules and the review sensor default to stopped in code and `.env.example`, but a local `.env`
+can override the defaults and Dagster persists running/stopped state. Check **Automation** before
+starting the daemon.
+
+For a UI-managed shutdown, terminate active or queued runs, stop schedules/sensor in **Automation**,
+then press Ctrl+C in the `dagster dev` terminal. Direct CLI jobs must be interrupted in the terminal
+or task service that owns them. See [05d — Operations](05d-operations.md#process-lifecycle).
 
 The dashboard caches file reads, loads the latest audit once per render and executes only the
 selected tab. It shows run metrics, digests, logs, coverage, review flags, registry rows, a read-only
 JSONL quote browser and read-only Postgres counts. The Quotes tab loads the newest 500 governed
-records and never shows article bodies; callers can pass `limit=None` for all records. It uses an
-8-hour session TTL and a per-session lockout after five failed attempts for 15 minutes.
+records and never shows article bodies; callers can pass `limit=None` for all records. It uses a
+per-session lockout after five failed attempts for 15 minutes.
 
 ## Quality gate
 
-`make check` (or `scripts/ci/check.ps1`) runs data validation, format and lint checks,
-`mypy --strict src/`, pytest with an 85% branch-coverage floor, a package build and CLI smoke tests.
-The pytest run uses the default selection: the `integration` marker is deselected via `addopts` in
-`pyproject.toml`, so no live Postgres/feed is contacted. CI adds gitleaks and `uv lock --check`.
+`make check` (or `scripts/ci/check.ps1`) runs env-key, data, documentation and generated-requirements
+checks; format and lint checks; strict `mypy` and `basedpyright`; both synthetic gold-set evaluations;
+pytest with an 85% branch-coverage floor; a package build; and CLI smoke tests.
+The pytest run includes integration tests: they use local Postgres/Neo4j when the `.env` opts in
+and skip otherwise. CI adds gitleaks and `uv lock --check`.
 Tests inject HTTP transports and fake LLM clients; unit tests need no network. Use
-`mq preflight` to report optional-service readiness; it probes enabled services by default and
-`--no-probe` makes it config-only.
+`mq preflight` to report optional-service readiness: config analysis first, then Docker/Compose and
+service probes. OpenRouter is checked with a free `/models` request; `--llm-chat-probe` adds one tiny
+paid completion. `--no-probe` makes the whole report config-only. The runnable developer commands
+are in [05a — Basic run](05a-basic-run.md).
 
-`mq audit-quotes` is a paid shadow audit over `live_feed` blobs by default; `--source-id` limits it
+`mq audit quotes` is a paid shadow audit over `live_feed` blobs by default; `--source-id` limits it
 to one registered source. `mq audit`, `mq digest`,
-`mq export` and `mq restore-drill` accept `--provenance`; a reconstructed audit is labelled
+`mq export` and `mq maintenance restore-drill` accept `--provenance`; a reconstructed audit is labelled
 `reconstructed=true`. Gold sets carry provenance and support `blob://` references, and `mq eval
 --full` fails closed on fixture-only or unlabelled evidence.
 
 ## Known limits
 
-- No completed production backfill from 2026-10-01.
-- 28 sources are enabled for validation, but route approval is not runtime health. Reuters returned
-  HTTP 401 on 2026-11-24; several other routes are stale or partial.
+- A complete 57-day local backfill exists, but no production deployment has proved ongoing
+  completeness, rights sign-off or operational readiness.
+- Live collection is not yet Dagster-only: direct CLI paths and in-process materialization remain.
+- Only the 2 Tier-1 sources are enabled for collection; tiers 2–5 (26 of 28 sources) are disabled by
+  operator choice. Route approval is not runtime health. Reuters returned
+  HTTP 401 on 2026-11-24; several other routes are stale or partial. The dated-sitemap walk and
+  opt-in headful Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).
 - Obsolescence proposals need held-out human labels and a proven review SLA.
 - Licence territory is metadata only. PDF extraction is not validated across production routes.
 

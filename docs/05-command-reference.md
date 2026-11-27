@@ -1,97 +1,89 @@
 # 05 — Command reference
 
 The entry point is `mq` (or `python -m media_quotes`). Run `mq <command> --help` for exact flags.
+This page is an index; developers should follow the concern guides linked below.
 
 ## Commands
 
-| Command | Purpose |
+Commands expose only the flags they consume. Legacy spellings such as `validate`, `audit-quotes`,
+`audit-data`, `review`, `blob-prune`, `purge-fixtures`, `retention` and `restore-drill` still work
+through hidden aliases.
+
+| Command | Flags | Purpose |
+| --- | --- | --- |
+| `doctor` | none | Validate config, registry, schema and derived data; print T0 state and version manifest |
+| `preflight` | `--no-probe`, `--llm-chat-probe` | Report config readiness, then optionally probe Docker, services and OpenRouter |
+| `bootstrap` | `--allow-legacy-retag` | Apply `migrations/schema.sql` and sync the source registry; legacy provenance retagging is opt-in |
+| `run` | `--dry-run`, `--date`, `--topic`, `--run-id`, `--verbose`, `--from-blobs`, `--live`, `--tier`, `--inference` | Daily collection, verification, digest, audit and logs |
+| `fetch` | `--date`, `--topic`, `--source-id`, `--limit`, `--live` | Rights-gated feed discovery into blobs; plan unless `--live` |
+| `audit run` | `--date`, `--topic`, `--run-id`, `--out`, `--provenance` | Generate or read the deterministic T0/coverage report |
+| `audit quotes` | `--date`, `--topic`, `--limit`, `--max-cost`, `--execute`, `--provenance`, `--source-id` | Paid shadow audit of potentially missed quotes |
+| `audit data` | `--date`, `--topic`, `--limit`, `--max-cost`, `--execute`, `--apply`, `--provenance`, `--source-id` | Audit stored quote/speaker data; apply only validated speakers |
+| `logs` | `--run-id`, `--trace-id` | Inspect correlated structured logs |
+| `eval` | `--date`, `--gold-set`, `--split`, `--full` | Gold-set metrics; `--full` fails closed without held-out evidence |
+| `sources` | `--action`, `--tier`, `--rights-status`, `--source-id`, `--name`, `--homepage-url`, `--feed-url`, `--language`, `--country-region`, `--probe`, `--live`, `--max-cost`, `--topic` | List, add, sync, probe or backfill source configs |
+| `topics` | `--action`, `--topic`, `--name`, `--description` | List, show or scaffold topic packs |
+| `version` | none | Print the version manifest |
+| `backfill` | `--from`, `--to`, `--max-cost`, `--source-id`, `--execute`, `--from-blobs`, `--live`, `--retry-empty`, `--browser`, `--inference`, `--allow-paid`, `--max-calls`, `--dry-run`, `--topic` | Bounded historical replay over a date range |
+| `digest` | `--date`, `--topic`, `--out`, `--provenance` | Regenerate Markdown from a local quote store |
+| `export` | `--date`, `--topic`, `--out`, `--provenance`, `--from-db`, `--context`, `--max-tokens` | Write JSONL or a bounded context pack |
+| `dashboard` | none | Print Streamlit launch guidance; does not start Streamlit |
+| `dagster` | none | Print Dagster guidance; does not start Dagster |
+| `maintenance review` | `--action`, `--quote-id`, `--verdict`, `--reason-code`, `--provenance` | List, seed or decide obsolescence flags |
+| `maintenance prune` | `--tombstones`, `--execute`, `--dry-run`, `--ack-no-references` | Plan or execute tombstone-gated blob deletion |
+| `maintenance purge-fixtures` | `--execute`, `--dry-run` | Plan or execute irreversible fixture-row deletion |
+| `maintenance retention` | none | Print observed-month retention and lock-readiness plan |
+| `maintenance restore-drill` | `--date`, `--topic`, `--provenance`, `--reference` | Compare two derived exports |
+| `batch` | `--requests`, `--max-cost`, `--execute`, `--status`, `--apply` | OpenRouter batch plan, submit, status and apply |
+| `graph init` | none | Apply Neo4j constraints and indexes |
+| `graph status` | none | Check Neo4j connectivity and counts |
+| `graph sync` | `--date`, `--topic`, `--from-db` | Project local or Postgres quotes into Neo4j |
+| `graph lineage` | `--quote-id` | Show a quote's supersession chain |
+| `graph speaker` | `--name`, `--topic` | Show quotes by speaker over time |
+| `graph divergence` | `--section`, `--topic` | Show tier and regional distribution |
+| `graph context` | `--section`, `--max-tokens`, `--limit`, `--topic` | Generate a bounded GraphRAG context pack |
+## Basic data run
+
+The shortest path from a clean checkout to a report — offline, with no services required. Copy this
+block as-is from the repository root:
+
+```bash
+uv run python -m media_quotes doctor
+uv run python -m media_quotes preflight --no-probe
+uv run python -m media_quotes run --date 2026-11-23
+uv run python -m media_quotes audit --date 2026-11-23
+```
+
+| Concern | Guide |
 | --- | --- |
-| `doctor`, `validate` | Check config, registry, schema and derived data |
-| `preflight` | Report readiness of Postgres, Neo4j, LLM, dashboard, OTLP and Dagster |
-| `bootstrap` | Apply `migrations/schema.sql` and sync the source registry |
-| `run` | Daily pipeline, audit and logs (`--live`, `--from-blobs`, `--tier 1`) |
-| `fetch` | Rights-gated feed discovery into blobs; dry-run by default (`--live` downloads) |
-| `audit` | Generate or read the T0/coverage report; supports `--provenance` |
-| `audit-quotes` | Paid shadow audit of missed quotes; `--source-id` limits it to one source, `--execute` makes charged calls |
-| `logs` | Inspect structured logs by run id and trace id |
-| `eval` | Gold-set metrics; `--full` fails closed without human evidence |
-| `sources` | List registry rows; `add`, `sync-csv`, `probe`, `backfill` actions |
-| `topics` | List, show or scaffold topic packs |
-| `version` | Print the version manifest |
-| `backfill` | Bounded historical replay (`--from`, `--to`, `--max-cost`, `--live`, `--execute`) |
-| `digest` | Regenerate the Markdown digest from local records |
-| `export` | Write JSONL from local or Postgres records, or a bounded `--context` pack |
-| `dashboard` | Print dashboard launch guidance |
-| `dagster` | Print Dagster asset, partition and schedule guidance |
-| `review` | List or decide obsolescence review flags |
-| `blob-prune` | Prune old blobs; `--tombstones PATH` is required, `--execute` deletes |
-| `retention` | Print the retention and lock-readiness plan |
-| `restore-drill` | Compare two exports by quote id and content hash |
-| `batch` | OpenRouter batch dry-run, submit, status and apply |
-| `graph` | Derived Neo4j projection (`init`, `status`, `sync`, `lineage`, `speaker`, `divergence`, `context`) |
+| Basic run, exit codes, output paths | [05a — Basic run](05a-basic-run.md) |
+| Collection, sources, backfill, quote audit | [05b — Collection](05b-collection.md) |
+| Review, retention, restore, blobs, graph | [05c — Governance](05c-governance.md) |
+| Bootstrap, Dagster, dashboard, topics, version, batch | [05d — Operations](05d-operations.md) |
 
-## Shared behaviour
+For Dagster automation, see [05d — Operations](05d-operations.md#dagster-automation).
 
-`--date YYYY-MM-DD`, `--topic ID`, `--run-id ID`, `--out PATH`, `--verbose`, `--dry-run` and
-`--provenance` are accepted where relevant. `--offline` is a deprecated compatibility flag; every
-command is offline unless it is explicitly live.
+## Command behaviour
+
+Commands expose only the flags they consume; there is no global flag set. Every command is offline
+unless it is explicitly live; use `--inference offline` on `run` and `backfill` to force local
+inference.
 
 Exit codes: `0` pass, `1` validation or threshold failure, `2` partial success with disclosed gaps,
 `3` configuration or T0-gate error. Re-runs are idempotent.
 
 `run` replays fixtures by default. `--from-blobs` uses pages downloaded by `fetch`; `--live`
-collects from official feeds first, with Bing News as an opt-in fallback, and never uses fixtures.
+collects from official feeds only, never uses fixtures, and discloses days with no reachable feed.
 Canonical daily paths belong to a complete `live_feed` run with no filter; other runs write under
 `runs/<scope>/`. `backfill` is capped at 365 days, needs `--max-cost`, which is a flat
 estimated-cost ceiling, not a provider spend cap. There is no `--force`.
 
-## Common sequences
-
-```bash
-# Offline sanity
-uv run python -m media_quotes doctor
-uv run python -m media_quotes preflight --no-probe
-uv run python -m media_quotes run --date 2026-11-19
-uv run python -m media_quotes audit --date 2026-11-19
-uv run python -m media_quotes eval --gold-set synthetic-v1
-uv run python -m media_quotes review --action list
-
-# Per-source proof
-uv run python -m scripts.source_proof --offline
-uv run python -m scripts.source_proof --live --limit 5
-
-# Live fetch, then ingest
-uv run python -m media_quotes fetch --source-id guardian --live
-uv run python -m media_quotes run --date 2026-11-23 --from-blobs
-uv run python -m media_quotes run --date 2026-11-23 --live
-
-# Backfill: estimate, then execute
-uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50
-uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50 --execute
-
-# Admission probe (grants no rights)
-uv run python -m media_quotes sources --action probe --source-id bbc --live
-
-# Local Postgres: set PERSIST_TO_POSTGRES=true in .env first
-docker compose up -d --wait
-uv run python -m media_quotes bootstrap
-uv run python -m media_quotes run --date 2026-11-19
-
-# Derived Neo4j projection (Compose graph profile, or an external NEO4J_URI)
-uv sync --frozen --all-extras
-uv run python -m media_quotes graph init
-uv run python -m media_quotes graph sync --from-db
-uv run python -m media_quotes graph context --max-tokens 4000
-```
-
-### Dagster automation
-
-Schedules and the review sensor are stopped by default. Starting them takes two things: the matching
-flag in `.env` (`ENABLE_TIER1_SCHEDULES=true` and/or `ENABLE_REVIEW_SLA_SENSOR=true`), which sets
-their default status when definitions load, and the explicit switch on
-`scripts/ops/enable_automation.ps1` (`-EnableSchedules` and/or `-EnableSensor`), which starts the
-existing schedules and sensor. Flags alone start nothing. When enabled, the daily and Tier-1
-schedules request `source_mode=live`; a manual asset run still uses fixtures.
+`run` and `backfill` share `--inference offline|env`: `offline` forces local inference for that
+one run, `env` uses the configured provider (`run` defaults to `env`, `backfill` to `offline`).
+Paid backfill requires `--allow-paid --max-calls N`; the call meter is a hard stop, counts real
+provider calls (cache hits are refunded), writes the total to the manifest as `paid_calls`, and
+marks skipped days when the cap is reached. `--max-cost` remains an estimate only; for a real
+spend ceiling also set a limit on the OpenRouter key.
 
 ## Configuration
 
@@ -99,39 +91,40 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgresql+psycopg://news:news@127.0.0.1:5432/news` | Database connection |
+| `POSTGRES_USER`, `POSTGRES_DB` | `news` | Compose database identity |
+| `POSTGRES_PASSWORD` | empty; set in `.env` | Compose and Python share it; `DATABASE_URL` is derived from these three values |
 | `PERSIST_TO_POSTGRES` | `false` | Enable database writes |
-| `SYNC_TO_NEO4J` | `false` | Enable the derived graph projection |
+| `OTEL_ENABLED` | `false` | Emit traces to the Compose OTLP collector |
+| `SYNC_TO_NEO4J` | `false` | Enable the derived graph projection (needs `docker compose --profile graph up -d`) |
 | `NEO4J_URI` | `bolt://127.0.0.1:7687` | Neo4j Bolt URI |
 | `NEO4J_USER` | `neo4j` | Neo4j user |
-| `NEO4J_PASSWORD` | unset; required when `SYNC_TO_NEO4J=true` | Neo4j password; Compose falls back to `password123` |
+| `NEO4J_PASSWORD` | empty; required when `SYNC_TO_NEO4J=true` | Neo4j password |
 | `NEO4J_DATABASE` | `neo4j` | Target database |
 | `OUTPUT_DIR` | `var/output` | Shared generated-output root |
 | `ACTIVE_TOPIC` | `ukraine-war` | Active topic pack |
 | `LLM_PROVIDER` | `local` | `local` or `openrouter` |
-| `LLM_MODEL_SNAPSHOT` | `unset` | Pinned model; required for OpenRouter |
+| `LLM_MODEL_SNAPSHOT` | empty | Pinned model; required for OpenRouter |
 | `OPENROUTER_API_KEY` | empty | Required for live inference and batch work |
 | `TRANSLATION_MODE` | `off` | `off`, `detect_only`, `translate` |
 | `AI_JUDGE_MODE` | `off` | `off`, `shadow`, `advisory`, `decision` |
 | `DASHBOARD_PASSWORD` | empty | Required to view the dashboard |
 | `EXTRACTION_FALLBACK` | `off` | `off`, `static`, `rendered` (`rendered` needs `uv sync --group render`) |
 | `FETCH_*` | see `.env.example` | Timeout, rate, byte and connection limits |
+| `LIVE_ARTICLE_LIMIT` | `5` | Maximum articles fetched per source in a live run |
 | `ENABLE_TIER1_SCHEDULES` | `false` | Set default status to running for the daily and six-hour Tier-1 Dagster schedules |
 | `ENABLE_REVIEW_SLA_SENSOR` | `false` | Set default status to running for the obsolescence review SLA sensor |
 
-`REPORT_DATE` defaults to today, `BACKFILL_START` is 2026-10-01, and the report window is 14 days.
-Translation also needs route-level `translation_rights_confirmed=true`; Reuters and BBC do not have
-that approval. Never commit a real key.
+An explicit `DATABASE_URL` still overrides the derived one. Set `POSTGRES_PASSWORD` (and
+`NEO4J_PASSWORD` before enabling the graph) before the first `docker compose up`: the named volumes
+keep the credentials they were created with. `REPORT_DATE` defaults to today, `BACKFILL_START` is
+2026-10-01, and the report window is 14 days. Translation also needs route-level
+`translation_rights_confirmed=true`; Reuters and BBC do not have that approval. Never commit a real
+key.
 
 ## Scripts
 
-- `scripts/ci/check.ps1` — full quality gate; `make check` is the cross-platform entry point.
-- `scripts/ops/run_dagster.ps1` — starts the local Dagster UI with `DAGSTER_HOME` set.
-- `scripts/ops/enable_automation.ps1` — starts the existing schedules/sensor whose `ENABLE_*` flags are
-  true; pass `-EnableSchedules` and/or `-EnableSensor` explicitly.
-- `scripts/ops/blob_prune_scheduled.ps1` — operator-run prune with a required tombstone file.
-- `scripts/diagnostics/source_proof.py`, `scripts/diagnostics/test_scraper.py` — route evidence and
-  health probes. `scripts/source_proof.py` and `scripts/test_scraper.py` are compatibility shims.
-- `scripts/data/` — gold-fixture and topic-matrix generators.
+The canonical script inventory, flags, defaults and side effects live in
+[`scripts/README.md`](../scripts/README.md). It covers CI, operator workflows, focused diagnostics,
+generators, one-off migrations, deliverable packaging and machine setup.
 
 Remaining work is in [06 — What is left](06-whats-left.md).

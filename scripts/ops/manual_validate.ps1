@@ -15,10 +15,6 @@ Report date in YYYY-MM-DD format.
 .PARAMETER DryRun
 Plan only; do not write digest/export/log/audit artifacts.
 
-.PARAMETER OfflineMarker
-Pass the deprecated --offline flag for compatibility. Fixture replay is the
-default; --offline does not change the source mode.
-
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File .\scripts\ops\manual_validate.ps1 -Date 2026-11-19
 
@@ -30,9 +26,7 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$Date,
 
-    [switch]$DryRun,
-
-    [switch]$OfflineMarker
+    [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '../..')
@@ -55,10 +49,9 @@ function Invoke-Step {
 Invoke-Step 'validate' { & $Python -m media_quotes validate }
 Invoke-Step 'doctor'   { & $Python -m media_quotes doctor }
 
-$runArgs = @('-m', 'media_quotes', 'run', '--date', $Date)
+$runArgs = @('-m', 'media_quotes', 'run', '--date', $Date, '--inference', 'offline')
 if ($DryRun) { $runArgs += '--dry-run' }
-if ($OfflineMarker) { $runArgs += '--offline' }
-if ($DryRun -or $OfflineMarker) { $runArgs += '--verbose' }
+if ($DryRun) { $runArgs += '--verbose' }
 Invoke-Step 'run' -AllowedExitCodes @(0, 2) -Command { & $Python @runArgs }
 
 if (-not $DryRun) {

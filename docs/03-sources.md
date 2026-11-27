@@ -1,37 +1,109 @@
 # 03 — Sources and rights
 
+This is the rights and route-evidence sheet: which sources are registered, which are enabled, and
+what live access actually does. Approval and runtime health are separate facts.
+
 ## Registry authority
 
 `data/sources/*.json` holds the authoritative source definitions. `data/sources.csv` and
 `data/source_topic_routes.csv` are generated mirrors; `mq sources --action sync-csv` refreshes them
-and `mq bootstrap` syncs the configs into Postgres.
+and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
+`max_articles_per_day` are JSON-only settings for brute routes and are not mirrored to CSV.
 
-The registry has **28 sources**. All 28 record `rights_status=license_held` with a licence reference
-and are enabled for validation. The grant scope is operator-attested; this checkout cannot verify
-the legal grants. Reuters and BBC still mark translation rights as unconfirmed. All 29 route rows
-are approved, which is separate from runtime health. Counts and route health are a snapshot as of
+The registry has **28 sources**. All record `rights_status=license_held` with a licence reference,
+but only the two mandatory sources (Reuters and BBC, tier 1) are enabled; every other tier is
+disabled by operator choice. The grant scope is operator-attested; this checkout cannot verify the
+legal grants. Reuters and BBC still mark translation rights as unconfirmed. All 30 route rows are
+approved, which is separate from runtime health. Counts and route health are a snapshot as of
 2026-11-24; re-run the proof runner before relying on them.
 
-| Tier | Count | Role |
-| --- | --- | --- |
-| 1 | 2 | Mandatory Reuters and BBC baseline |
-| 2 | 10 | Additional authoritative outlets and discovery APIs |
-| 3 | 11 | National and regional outlets |
-| 4 | 5 | State-controlled perspective sources, claim-only |
+Tiers are **category labels**, not priority or cadence. The mapping is:
 
-Tier 1 declares a 6-hour cadence; tiers 2–4 declare 24 hours. `cadence_hours` is metadata, not a
-scheduler setting.
+| Tier | Count | Category |
+| --- | --- | --- |
+| 1 | 2 | Mandatories: Reuters, BBC |
+| 2 | 2 | English sitemap/other: Al Jazeera, Interfax-Ukraine |
+| 3 | 11 | English RSS-only outlets |
+| 4 | 3 | Non-English (French/Ukrainian) |
+| 5 | 10 | Non-usable: blocked, paywalled/partial, discovery-only or no-quotes |
+
+`cadence_hours` is independent metadata: tier 1 declares 6 hours, all other tiers 24. It is not a
+scheduler setting. Tier 5 groups every `availability_status` that cannot supply verified full text;
+Reuters stays tier 1 as a mandatory source despite its blocked route.
 
 ## Mandatory sources
 
-- **Reuters** — mandatory wire baseline. Enabled for validation, but its public sitemap returned
-  HTTP 401 on 2026-11-24. It remains a disclosed coverage gap until a licensed endpoint is supplied.
-- **BBC News** — mandatory public broadcaster baseline. RSS is used for discovery and the fetched
-  page for verification. The feed was reachable on the same date.
+- **Reuters** — mandatory wire baseline, enabled. There is **no daily discovery route** today: the
+  public `sitemap.xml` returned HTTP 401 and the route was removed, so `mq run --live` cannot collect
+  Reuters until a licensed feed is supplied. For **backfill only**, archive discovery walks the dated
+  HTML sitemap pages (`/sitemap/{ym}/{dd}/{part}/`, route `route-reuters-ukraine-brute`). A plain
+  HTTP client still gets the DataDome 401 challenge; `--browser` runs the walk and article fetches in
+  a real headful Chrome session so Reuters' own JavaScript clears it. The walk keeps
+  world/business/markets links, screens them by compiled topic keywords before the full gate, caps
+  matches at 100 per day, ends a day when a page adds no new URL, and retries one later part after a
+  blocked page. The browser profile is local at `var/output/private/reuters-browser`, is headful by
+  default (`headless=False`), injects no scripts and is never committed. Real Reuters quotes were
+  collected through this route in bounded runs; individual 401/404 pages remain disclosed gaps. The
+  separate `EXTRACTION_FALLBACK=rendered` path uses headless Chromium for JS-heavy articles and is
+  not the Reuters route.
+- **BBC News** — mandatory public broadcaster baseline, enabled. **Daily** discovery uses the RSS
+  feed (`route-bbc-ukraine-default`, priority 90); **backfill** uses the archive sitemap index
+  (`route-bbc-ukraine-archive-sitemap`, priority 100, backfill-only) so the lower-priority RSS route
+  stays the daily feed. Article text is fetched from the original publisher, not the feed, and
+  non-news sections are excluded before fetch. Both routes are approved, but translation rights are
+  unconfirmed.
 
 A full `live` or `archive` run fails closed when every expected mandatory source contributes zero
 quotes; missing coverage counts as zero. A tier or source filter that excludes the mandatory
 baseline is a scoped partial run, not a full run.
+
+## Collection strategy at a glance
+
+| Source | Daily (`mq run --live`) | Backfill (`mq backfill … --execute --live`) | Language |
+| --- | --- | --- | --- |
+| BBC | Official RSS feed, priority 90 | Archive sitemap index, priority 100, backfill-only | en; translation rights unconfirmed |
+| Reuters | No route — public sitemap 401, disclosed gap | Dated HTML sitemap walk with `--browser` | en; translation rights unconfirmed |
+| Other 26 sources | Disabled by operator choice; their registered RSS/sitemap routes can be enabled after rights review | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
+
+### Daily collection: RSS first
+
+A live run prefers each usable source's approved RSS/sitemap route. BBC is the working daily
+example: `feeds.bbci.co.uk/news/rss.xml` supplies discovery metadata, then the original article page
+is fetched under the T0 gate (HTTPS host allowlist, DNS pinning, rate limit, 10 MB cap) and parsed for
+verification. Live mode never falls back to fixtures or third-party discovery. Reuters currently
+has no approved daily feed, so its daily contribution is zero until a licensed endpoint is supplied;
+that gap is disclosed rather than hidden.
+
+### Backfill workarounds for the two mandatories
+
+- **BBC**: the archive sitemap index at `bbc.co.uk/sitemaps/https-index-uk-archive.xml` is
+  priority 100, lower than the RSS route, so daily discovery keeps using RSS while historical walks
+  can reach older articles. `skip_stale_sitemap_children` avoids walking children older than the
+  requested window.
+- **Reuters**: the dated HTML sitemap walk is backfill-only. It filters `/world/`, `/business/` and
+  `/markets/` paths, applies the compiled topic screen, caps at 100 matches per day, ends a day when
+  a page adds no new article URL, and retries one later part after a blocked page. Plain HTTP gets
+  the DataDome challenge, so add `--browser`; Playwright is in the `render` dependency group and if
+  installed with `uv pip install playwright`, use `uv run --no-sync` so `uv run` does not prune it.
+  Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_empty: true`); see
+  [05b — Collection](05b-collection.md#dagster-batch-backfill). Blocked pages stay in the manifest
+  as gaps; only source-wide discovery breakdowns fail a batch.
+
+### Other sources and languages
+
+The other 26 registered sources are **disabled by operator choice, not by a technical limitation**.
+Several already have live-verified routes (Guardian, DW, Al Jazeera, Kyiv Independent, Suspilne,
+Interfax-Ukraine, Anadolu, The Hindu, Yonhap, Global Times). To add one: set `enabled: true` and an
+approved route in `data/sources/<id>.json`, run `mq sources --action sync-csv` and `mq doctor`, probe
+with `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill
+before widening the range. Approval and runtime health are separate facts; a probe grants no rights.
+
+`language`, `requires_translation` and each route's `translation_rights_confirmed` carry the
+language policy. `TRANSLATION_MODE` is `off`, `detect_only` or `translate`; `translate` requires a
+pinned `LLM_PROVIDER`/`LLM_MODEL_SNAPSHOT`. The original quote text is preserved verbatim and any
+English rendering is stored in a separate field. Models may suggest translations but never choose
+quotes, verify them or bypass the source gate. Translation is a separate right: Reuters and BBC do
+not confirm it, and non-English sources need that sign-off before English output is published.
 
 ## T0 rights gate
 
@@ -43,9 +115,10 @@ T0 is an implementation gate, not a clause in the brief. A source is usable only
 - `access_mode` is `licensed_database`, `official_api` or `public_rss_permitted`;
 - `discovery_method` is enumerable and is not `web`.
 
-The schema also requires state-controlled and tier-4 sources to be `claim_only`. Quote publication
-then depends on verification and rights limits. A blocked fetch raises a configuration/T0 error; a
-source with no articles produces a coverage gap.
+The schema also requires state-controlled sources to be `claim_only`; the old tier-4 claim-only rule
+was removed when tiers became category labels. Quote publication then depends on verification and
+rights limits. A blocked fetch raises a configuration/T0 error; a source with no articles produces a
+coverage gap.
 
 ## Routes and live access
 
@@ -53,8 +126,8 @@ The proof runner tested official public feeds and up to five articles per source
 found 11 live-verified sources, 10 live-partial sources and seven fixture fallbacks; 19 sources
 yielded quotes from live or fixture content. Live-verified sources were BBC, Guardian, DW, Al
 Jazeera, Kyiv Independent, Suspilne, Interfax-Ukraine, Anadolu, The Hindu, Yonhap and Global Times.
-A Tier-1 canary collected two BBC `live_feed` quotes while Reuters returned HTTP 401. This is
-point-in-time evidence, not proof of completeness.
+A mandatory-source canary collected two BBC `live_feed` quotes while Reuters returned HTTP 401.
+This is point-in-time evidence, not proof of completeness.
 
 Known blockers include Reuters and AP HTTP 401, Bloomberg with no public feed, FT/Economist/NYT
 paywalls or 403, Kyodo 404, RT timeout, Xinhua's stale HTTP-only feed, GDELT being discovery-only,
@@ -62,20 +135,18 @@ and Guardian API lacking a key. Some sources yield no verifiable quotes in sampl
 proof report is written under `var/output/proof/`.
 
 Live discovery in `mq run --live` and `mq backfill ... --execute --live` prefers each usable source's
-official feed or sitemap. Bing News is an opt-in discovery fallback; live mode never falls back to
-fixtures. The validator probes registered feed URLs and classifies XML, JSON and HTML separately.
-Redirects are rejected unless safe following is enabled.
-Archive and live fetches validate DNS and pin the connection to the validated address while keeping
-the original Host and TLS SNI.
-
-Translation is a separate right. Reuters and BBC have `translation_rights_confirmed=false`, so
-non-English output must preserve the original and use only the pinned translation boundary after
-route approval.
+official feed or sitemap; see [Collection strategy](#collection-strategy-at-a-glance) for the BBC and
+Reuters split between daily and backfill routes. Per-page 401/404s are disclosed as gaps rather than
+fatal errors. The validator probes registered feed URLs and classifies XML, JSON and HTML separately.
+Redirects are rejected unless safe following is enabled. Archive and live fetches validate DNS and
+pin the connection to the validated address while keeping the original Host and TLS SNI. Translation
+policy is described in [Other sources and languages](#other-sources-and-languages).
 
 ## Claim-only material
 
-The five tier-4 outlets are claim-only perspective sources. Anadolu is tier 3 and also
-state-controlled, so it is claim-only too. Their material may be shown only as attributed
+Six state-controlled outlets are claim-only perspective sources: Anadolu, RT, TASS, RIA Novosti,
+Xinhua and Global Times. Their `claim_only` flag is independent of the new tier categories — Anadolu
+and TASS/Xinhua/Global Times are tier 3, RIA is tier 5. Their material may be shown only as attributed
 perspective, never as an established fact. Source type, country, language and claim-only flags travel
 with every quote.
 

@@ -1,40 +1,44 @@
 # Media Quotes Collection System
 
 A rights-gated Python CLI that collects quotes from registered news sources, verifies them with
-deterministic rules, and writes a daily Markdown digest, a strict JSONL export, an audit report
-and correlated logs.
+deterministic rules, and writes a daily Markdown digest, a strict JSONL export, an audit report and
+correlated logs.
 
-Offline fixture replay is the default. Live fetching, Postgres writes and paid model calls are
-explicit opt-ins. The original assignment is in [`docs/Test_News.md`](docs/Test_News.md) and is
-immutable. Start with the [documentation index](docs/README.md).
+This repository is a take-home assignment. The brief is preserved verbatim in
+[`docs/Test_News.md`](docs/Test_News.md) and is never edited;
+[`docs/01-requirements.md`](docs/01-requirements.md) traces each requirement to the implementation.
+The design stance is conservative: deterministic code decides what counts as a quote and where it
+goes, while models only write section summaries and advisory suggestions. Live fetching, Postgres
+writes and paid model calls are explicit opt-ins, so a clean checkout produces a complete,
+repeatable report offline.
 
 ## Quick start
 
 You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs
-Python 3.12 for you. Docker is only needed for Postgres — start Docker Desktop before the optional
-Postgres commands.
+Python 3.12 for you. Docker runs the local Postgres, OTLP collector and optional Neo4j; start
+Docker Desktop before the service-backed commands.
 
 ```bash
 uv python install 3.12
 git clone https://github.com/LuisGameiro/balgove_media_quotes.git balgoveinnovations
 cd balgoveinnovations
 cp .env.example .env          # Windows: Copy-Item .env.example .env
+# Edit .env and set POSTGRES_PASSWORD before running Docker Compose.
 uv sync --frozen --all-extras
 uv run python -m media_quotes doctor
 uv run python -m media_quotes preflight
 uv run python -m media_quotes run --date 2026-11-23
+uv run python -m media_quotes audit --date 2026-11-23
 ```
 
 `mq` and `python -m media_quotes` are the same entry point; both forms work everywhere in these docs.
-Copy only the command, not a pasted `PS C:\...>` prompt: PowerShell reads `PS` as `Get-Process` and
-the rest as arguments. Run the commands from the repository root.
+Copy only the command, not a pasted `PS C:\...>` prompt: PowerShell reads `PS` as `Get-Process` and the rest as arguments. Run the commands from the repository root.
 
-`mq preflight` reports whether Postgres, Neo4j, OpenRouter, the dashboard password, OTLP and
-Dagster are ready. It probes enabled services by default; add `--no-probe` for a config-only report.
-It makes no paid calls. See [05 — Command reference](docs/05-command-reference.md).
-
-Set `DASHBOARD_PASSWORD` in `.env` before starting the dashboard. Exit code `2` from `mq run`
-means disclosed coverage gaps, not a crash. Everything is written under `var/output/`.
+`mq preflight` prints a config analysis first, then probes Docker/Compose, enabled services and
+OpenRouter. It makes no paid calls unless you add `--llm-chat-probe`; use `--no-probe` for a
+config-only report. Set `DASHBOARD_PASSWORD` in `.env` before starting the dashboard. Exit code `2`
+from `mq run` means disclosed coverage gaps, not a crash. By default everything is written under
+`var/output/`, and `OUTPUT_DIR` moves that root.
 
 ## What a run produces
 
@@ -46,8 +50,26 @@ means disclosed coverage gaps, not a crash. Everything is written under `var/out
 | Logs | `var/output/logs/<run-id>.jsonl` | `var/output/logs/<run-id>.jsonl` |
 | Raw pages | `data/fixtures/` (read-only) | `var/output/raw/<source-id>/<sha>.html` |
 
-Scoped runs (`--tier`, `--source-id`, `--from-blobs`, `live_bing`, `manual_sample`) write under
-`var/output/*/runs/<scope>/` instead of the canonical paths.
+Scoped runs (`--tier`, `--from-blobs`, `live_feed`, `manual_sample`) write under
+`var/output/*/runs/<scope>/` instead of the canonical paths. Per-source selection is a `backfill` or
+`fetch` flag, not a `run` flag.
+
+## Design decisions at a glance
+
+- **Deterministic core.** Discovery, topic relevance, extraction, exact-span verification, section
+  assignment and deduplication are rules, not prompts. See [02 — Architecture](docs/02-architecture.md).
+- **Rights before retrieval.** All 28 registered sources carry a licence reference, but only the
+  two mandatory Tier-1 sources are enabled; tiers 2–5 are disabled by operator choice. The T0 gate runs at the HTTP boundary. See [03 — Sources and rights](docs/03-sources.md).
+- **Provenance travels with the data.** `fixture`, `live_feed` and `manual_sample` tag
+  articles, quotes, exports, digests and review queues; fixtures are never promoted to live evidence.
+- **Auditable by construction.** Content hashes, character offsets, audit events replaced per run on
+  retry, strict JSONL and the consolidated `migrations/schema.sql` make each quote traceable to a
+  page and a rule.
+- **Canonical versus scoped.** A complete, unfiltered `live_feed` run owns the daily paths; partial
+  runs are tagged and filed under `runs/<scope>/` so they cannot masquerade as a full run.
+- **Safe defaults.** Fixture replay, local inference, no database writes and no paid calls unless
+  explicitly requested. Schedules and the review sensor are off by default in code; local
+  environment values or persisted Dagster state can override that.
 
 ## Modes
 
@@ -59,9 +81,7 @@ Scoped runs (`--tier`, `--source-id`, `--from-blobs`, `live_bing`, `manual_sampl
 | Backfill | `mq backfill ... --execute --live` | registered archives | optional |
 | Persistent | set `PERSIST_TO_POSTGRES=true` | as above | Postgres |
 
-Live mode never falls back to fixtures. Each article, quote, export and digest carries its
-acquisition provenance (`fixture`, `live_feed`, `live_bing`, `manual_sample`). See
-[Sources and rights](docs/03-sources.md).
+Live mode never falls back to fixtures. See [Sources and rights](docs/03-sources.md).
 
 ## Common tasks
 
@@ -70,34 +90,57 @@ acquisition provenance (`fixture`, `live_feed`, `live_bing`, `manual_sample`). S
 uv run streamlit run src/media_quotes/dashboard.py --server.address 127.0.0.1
 
 # Postgres (optional)
+# Set POSTGRES_PASSWORD in .env first; set NEO4J_PASSWORD too when using the graph profile.
 docker compose up -d --wait
 uv run python -m media_quotes bootstrap
 uv run python -m media_quotes run --date 2026-11-23 --live
 
 # Live fetch, then ingest the downloaded pages
-uv run python -m media_quotes fetch --source-id guardian --live
+uv run python -m media_quotes fetch --source-id bbc --live
 uv run python -m media_quotes run --date 2026-11-23 --from-blobs
 
-# Backfill an estimated range, then execute it
+# Backfill an estimated range, then execute a real archive backfill
 uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50
-uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50 --execute
+uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50 --execute --live
 
 # Registry and topics
 uv run python -m media_quotes sources --action list
 uv run python -m media_quotes topics --action list
 
-# Dagster
-uv sync --frozen --all-extras
-uv run dagster dev -m media_quotes.orchestration
+## Dagster and live collection
+
+Live collection currently has two launch paths: direct CLI commands and Dagster. The CLI path runs
+in the calling process, and `dagster asset materialize` also executes in-process. Closing a
+terminal tab or the Dagster browser UI is therefore not a reliable way to stop that work.
+
+For centralized run history, concurrency and cancellation, start the local UI and daemon:
+
+```powershell
+.\scripts\ops\run_dagster.ps1
 ```
 
-`--max-cost` checks a flat local estimate; it does not cap provider spend. Dagster schedules and
-the review sensor are stopped by default; set `ENABLE_TIER1_SCHEDULES=true` and
-`ENABLE_REVIEW_SLA_SENSOR=true` in `.env`, then start the existing ones with
-`scripts/ops/enable_automation.ps1 -EnableSchedules -EnableSensor`. The switches are required:
-without them the script starts nothing.
+Then materialize `daily_quotes_digest` or `archive_backfill` from **Assets** in the UI. UI launches
+are submitted to the Dagster daemon; **Runs** is the control surface for logs and termination.
 
-## Model-backed summaries
+`var/backfill.yaml` is a gitignored local file and may differ from documentation examples. Keep
+`execute: false` for a network-free plan and set it to `true` only for an intentional run. The
+config needs `max_cost`, a `start`/`end` range and a `source_ids` list; `retry_empty: true` re-enters
+days recorded as empty and `browser: true` enables the Reuters headful session. See
+[05b — Collection](docs/05b-collection.md#dagster-batch-backfill) for the full YAML and caveats.
+
+Without `--live`, `--execute` only replays local fixture/blob pages; registered archives need
+`--live`. `--max-cost` checks a flat local estimate; it does not cap provider spend.
+
+Schedules and the review sensor default to stopped in code and `.env.example`. A local `.env` can
+override those defaults, and Dagster persists running/stopped state, so check **Automation** before
+starting the daemon. Follow [Dagster automation](docs/05d-operations.md#dagster-automation) to start
+existing automation explicitly; `enable_automation.ps1` does not read `.env` for you.
+
+Live collection is not yet Dagster-only: direct CLI live commands and in-process materialization
+remain available. The migration to a UI-only live control plane is tracked in
+[06 — What is left](docs/06-whats-left.md).
+
+## Live model (optional)
 
 Keep `LLM_PROVIDER=local` for deterministic, free summaries. Live inference needs a pinned model,
 a key and Postgres caching:
@@ -109,32 +152,38 @@ OPENROUTER_API_KEY=your-key
 PERSIST_TO_POSTGRES=true
 ```
 
-The model only writes section summaries. It does not choose quotes, verify them or bypass the
-source gate.
+Models can write section summaries and optional translation, judge or obsolescence suggestions.
+They never choose quotes, verify them or bypass the source gate. See
+[Configuration](docs/05-command-reference.md#configuration) for every setting.
 
-## Quality gate
+## Status, honestly
 
-Windows (PowerShell):
+- Only Reuters and BBC are enabled (2 of 28 registered sources); tiers 2–5 are disabled by choice,
+  not by a technical limitation. Daily discovery uses BBC's RSS feed; Reuters has no daily feed.
+- A plain HTTP client still gets HTTP 401 from Reuters behind DataDome. The opt-in `--browser`
+  route runs a real headful Chrome session and collected real Reuters quotes in bounded backfills;
+  blocked pages remain disclosed gaps. BBC backfill uses its archive sitemap index.
+- A 57-day local BBC + Reuters backfill (2026-10-01 through 2026-11-26) completed with 1,200
+  quotes, 429 gaps and no fatal discovery issues. This is point-in-time workspace evidence, not
+  proof of production completeness or legal sign-off.
+- Live collection is not yet Dagster-only. Direct CLI live commands and in-process
+  `dagster asset materialize` remain available; the UI/daemon path is the preferred control plane.
+- The full-window run exposed a Chrome profile lock when a separate metered run overlapped it.
+  Do not overlap browser-backed backfills using the same Reuters profile.
+- Default inference is a labelled deterministic stand-in, not a frontier model.
+- Evidence includes real Reuters `live_feed` quotes, the 57-day local backfill and a 2026-11-24
+  Tier-1 canary with BBC. These prove the collection paths work, not that completeness targets
+  are met.
+- Translation to English is a separate right and is not confirmed for Reuters or BBC.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\ci\check.ps1
-```
+Open work is in [06 — What is left](docs/06-whats-left.md); rationale is in
+[07 — Decision log](docs/07-decision-log.md).
 
-macOS/Linux (or Git Bash on Windows):
+## Documentation tour
 
-```bash
-make check
-```
-
-The gate runs format and lint checks, strict typing, tests with an 85% branch-coverage floor, a
-package build and CLI smoke checks. CI also checks the lockfile and scans for secrets.
-
-## Read next
-
-- [Requirements and current status](docs/01-requirements.md)
-- [Architecture](docs/02-architecture.md)
-- [Sources and rights](docs/03-sources.md)
-- [Repository structure](docs/04-repository-structure.md)
-- [Command reference](docs/05-command-reference.md)
-- [What is left](docs/06-whats-left.md)
-- [Decision log](docs/07-decision-log.md)
+Start at [the developer documentation](docs/README.md), then read
+[01 — Requirements](docs/01-requirements.md), [02 — Architecture](docs/02-architecture.md) and
+[03 — Sources](docs/03-sources.md). The [command reference](docs/05-command-reference.md) links to
+four concern guides — [basic run](docs/05a-basic-run.md), [collection](docs/05b-collection.md),
+[governance](docs/05c-governance.md) and [operations](docs/05d-operations.md). Use
+[04 — Repository structure](docs/04-repository-structure.md) when looking for a file.

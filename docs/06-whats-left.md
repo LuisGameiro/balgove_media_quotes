@@ -7,33 +7,87 @@ a checklist to maintain.
 
 ### FR-2.2 — daily source checks
 
-- Enable the daily and six-hour Tier-1 Dagster schedules in the target environment (flag plus
-  `-EnableSchedules` switch; deployment still pending). See
-  [Dagster automation](05-command-reference.md#dagster-automation).
+- Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
+  export the process flags and use `-EnableSchedules` or start them in the UI; check persisted
+  state first. See [Dagster automation](05d-operations.md#dagster-automation).
 - Prove Reuters and BBC are checked on every required day; record failures as coverage gaps.
-- Supply a working licensed Reuters endpoint and clear its HTTP 401 gap.
+- Reuters archive backfill walks the dated HTML sitemap pages only (2026-11-26), with a compiled
+  keyword prefilter, one retry after a blocked page and a 100-article daily cap. The opt-in headful
+  Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
+  some article pages intermittently and the strict topic gate rejects many fetched articles. Supply
+  a licensed Reuters endpoint or authorised samples for fully reliable coverage.
 - Clear AP's 401; provide a Guardian API key and licensed NYT full-text route.
+- Enable additional sources after rights review: several have live-verified RSS/sitemap routes but are
+  disabled by operator choice. Probe, canary and widen one at a time; see
+  [Other sources and languages](03-sources.md#other-sources-and-languages).
+- Open possibility: collect non-English sources (fr, uk, ru) with original text preserved verbatim
+  and English in a separate field. Translation rights need sign-off per route; `TRANSLATION_MODE`
+  must stay behind the pinned provider/model boundary, and models never choose or verify quotes.
 - Fix RT timeout and Xinhua's stale HTTP-only feed; improve TASS/RIA quote yield.
 - Keep GDELT discovery-only and Bloomberg/FT/Economist explicitly partial without full-text routes.
-- Replace synthetic completeness evidence with measured real-source recall.
+- Approved `live-feed-v3` (32 real articles across ten sources, 46 human-approved labels, seven
+  non-relevant controls and six held-out test articles). Topic rule 1.3.0 now accepts all 25
+  relevant articles and rejects all seven controls. Governance still fails `article_recall`
+  (`0.88`): three relevant articles have no approved quote labels. Review those labels or the
+  metric denominator, and review the breadth of the new `talks`/`ai` rule terms; see
+  [the review record](../data/gold_set/live-feed-v3-review.md). Blob replay does not enable
+  disabled sources or grant collection rights.
 
 ### FR-2.3 — live collection and backfill
 
-- Execute and audit the initial live backfill from 2026-10-01.
-- Confirm estimates stay within ±20% of actual spend across three real runs.
-- Confirm zero duplicate billed calls and at least 60% cache hits on a repeat backfill.
+- Review and sign off the completed 57-day both-source backfill: 1,200 quotes across all days,
+  429 gaps and zero fatal discovery issues; see
+  `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`.
+- Calibrate the estimate against real cache reuse: three identical metered runs printed 16 billed
+  calls but actually made 2, 1 and 0; ±20% is not met.
+- Confirm zero duplicate billed calls with a direct metric; current evidence is indirect (paid calls
+  fell 2 → 1 → 0 on identical repeats).
+- Cache-hit target is met for inference decisions (run 3: 0 paid calls against 16 estimated); add an
+  explicit cache-hit metric if blob-cache reuse must also be proven.
 - Obtain human first-hand sign-off for every newly scaffolded source.
+
+### FR-2.3b — Dagster-only live control plane
+
+The current checkout still allows live collection from direct CLI commands and in-process
+`dagster asset materialize` runs. The intended end state is UI/daemon-managed live acquisition,
+while offline fixture/blob runs remain available from the CLI.
+
+- Add Dagster assets/jobs for manual source fetch and live admission probes; daily collection and
+  archive backfill already have assets.
+- Guard `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions so they fail
+  with guidance instead of starting unsupervised work.
+- Tag all collection jobs with one shared concurrency limit so daily runs, fetches and backfills
+  cannot overlap across launchers.
+- Show effective schedule/sensor state before daemon startup: code defaults, process flags, local
+  `.env` values and Dagster's persisted state can disagree.
+- Preserve paid backfill controls in Dagster config (`allow_paid` and `max_calls`) before removing
+  the CLI live path.
+- Add cooperative cancellation and bounded browser shutdown. The 2026-11-27 full-window run hit a
+  Chrome profile lock when a separate metered run overlapped it.
+- Record the real Dagster run ID in manifests and fetch/probe metadata for UI-to-artifact tracing.
+- Document and rehearse the shutdown order: terminate runs, stop schedules/sensor, then stop the
+  daemon terminal. Closing the browser UI is not a shutdown action.
 
 ### FR-2.4 — digest fidelity
 
-- Enable the review SLA sensor (flag plus `-EnableSensor` switch;
-  [how](05-command-reference.md#dagster-automation)) and prove the 24-hour SLA.
-- Obtain held-out human obsolete labels and confirm precision of at least 0.90.
-- Calibrate judge agreement before using production thresholds.
+- Enable the review SLA sensor deliberately (export the process flag and use `-EnableSensor`, or
+  start it in the UI; [how](05d-operations.md#dagster-automation)) and prove the 24-hour SLA.
+- Expand the three confirmed obsolete labels into a larger held-out set; current precision is 1.0
+  but the sample is too small.
+- Keep judge calibration under review: `nvidia/nemotron-3.5-lightning:free` with the task-specific
+  relevance rubric currently scores kappa 1.0 on 12 labels with zero escalations. Revalidate on the
+  expanded gold set without lowering the 0.70 threshold.
+- Attribution, section and speaker extraction now pass the approved gold-set checks: quote/span/
+  metadata accuracy 1.0, section accuracy 0.9524 and speaker accuracy 0.9048. Preserve these
+  regressions as tests and recheck on the expanded candidate.
 
 ### OUT-3 and Q-4 — dashboard and quality
 
 - Deploy the dashboard with its password secret and confirm MD, logs and coverage render.
+- Infer the dashboard mode label from the selected audit provenance rather than Postgres alone.
+- Capture `quote_html` for text-only live extraction, or document the remaining formatting gap.
+- Confirm whether pending obsolescence proposals should persist with `is_obsolete=false` before
+  human sign-off.
 - Measure cleaning, relevance and metadata accuracy on real mandatory-source articles.
 - Run a live load test with no transaction over 60 seconds.
 - Check cold-partition detachment, tombstone hashes and a quarterly restore drill.
@@ -41,11 +95,17 @@ a checklist to maintain.
 ### Production operations
 
 - Rehearse a production backup/restore: apply `migrations/schema.sql` with `mq bootstrap` to a
-  restored database, then run `mq restore-drill --provenance live_feed`. There is no downgrade
-  migration.
+  restored database, then run `mq maintenance restore-drill --provenance live_feed`. Use
+  `--allow-legacy-retag` only when the restored database still contains `live_bing` rows. There is no
+  downgrade migration.
 - Provision the production OTLP collector from `docker-compose.yml` (`otel-collector` service) and
-  set `OTEL_ENABLED=true` with `OTEL_EXPORTER_OTLP_ENDPOINT`.
-- Register scheduled tombstone-gated `mq blob-prune --tombstones PATH --execute` runs using
+  set `OTEL_ENABLED=true` with `OTEL_EXPORTER_OTLP_ENDPOINT`; add a durable exporter before treating
+  traces as production evidence.
+- Replace local Dagster SQLite storage with Postgres-backed storage and run `dagster-daemon` for
+  schedules and the sensor.
+- Add distributed locking or move backfill manifests to Postgres before allowing multiple hosts.
+- Standardise browser setup on the locked `render` dependency group.
+- Register scheduled tombstone-gated `mq maintenance prune --tombstones PATH --execute` runs using
   `scripts/ops/blob_prune_scheduled.ps1` (helper added; scheduler registration pending).
 
 ## Completed
@@ -58,11 +118,28 @@ a checklist to maintain.
 - Automated admission probing for robots/terms and route reachability; probes grant no rights.
 - Same-speaker obsolescence proposals with queue merging and atomic persistence.
 - Read-only quote/article browsing in the dashboard, plus a configured Git remote.
-- PDF extraction and a 5 MB fetch cap, with fail-closed metadata checks.
+- PDF extraction and a 10 MB fetch cap, with fail-closed metadata checks.
 - Consolidated `migrations/schema.sql`; live rows preserved and `audit_events` partitioned.
 - Scoped artifacts, canonical-path rules and provenance tags on stored records.
+- Reuters dated-sitemap walk and opt-in headful Playwright browser route, with per-day gaps.
 - Fail-closed mandatory-source coverage, backfill scope checks and PDF metadata checks.
 - Pinned model snapshots, decision caching, redacted logs and gold-set evaluation.
-- Dashboard session TTL, per-session lockout and observed-month retention plans.
+- Clause-bounded speaker attribution, speaker-preserving database exports and immutable article blob
+  references on re-ingest.
+- Browser URL validation, byte caps, pacing and bounded caller timeouts; concurrent backfill issue
+  merging; distinct same-day Tier-1 run IDs; canonical unfiltered archive scope; graph-purge partial
+  failure reporting.
+- Fixture evaluation anchored to labelled gold-set dates; both synthetic sets run in the quality gate.
+- Bidirectional environment checks, generated-requirements freshness, safe brute-discovery defaults
+  and removal of the deprecated no-op `--offline` CLI flag.
+- Canonical nested `audit` and `maintenance` commands, exact per-command flags and hidden legacy
+  aliases; ignored shared flags removed.
+- Focused scraper subcommands, plan-only destructive wrappers, a thin turnkey wrapper and one-off
+  repairs moved under `scripts/migrations/`.
+- Documentation QA covers script inventories and flag drift; Makefile and PowerShell gate parity is
+  tested.
+- Dashboard per-session lockout and observed-month retention plans.
+- 57-day local BBC + Reuters backfill (2026-10-01 through 2026-11-26): 1,200 quotes, 429 gaps and
+  zero fatal discovery issues; point-in-time workspace evidence, not production completeness.
 - 2026-11-24 Tier-1 canary: two BBC `live_feed` quotes from official-feed discovery, with Reuters
   HTTP 401 disclosed as a gap. Point-in-time evidence only, not proof of completeness.
