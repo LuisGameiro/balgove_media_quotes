@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -27,6 +27,12 @@ from media_quotes.orchestration import (
     build_definitions,
 )
 from media_quotes.pipeline import run_daily_pipeline
+
+
+@pytest.fixture(autouse=True)
+def _enable_legacy_sources(enabled_sources_for_tests: None) -> None:
+    return None
+
 
 _LIVE_HTML = b"""<!doctype html>
 <html lang="en">
@@ -104,6 +110,12 @@ def test_live_blob_bridge_ingests_t0_cleared_and_claim_only_sources(
         rt_digest,
         {"url": "https://www.rt.com/news/ukraine-air-defence", "title": "RT item"},
     )
+    bbc_digest, _ = cache.store("bbc", _LIVE_HTML)
+    cache.store_meta(
+        "bbc",
+        bbc_digest,
+        {"url": "https://www.bbc.co.uk/news/ukraine-air-defence", "title": "BBC item"},
+    )
 
     result = run_daily_pipeline(
         settings,
@@ -121,17 +133,22 @@ def test_live_blob_bridge_ingests_t0_cleared_and_claim_only_sources(
     assert rt_records
     assert all(record.claim_only for record in rt_records)
 
-    # Also verify CLI flag `mq run --from-blobs --tier 2`
+    # Also verify CLI flag `mq run --from-blobs --tier 1` (only Tier 1 is enabled)
     monkeypatch.setattr("media_quotes.cli.app.get_settings", lambda: settings)
-    rc = cli.main(["run", "--date", "2026-11-23", "--from-blobs", "--tier", "2"])
+    rc = cli.main(["run", "--date", "2026-11-23", "--from-blobs", "--tier", "1"])
     assert rc in (0, 2)
 
 
-def test_tier1_six_hourly_schedule_and_tier_filter(tmp_path: Path) -> None:
+def test_tier1_six_hourly_schedule_and_tier_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import dagster as dg
 
+    settings = _isolated_settings(tmp_path)
+    monkeypatch.setattr("media_quotes.orchestration.get_settings", lambda: settings)
     defs = build_definitions()
-    by_name = {schedule.name: schedule for schedule in defs.schedules}
+    schedules = cast(list[dg.ScheduleDefinition], list(defs.schedules or []))
+    by_name = {schedule.name: schedule for schedule in schedules}
     assert "tier1_six_hourly_schedule" in by_name
     t1_schedule = by_name["tier1_six_hourly_schedule"]
     assert t1_schedule.cron_schedule == TIER1_SCHEDULE_CRON == "0 */6 * * *"
@@ -142,13 +159,13 @@ def test_tier1_six_hourly_schedule_and_tier_filter(tmp_path: Path) -> None:
         repository_def=defs.get_repository_def(),
         scheduled_execution_time=scheduled,
     )
-    req = t1_schedule._execution_fn.decorated_fn(context)
+    # dagster's stubs omit decorated_fn, which the @schedule decorator exposes at runtime.
+    req = cast(dg.RunRequest, cast(Any, t1_schedule._execution_fn).decorated_fn(context))
     assert req.partition_key == "2026-11-23"
     assert req.run_key == "2026-11-23-tier1-12"
     assert req.run_config["ops"]["daily_quotes_digest"]["config"]["tier"] == 1
 
     # Running pipeline with tier=1 processes only Tier-1 sources (reuters, bbc)
-    settings = _isolated_settings(tmp_path)
     result = run_daily_pipeline(
         settings,
         report_date=date(2026, 11, 23),

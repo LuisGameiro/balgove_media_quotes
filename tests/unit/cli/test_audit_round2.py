@@ -17,6 +17,12 @@ from media_quotes.config import Settings
 ROOT = Path(__file__).resolve().parents[3]
 REPORT_DATE = date(2026, 11, 19)
 
+
+@pytest.fixture(autouse=True)
+def _enable_legacy_sources(enabled_sources_for_tests: None) -> None:
+    return None
+
+
 _SHORT_HTML = """<html><body><article><h1>Short</h1><p>Officials said
 <span class="quote">"We are committed to talks and will continue the negotiations in
 good faith next week"</span> the minister added.</p></article></body></html>"""

@@ -245,12 +245,17 @@ def run_scope(
 ) -> str | None:
     """Return a safe artifact scope for partial/non-canonical runs; None means canonical.
 
-    Only a complete live_feed live run uses the canonical daily paths. Fixtures keep
-    their separate ``fixtures`` tree, so they are never scoped either.
+    A complete live_feed live run or unfiltered archive backfill uses the canonical
+    daily paths. Fixtures keep their separate ``fixtures`` tree, so they are never scoped.
     """
     if source_mode == "fixtures":
         return None
-    if source_mode == "live" and provenance == "live_feed" and tier is None and not source_ids:
+    if (
+        source_mode in {"live", "archive"}
+        and provenance == "live_feed"
+        and tier is None
+        and not source_ids
+    ):
         return None
     parts = [require_safe_id(source_mode, "source_mode")]
     if provenance != "live_feed":

@@ -116,7 +116,9 @@ def _make_sample_record(
         source_language="en",
         publication_date=date(2026, 11, 23),
         article_name="Ukraine air defence update",
-        article_author=speaker,
+        article_author="Jane Reporter",
+        speaker=speaker,
+        speaker_resolved=True,
         article_url="https://www.theguardian.com/world/2026/nov/23/ukraine-air-defence",
         extraction_date=datetime(2026, 11, 23, 10, 0, 0),
         section_id="war_intensity",
@@ -171,6 +173,7 @@ def test_project_records_to_graph_creates_nodes_and_relationships() -> None:
     metadata_params = next(
         params for query, params in session.queries if "ProjectionMetadata" in query
     )
+    assert metadata_params is not None
     assert metadata_params["quotes_projected"] == 2
     assert metadata_params["error_count"] == 0
 
@@ -204,7 +207,7 @@ def test_supersession_edges_use_canonical_ids_and_newer_to_older_direction() -> 
         row
         for query, params in session.queries
         if "MERGE (newer)-[sup:SUPERSEDES]->(older)" in query
-        for row in params["rows"]
+        for row in (params or {})["rows"]
     ]
     assert len(edges) == 3
     # List path: newer canonical ids -> the flagged (older) quote.
@@ -233,7 +236,9 @@ def test_projection_batches_rows_instead_of_one_call_per_record() -> None:
     # 150 records would previously need 150 quote MERGE calls plus speaker/term calls.
     assert len(session.queries) < 20
     assert all(
-        "rows" in params for query, params in session.queries if "ProjectionMetadata" not in query
+        "rows" in (params or {})
+        for query, params in session.queries
+        if "ProjectionMetadata" not in query
     )
     assert sync_module._BATCH_SIZE == 100
 

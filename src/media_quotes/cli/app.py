@@ -35,11 +35,11 @@ def _validate() -> int:
     return render_errors(validate_data_dir(DATA_DIR))
 
 
-def _bootstrap() -> int:
+def _bootstrap(*, allow_legacy_retag: bool = False) -> int:
     from ..bootstrap import main as bootstrap_main
 
     try:
-        bootstrap_main()
+        bootstrap_main(allow_legacy_retag=allow_legacy_retag)
     except RuntimeError as exc:
         print(f"Error during bootstrap: {exc}", file=sys.stderr)
         return EXIT_FAILURE
@@ -52,7 +52,7 @@ def _do_doctor(settings: Settings) -> int:  # pragma: no cover
         return result
     rows = _load_registry(settings)
     blocked = sum(1 for row in rows if row.source_id in _MANDATORY and not row.usable)
-    dagster_home = os.environ.get("DAGSTER_HOME", str(settings.audit_dir.parent / "dagster"))
+    dagster_home = os.environ.get("DAGSTER_HOME", str(Path.home() / ".dagster"))
     print(f"T0 gate: {blocked} mandatory source(s) blocked; fixture replay available")
     print(
         f"Config: report_date={settings.report_date} window={settings.report_window_days}d "
@@ -69,25 +69,50 @@ def _do_doctor(settings: Settings) -> int:  # pragma: no cover
     return EXIT_OK
 
 
-def _add_shared(parser: argparse.ArgumentParser) -> None:  # pragma: no cover
-    parser.add_argument(
-        "--offline",
-        action="store_true",
-        help="deprecated, accepted for compatibility: all mq commands are offline",
-    )
-    parser.add_argument("--dry-run", action="store_true", help="plan only; do not write")
+def _add_date(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--date", dest="date", help="report date YYYY-MM-DD")
+
+
+def _add_topic(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--topic", dest="topic", help="topic pack id from data/topics/")
-    parser.add_argument("--run-id", dest="run_id")
-    parser.add_argument("--trace-id", dest="trace_id")
-    parser.add_argument("--out", dest="out", help="output path or directory")
-    parser.add_argument("--verbose", action="store_true", help="print extra detail")
+
+
+def _add_provenance(
+    parser: argparse.ArgumentParser, *, default: str, dest: str = "provenance"
+) -> None:
+    parser.add_argument(
+        "--provenance",
+        dest=dest,
+        choices=ACQUISITION_PROVENANCES,
+        default=default,
+        help=f"acquisition provenance of the data to read (default: {default})",
+    )
+
+
+def _add_execution_safety(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--execute", action="store_true", help="actually perform writes")
+    group.add_argument(
+        "--dry-run", action="store_true", help="plan only; do not write (the default)"
+    )
+
+
+def _add_inference_flags(parser: argparse.ArgumentParser, *, default: str) -> None:
+    """Uniform per-run provider choice: offline forces local, env uses .env settings."""
+    parser.add_argument(
+        "--inference",
+        choices=("offline", "env"),
+        default=default,
+        help=(
+            "offline forces local inference for this run; env uses the configured provider "
+            f"(default: {default})"
+        ),
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="mq", description="Media quotes utilities (offline)")
     subparsers = parser.add_subparsers(dest="command", required=True)
-    shared: dict[str, Any] = {"parents": [_shared_parser()]}
 
     batch_parser = subparsers.add_parser("batch", help="cost-capped OpenRouter batch backfill")
     batch_parser.add_argument("--requests", dest="requests", required=False, type=Path)
@@ -96,20 +121,39 @@ def _build_parser() -> argparse.ArgumentParser:
     batch_parser.add_argument("--status", dest="status_id")
     batch_parser.add_argument("--apply", action="store_true")
 
-    subparsers.add_parser("doctor", help="validate config, registry and schema", **shared)
+    subparsers.add_parser("doctor", help="validate config, registry and schema")
+
     preflight_parser = subparsers.add_parser(
-        "preflight", help="report readiness of optional services", **shared
+        "preflight", help="report readiness of optional services"
     )
     preflight_parser.add_argument(
         "--no-probe",
         action="store_true",
-        help="report settings only; do not connect to Postgres or Neo4j",
+        help="report settings only; do not connect to services or OpenRouter",
     )
-    subparsers.add_parser("validate", help="alias for doctor", **shared)
-    subparsers.add_parser("bootstrap", help="initialise database and sync sources", **shared)
+    preflight_parser.add_argument(
+        "--llm-chat-probe",
+        action="store_true",
+        help="make one tiny OpenRouter completion to check model responsiveness",
+    )
+
+    bootstrap_parser = subparsers.add_parser(
+        "bootstrap", help="initialise database and sync sources"
+    )
+    bootstrap_parser.add_argument(
+        "--allow-legacy-retag",
+        action="store_true",
+        help="destructively retag legacy live_bing rows (off by default; fails closed otherwise)",
+    )
+
     run_parser = subparsers.add_parser(
-        "run", help="daily collection, verification, digest and audit pipeline", **shared
+        "run", help="daily collection, verification, digest and audit pipeline"
     )
+    run_parser.add_argument("--dry-run", action="store_true", help="plan only; do not write")
+    _add_date(run_parser)
+    _add_topic(run_parser)
+    run_parser.add_argument("--run-id", dest="run_id")
+    run_parser.add_argument("--verbose", action="store_true", help="print extra detail")
     run_parser.add_argument(
         "--from-blobs",
         dest="from_blobs",
@@ -126,57 +170,73 @@ def _build_parser() -> argparse.ArgumentParser:
         "--tier",
         dest="run_tier",
         type=int,
-        choices=(1, 2, 3, 4),
-        help="optional source tier filter (e.g. 1 for Tier-1 6-hour cadence)",
+        choices=(1, 2, 3, 4, 5),
+        help="optional source tier filter (1 mandatories, 5 non-usable)",
     )
+    _add_inference_flags(run_parser, default="env")
+
     fetch_parser = subparsers.add_parser(
         "fetch", help="fetch a rights-cleared source feed and articles"
     )
-    fetch_parser.add_argument("--date", dest="date", help="report date YYYY-MM-DD")
-    fetch_parser.add_argument("--topic", dest="topic", help="topic pack id from data/topics/")
+    _add_date(fetch_parser)
+    _add_topic(fetch_parser)
     fetch_parser.add_argument("--source-id", dest="fetch_source_id", required=True)
     fetch_parser.add_argument("--limit", dest="limit", type=int, default=2)
     fetch_parser.add_argument(
         "--live", action="store_true", help="actually fetch; without it the command only plans"
     )
-    audit_parser = subparsers.add_parser(
-        "audit", help="deterministic audit report (JSON + MD)", **shared
+
+    audit_parser = subparsers.add_parser("audit", help="deterministic and advisory audit reports")
+    audit_sub = audit_parser.add_subparsers(dest="audit_action", required=True)
+
+    audit_run = audit_sub.add_parser("run", help="deterministic audit report (JSON + MD)")
+    _add_date(audit_run)
+    _add_topic(audit_run)
+    audit_run.add_argument("--run-id", dest="run_id")
+    audit_run.add_argument("--out", dest="out", help="output path or directory")
+    _add_provenance(audit_run, default="fixture")
+
+    quotes = audit_sub.add_parser(
+        "quotes", help="AI shadow audit for quotes the deterministic rules may have missed (paid)"
     )
-    audit_parser.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="fixture",
-        help="acquisition provenance of the audit to read (default: fixture)",
-    )
-    missed_parser = subparsers.add_parser(
-        "audit-quotes",
-        help="AI shadow audit for quotes the deterministic rules may have missed (paid)",
-        **shared,
-    )
-    missed_parser.add_argument(
+    _add_date(quotes)
+    _add_topic(quotes)
+    quotes.add_argument(
         "--limit", dest="missed_limit", type=int, default=20, help="max articles to audit"
     )
-    missed_parser.add_argument(
-        "--max-cost", dest="max_cost", type=float, help="required with --execute"
-    )
-    missed_parser.add_argument(
+    quotes.add_argument("--max-cost", dest="max_cost", type=float, help="required with --execute")
+    quotes.add_argument(
         "--execute", action="store_true", help="make paid model calls (default: plan only)"
     )
-    missed_parser.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="live_feed",
-        help="acquisition provenance to audit (default: live_feed)",
+    _add_provenance(quotes, default="live_feed")
+    quotes.add_argument(
+        "--source-id", dest="audit_source_id", help="restrict the audit to one registered source"
     )
-    missed_parser.add_argument(
-        "--source-id",
-        dest="audit_source_id",
-        help="restrict the audit to one registered source",
+
+    data = audit_sub.add_parser(
+        "data", help="opt-in AI audit of stored quotes and speakers (--apply writes speakers)"
     )
-    subparsers.add_parser("logs", help="correlated JSON logs for a run", **shared)
-    eval_parser = subparsers.add_parser("eval", help="metrics on a synthetic gold set", **shared)
+    _add_date(data)
+    _add_topic(data)
+    data.add_argument(
+        "--limit", dest="data_limit", type=int, default=20, help="max articles to audit"
+    )
+    data.add_argument("--max-cost", dest="data_max_cost", type=float)
+    data.add_argument(
+        "--execute", action="store_true", help="make paid model calls (default: plan only)"
+    )
+    _add_provenance(data, default="live_feed", dest="data_provenance")
+    data.add_argument("--source-id", dest="data_source_id", help="restrict to one source")
+    data.add_argument(
+        "--apply", action="store_true", help="with --execute, write validated speakers to Postgres"
+    )
+
+    logs_parser = subparsers.add_parser("logs", help="correlated JSON logs for a run")
+    logs_parser.add_argument("--run-id", dest="run_id")
+    logs_parser.add_argument("--trace-id", dest="trace_id")
+
+    eval_parser = subparsers.add_parser("eval", help="metrics on a synthetic gold set")
+    _add_date(eval_parser)
     eval_parser.add_argument("--gold-set", dest="gold_set", help="gold set version")
     eval_parser.add_argument(
         "--split",
@@ -188,14 +248,15 @@ def _build_parser() -> argparse.ArgumentParser:
     eval_parser.add_argument(
         "--full", action="store_true", help="require held-out labels and full thresholds"
     )
-    sources = subparsers.add_parser("sources", help="registry and T0 state at a glance", **shared)
+
+    sources = subparsers.add_parser("sources", help="registry and T0 state at a glance")
     sources.add_argument(
         "--action",
         choices=("list", "add", "sync-csv", "probe", "backfill"),
         default="list",
-        help=("list, scaffold, sync CSV, run an admission probe, or backfill a usable source"),
+        help="list, scaffold, sync CSV, run an admission probe, or backfill a usable source",
     )
-    sources.add_argument("--tier", dest="tier", type=int, choices=(1, 2, 3, 4))
+    sources.add_argument("--tier", dest="tier", type=int, choices=(1, 2, 3, 4, 5))
     sources.add_argument("--rights-status", dest="rights_status")
     sources.add_argument("--source-id", dest="source_id", help="source id for --action add")
     sources.add_argument("--name", dest="source_name", help="display name for --action add")
@@ -213,29 +274,26 @@ def _build_parser() -> argparse.ArgumentParser:
     sources.add_argument(
         "--live", action="store_true", help="allow network calls for an admission probe"
     )
-    sources.add_argument(
-        "--backfill",
-        dest="backfill_flag",
-        action="store_true",
-        help="shorthand for --action backfill",
-    )
     sources.add_argument("--max-cost", dest="max_cost", type=float)
-    topics = subparsers.add_parser("topics", help="list, inspect or scaffold topic packs", **shared)
+    _add_topic(sources)
+
+    topics = subparsers.add_parser("topics", help="list, inspect or scaffold topic packs")
     topics.add_argument(
         "--action",
         choices=("list", "init", "show"),
         default="list",
         help="list available topic packs, scaffold a new one, or print one as JSON",
     )
+    _add_topic(topics)
     topics.add_argument(
         "--name", dest="topic_name", default="", help="topic name for --action init"
     )
-    topics.add_argument(
-        "--description", dest="topic_description", default="", help="topic description"
-    )
-    subparsers.add_parser("version", help="version manifest", **shared)
+    topics.add_argument("--description", dest="topic_description", default="", help="description")
+
+    subparsers.add_parser("version", help="version manifest")
+
     backfill = subparsers.add_parser(
-        "backfill", help="bounded historical backfill estimate and execution", **shared
+        "backfill", help="bounded historical backfill estimate and execution"
     )
     backfill.add_argument("--from", dest="from_date", help="period start YYYY-MM-DD")
     backfill.add_argument("--to", dest="to_date", help="period end YYYY-MM-DD")
@@ -246,22 +304,15 @@ def _build_parser() -> argparse.ArgumentParser:
         action="append",
         help="restrict backfill to this source (repeatable)",
     )
-    backfill.add_argument(
-        "--execute",
-        action="store_true",
-        help="run the pipeline for each date in --from..--to after passing budget checks",
-    )
+    _add_execution_safety(backfill)
     backfill.add_argument(
         "--from-blobs",
         dest="from_blobs",
         action="store_true",
-        help="ingest live HTML blobs from BLOB_DIR instead of synthetic fixtures during --execute",
+        help="ingest live HTML blobs from BLOB_DIR instead of synthetic fixtures during execution",
     )
     backfill.add_argument(
-        "--live",
-        dest="live",
-        action="store_true",
-        help="collect articles from configured feeds during --execute",
+        "--live", dest="live", action="store_true", help="collect articles from configured feeds"
     )
     backfill.add_argument(
         "--retry-empty",
@@ -269,22 +320,36 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="re-enter days recorded as empty (no prefetched refs) on a resume",
     )
-    digest_parser = subparsers.add_parser("digest", help="regenerate the Markdown digest", **shared)
-    digest_parser.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="fixture",
-        help="acquisition provenance of the quote store (default: fixture)",
+    backfill.add_argument(
+        "--browser",
+        action="store_true",
+        help="use a real Chrome session for Reuters pages (requires the render dependency group)",
     )
-    export_parser = subparsers.add_parser("export", help="derived JSONL export", **shared)
-    export_parser.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="fixture",
-        help="acquisition provenance of the export (default: fixture)",
+    _add_inference_flags(backfill, default="offline")
+    backfill.add_argument(
+        "--allow-paid",
+        action="store_true",
+        help="permit configured paid inference for this backfill; requires --max-calls",
     )
+    backfill.add_argument(
+        "--max-calls",
+        dest="max_calls",
+        type=int,
+        help="hard cap on live model calls; required with --allow-paid",
+    )
+    _add_topic(backfill)
+
+    digest_parser = subparsers.add_parser("digest", help="regenerate the Markdown digest")
+    _add_date(digest_parser)
+    _add_topic(digest_parser)
+    digest_parser.add_argument("--out", dest="out", help="output path or directory")
+    _add_provenance(digest_parser, default="fixture")
+
+    export_parser = subparsers.add_parser("export", help="derived JSONL export")
+    _add_date(export_parser)
+    _add_topic(export_parser)
+    export_parser.add_argument("--out", dest="out", help="output path or directory")
+    _add_provenance(export_parser, default="fixture")
     export_parser.add_argument(
         "--from-db",
         action="store_true",
@@ -296,72 +361,104 @@ def _build_parser() -> argparse.ArgumentParser:
     export_parser.add_argument(
         "--max-tokens", dest="max_tokens", type=int, default=4000, help="context pack token budget"
     )
-    subparsers.add_parser("dashboard", help="Streamlit dashboard guidance", **shared)
-    subparsers.add_parser("dagster", help="Dagster asset/schedule guidance", **shared)
-    review = subparsers.add_parser("review", help="obsolescence review queue", **shared)
+
+    subparsers.add_parser("dashboard", help="Streamlit dashboard guidance")
+    subparsers.add_parser("dagster", help="Dagster asset/schedule guidance")
+
+    maintenance = subparsers.add_parser(
+        "maintenance", help="review, prune, purge, retention and restore drill"
+    )
+    maintenance_sub = maintenance.add_subparsers(dest="maintenance_action", required=True)
+
+    review = maintenance_sub.add_parser("review", help="obsolescence review queue")
     review.add_argument("--action", choices=("list", "decide", "seed"), default="list")
     review.add_argument("--quote-id", dest="quote_id")
     review.add_argument("--verdict", choices=("confirmed", "rejected", "escalated"), dest="verdict")
     review.add_argument("--reason-code", dest="reason_code", default="human-review")
-    review.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="fixture",
-        help="obsolescence queue provenance (default: fixture)",
-    )
-    prune = subparsers.add_parser("blob-prune", help="prune old, tombstoned blobs", **shared)
+    _add_provenance(review, default="fixture")
+
+    prune = maintenance_sub.add_parser("prune", help="prune old, tombstoned blobs")
     prune.add_argument("--tombstones", dest="tombstones", required=True, type=Path)
-    prune.add_argument("--execute", action="store_true", help="delete files; without it only plan")
     prune.add_argument(
         "--ack-no-references",
         action="store_true",
         help="acknowledge pruning without referenced-digest verification (offline only)",
     )
-    subparsers.add_parser("retention", help="retention and lock readiness plan", **shared)
-    drill = subparsers.add_parser("restore-drill", help="compare two derived exports", **shared)
-    drill.add_argument(
-        "--provenance",
-        dest="provenance",
-        choices=ACQUISITION_PROVENANCES,
-        default="fixture",
-        help="acquisition provenance tree to drill (default: fixture)",
+    _add_execution_safety(prune)
+
+    purge = maintenance_sub.add_parser(
+        "purge-fixtures",
+        help="plan or purge fixture rows from Postgres and Neo4j (irreversible)",
     )
+    _add_execution_safety(purge)
+
+    maintenance_sub.add_parser("retention", help="retention and lock readiness plan (read-only)")
+
+    drill = maintenance_sub.add_parser("restore-drill", help="compare two derived exports")
+    _add_date(drill)
+    _add_topic(drill)
+    _add_provenance(drill, default="fixture")
     drill.add_argument("--reference", dest="reference")
 
     graph_parser = subparsers.add_parser("graph", help="manage derived Neo4j graph projection")
     graph_sub = graph_parser.add_subparsers(dest="graph_action", required=True)
-    graph_sub.add_parser("init", help="apply Neo4j schema constraints and indexes", **shared)
-    graph_sub.add_parser("status", help="check Neo4j connectivity and element counts", **shared)
+    graph_sub.add_parser("init", help="apply Neo4j schema constraints and indexes")
+    graph_sub.add_parser("status", help="check Neo4j connectivity and element counts")
 
-    sync_p = graph_sub.add_parser("sync", help="project quotes into Neo4j", **shared)
+    sync_p = graph_sub.add_parser("sync", help="project quotes into Neo4j")
     sync_p.add_argument(
         "--from-db", action="store_true", help="sync directly from Postgres quotes table"
     )
+    _add_date(sync_p)
+    _add_topic(sync_p)
 
-    lineage_p = graph_sub.add_parser(
-        "lineage", help="show supersession chain for a quote", **shared
-    )
+    lineage_p = graph_sub.add_parser("lineage", help="show supersession chain for a quote")
     lineage_p.add_argument("--quote-id", required=True, help="canonical quote id Q-YYYYMMDD-NNNN")
 
-    speaker_p = graph_sub.add_parser("speaker", help="show quotes by speaker over time", **shared)
+    speaker_p = graph_sub.add_parser("speaker", help="show quotes by speaker over time")
     speaker_p.add_argument("--name", required=True, help="speaker name")
+    _add_topic(speaker_p)
 
-    div_p = graph_sub.add_parser("divergence", help="show tier and regional distribution", **shared)
+    div_p = graph_sub.add_parser("divergence", help="show tier and regional distribution")
     div_p.add_argument("--section", dest="section_id", help="section id filter")
+    _add_topic(div_p)
 
-    ctx_p = graph_sub.add_parser("context", help="generate GraphRAG context pack", **shared)
+    ctx_p = graph_sub.add_parser("context", help="generate GraphRAG context pack")
     ctx_p.add_argument("--section", dest="section_id", help="section id filter")
     ctx_p.add_argument("--max-tokens", type=int, default=4000, help="max token budget")
     ctx_p.add_argument("--limit", type=int, default=25, help="max quotes to query")
+    _add_topic(ctx_p)
 
     return parser
 
 
-def _shared_parser() -> argparse.ArgumentParser:  # pragma: no cover
-    parser = argparse.ArgumentParser(add_help=False)
-    _add_shared(parser)
-    return parser
+# Legacy spellings are rewritten before parsing so the parser only exposes canonical commands.
+_LEGACY_COMMANDS: dict[str, tuple[str, str | None]] = {
+    "validate": ("doctor", None),
+    "audit-quotes": ("audit", "quotes"),
+    "audit-data": ("audit", "data"),
+    "review": ("maintenance", "review"),
+    "blob-prune": ("maintenance", "prune"),
+    "purge-fixtures": ("maintenance", "purge-fixtures"),
+    "retention": ("maintenance", "retention"),
+    "restore-drill": ("maintenance", "restore-drill"),
+}
+
+
+def _normalize_argv(argv: Sequence[str] | None) -> list[str]:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args:
+        return args
+    head = args[0]
+    if head == "audit":
+        # Bare `audit ...` is the deterministic audit run; keep group --help intact.
+        if len(args) == 1 or (args[1].startswith("-") and args[1] not in {"--help", "-h"}):
+            args.insert(1, "run")
+        return args
+    if head in _LEGACY_COMMANDS:
+        command, action = _LEGACY_COMMANDS[head]
+        return [command, *([action] if action else []), *args[1:]]
+    return args
 
 
 def _ensure_utf8_output() -> None:
@@ -387,11 +484,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .logs import _do_logs
     from .maintenance import (
         _do_blob_prune,
+        _do_purge_fixtures,
         _do_restore_drill,
         _do_retention,
         _do_review,
     )
     from .ops import (
+        _do_audit_data,
         _do_audit_quotes,
         _do_backfill,
         _do_dashboard,
@@ -405,11 +504,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .run import _do_run
 
     parser = _build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(_normalize_argv(argv))
     try:
         settings = get_settings()
+        if str(getattr(args, "inference", "env")) == "offline":
+            settings = settings.offline_copy()
         configure_observability(settings)  # once per CLI invocation, inside the error boundary
         command = str(args.command)
+        sub_action = str(
+            getattr(args, "audit_action", None) or getattr(args, "maintenance_action", None) or ""
+        )
         topic_arg = getattr(args, "topic", None)
         if command == "batch":
             requests_arg = getattr(args, "requests", None)
@@ -431,12 +535,16 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dry_run=dry_run,
                 apply=bool(getattr(args, "apply", False)),
             )
-        if command in {"doctor", "validate"}:
+        if command == "doctor":
             return _do_doctor(settings)
         if command == "preflight":
-            return _do_preflight(settings, probe=not bool(getattr(args, "no_probe", False)))
+            return _do_preflight(
+                settings,
+                probe=not bool(getattr(args, "no_probe", False)),
+                chat_probe=bool(getattr(args, "llm_chat_probe", False)),
+            )
         if command == "bootstrap":
-            return _bootstrap()
+            return _bootstrap(allow_legacy_retag=bool(getattr(args, "allow_legacy_retag", False)))
         if command == "version":
             print(
                 json.dumps(
@@ -448,7 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _do_dashboard(settings)
         if command == "dagster":
             return _do_dagster(settings)
-        if command == "review":
+        if command == "maintenance" and sub_action == "review":
             return _do_review(
                 settings,
                 action=str(args.action),
@@ -457,7 +565,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reason_code=str(getattr(args, "reason_code", "human-review")),
                 provenance=cast(AcquisitionProvenance, str(getattr(args, "provenance", "fixture"))),
             )
-        if command == "blob-prune":
+        if command == "maintenance" and sub_action == "prune":
             return _do_blob_prune(
                 settings,
                 tombstones_path=Path(str(args.tombstones)),
@@ -465,9 +573,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 and not bool(getattr(args, "dry_run", False)),
                 acknowledge_unverified=bool(getattr(args, "ack_no_references", False)),
             )
-        if command == "retention":
-            return _do_retention(settings, dry_run=bool(args.dry_run))
-        if command == "restore-drill":
+        if command == "maintenance" and sub_action == "purge-fixtures":
+            return _do_purge_fixtures(
+                settings,
+                execute=bool(getattr(args, "execute", False))
+                and not bool(getattr(args, "dry_run", False)),
+            )
+        if command == "maintenance" and sub_action == "retention":
+            return _do_retention(settings, dry_run=False)
+        if command == "maintenance" and sub_action == "restore-drill":
             report_date = _parse_report_date(getattr(args, "date", None), settings)
             reference = getattr(args, "reference", None)
             return _do_restore_drill(
@@ -484,7 +598,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "rights_status": getattr(args, "rights_status", None),
                 "probe": bool(getattr(args, "probe", False)),
                 "live": bool(getattr(args, "live", False)),
-                "backfill": bool(getattr(args, "backfill_flag", False)),
                 "max_cost": getattr(args, "max_cost", None),
             }
             if action == "list":
@@ -519,7 +632,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dry_run=not bool(args.live),
                 topic_id=topic_arg,
             )
-        if command in {"run", "audit", "digest"}:
+        if command == "run" or command == "digest" or (command == "audit" and sub_action == "run"):
             report_date = _parse_report_date(getattr(args, "date", None), settings)
             if command == "run":
                 source_mode = (
@@ -544,7 +657,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     run_kwargs["tier"] = int(run_tier)
                 return _do_run(settings, **run_kwargs)
             provenance = cast(AcquisitionProvenance, str(getattr(args, "provenance", "fixture")))
-            if command == "audit":
+            if command == "audit" and sub_action == "run":
                 return _do_audit(
                     settings,
                     report_date=report_date,
@@ -567,7 +680,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 out=getattr(args, "out", None),
                 provenance=provenance,
             )
-        if command == "audit-quotes":
+        if command == "audit" and sub_action == "quotes":
             report_date = _parse_report_date(getattr(args, "date", None), settings)
             return _do_audit_quotes(
                 settings,
@@ -580,6 +693,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                     AcquisitionProvenance, str(getattr(args, "provenance", "live_feed"))
                 ),
                 source_id=getattr(args, "audit_source_id", None),
+            )
+        if command == "audit" and sub_action == "data":
+            report_date = _parse_report_date(getattr(args, "date", None), settings)
+            return _do_audit_data(
+                settings,
+                report_date=report_date,
+                topic_id=topic_arg,
+                limit=int(getattr(args, "data_limit", 20)),
+                max_cost=getattr(args, "data_max_cost", None),
+                execute=bool(getattr(args, "execute", False)),
+                apply=bool(getattr(args, "apply", False)),
+                provenance=cast(
+                    AcquisitionProvenance, str(getattr(args, "data_provenance", "live_feed"))
+                ),
+                source_id=getattr(args, "data_source_id", None),
             )
         if command == "logs":
             run_id = getattr(args, "run_id", None)
@@ -634,6 +762,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "end": end,
                 "dry_run": args.dry_run,
                 "max_cost": getattr(args, "max_cost", None),
+                "allow_paid": bool(getattr(args, "allow_paid", False)),
+                "max_calls": getattr(args, "max_calls", None),
             }
             if getattr(args, "execute", False):
                 backfill_kwargs["execute"] = True
@@ -643,6 +773,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backfill_kwargs["source_ids"] = set(args.source_ids)
             if getattr(args, "retry_empty", False):
                 backfill_kwargs["retry_empty"] = True
+            if getattr(args, "browser", False):
+                backfill_kwargs["browser"] = True
             if getattr(args, "live", False):
                 backfill_kwargs["source_mode"] = "live"
                 backfill_kwargs["provenance"] = "live_feed"

@@ -196,8 +196,6 @@ def project_records_to_graph(
             articles_seen.add(article_url)
 
             speaker = str(_get_val(rec, "speaker") or "").strip()
-            if not speaker:
-                speaker = str(_get_val(rec, "article_author") or "").strip()
             if speaker:
                 speaker_key = _normalize_speaker_key(speaker)
                 if speaker_key:

@@ -11,3 +11,7 @@ run_coordinator:
       - key: "domain"
         value: "media_quotes"
         limit: 2
+      # One batched backfill at a time: a batch already bounds discovery to 5 days.
+      - key: "work"
+        value: "archive_backfill"
+        limit: 1

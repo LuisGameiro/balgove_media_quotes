@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 from conftest import settings_for
@@ -17,6 +18,11 @@ from media_quotes.ingestion.fetch import FetchPolicy, fetch_policy_from
 from media_quotes.source_configs import load_source_config
 
 REPORT_DATE = date(2026, 11, 19)
+
+
+@pytest.fixture(autouse=True)
+def _enable_legacy_sources(enabled_sources_for_tests: None) -> None:
+    return None
 
 
 def _settings(tmp_path: Path, **overrides: object) -> Settings:

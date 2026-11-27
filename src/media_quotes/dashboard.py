@@ -6,14 +6,16 @@ exposing mutating endpoints. A secure read-only interface into the operational s
 
 from __future__ import annotations
 
+import base64
 import csv
 import hashlib
 import hmac
 import json
 import re
+import secrets
 import sys
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from importlib import import_module
 from pathlib import Path
@@ -40,10 +42,57 @@ def get_settings() -> Any:
     return module.get_settings()
 
 
+def _attribution_label(speaker: str, byline: str) -> str:
+    """Label a byline fallback as not the speaker, including in Streamlit script mode."""
+    if __package__:
+        module = import_module(".text_utils", __package__)
+    else:  # pragma: no cover - Streamlit script execution
+        src_dir = str(Path(__file__).resolve().parents[1])
+        if src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
+        module = import_module("media_quotes.text_utils")
+    return str(module.attribution_label(speaker, byline))
+
+
 AUTH_TTL_SECONDS = 8 * 60 * 60
 AUTH_MAX_ATTEMPTS = 5
 AUTH_LOCK_SECONDS = 15 * 60
+REMEMBER_DAYS = 30
+COOKIE_BRIDGE_KEY = "mq_auth_cookie"
+COOKIE_WRITE_KEY = "mq_cookie_write"
+COOKIE_DISABLED_KEY = "mq_cookie_disabled"
 FIXTURE_DIGEST_MARKER = "OFFLINE FIXTURE REPLAY"
+
+
+def _make_auth_token(password: str) -> str:
+    """Sign a short-lived bearer token with the dashboard password."""
+    payload = json.dumps(
+        {"exp": time.time() + REMEMBER_DAYS * 24 * 60 * 60, "nonce": secrets.token_hex(16)},
+        separators=(",", ":"),
+    )
+    encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    signature = hmac.new(password.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256)
+    return f"{encoded}.{signature.hexdigest()}"
+
+
+def _verify_auth_token(token: str, password: str) -> bool:
+    """Check the token signature and expiry; a changed password invalidates it."""
+    try:
+        encoded, signature = token.split(".", 1)
+    except ValueError:
+        return False
+    expected = hmac.new(
+        password.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return False
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except (ValueError, UnicodeDecodeError):
+        return False
+    expiry = payload.get("exp") if isinstance(payload, dict) else None
+    return isinstance(expiry, (int, float)) and time.time() < expiry
+
 
 # Cache keys must not hold the credential-bearing URL; keep hash -> (real URL, seen at).
 _DB_COUNT_URLS: dict[str, tuple[str, float]] = {}
@@ -60,6 +109,42 @@ try:
     st = import_module("streamlit")
 except ImportError:
     st = None
+
+
+# CCv2 bridge: Streamlit has no generic cookie API. JS only reads/writes the auth cookie.
+_AUTH_COOKIE_COMPONENT: Any = None
+if st is not None and hasattr(st, "components") and hasattr(st.components, "v2"):
+    _AUTH_COOKIE_COMPONENT = st.components.v2.component(
+        "media_quotes.auth_cookie",
+        js="""
+export default function (component) {
+  const { data, setStateValue } = component
+  const name = "mq_auth"
+  const write = data && data.write
+  if (write === "__clear__") {
+    document.cookie = name + "=; Max-Age=0; Path=/; SameSite=Lax"
+    setStateValue("token", "")
+    return
+  }
+  if (typeof write === "string" && write.length > 0) {
+    const secure = window.location.protocol === "https:" ? "; Secure" : ""
+    document.cookie = name + "=" + encodeURIComponent(write) +
+      "; Max-Age=" + (30 * 24 * 60 * 60) + "; Path=/; SameSite=Lax" + secure
+    setStateValue("token", write)
+    return
+  }
+  const prefix = name + "="
+  const found = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith(prefix))
+  setStateValue("token", found ? decodeURIComponent(found.slice(prefix.length)) : "")
+}
+""",
+    )
+
+
+def _mount_auth_cookie(write: str, on_change: Any) -> None:
+    if _AUTH_COOKIE_COMPONENT is None:
+        return
+    _AUTH_COOKIE_COMPONENT(key=COOKIE_BRIDGE_KEY, data={"write": write}, on_token_change=on_change)
 
 
 def guidance(settings: Settings | None = None) -> str:  # pragma: no cover
@@ -84,70 +169,81 @@ def _topic_artifact_dirs(root: Path, topic_id: str | None) -> list[Path]:
 
 
 def latest_digests(
-    digest_dir: Path, topic_id: str | None = None, limit: int = 14
+    digest_dir: Path, topic_id: str | None = None, limit: int | None = 14
 ) -> list[tuple[str, str]]:  # pragma: no cover
-    for root in (digest_dir, digest_dir / "fixtures"):
-        for target_dir in _topic_artifact_dirs(root, topic_id):
-            files = sorted(
-                (
-                    path
-                    for path in target_dir.glob("*.md")
-                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", path.name)
-                ),
-                reverse=True,
-            )
-            digests: list[tuple[str, str]] = []
-            for path in files:
-                text = path.read_text(encoding="utf-8")
-                if root != digest_dir / "fixtures" and FIXTURE_DIGEST_MARKER in text:
-                    continue
-                digests.append((path.stem, text))
-                if len(digests) >= limit:
-                    break
-            if digests:
-                return digests
+    """Read canonical digests only; fixture trees are never shown."""
+    for target_dir in _topic_artifact_dirs(digest_dir, topic_id):
+        files = sorted(
+            (
+                path
+                for path in target_dir.glob("*.md")
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", path.name)
+            ),
+            reverse=True,
+        )
+        digests: list[tuple[str, str]] = []
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            if FIXTURE_DIGEST_MARKER in text:
+                continue
+            digests.append((path.stem, text))
+            if limit is not None and len(digests) >= limit:
+                break
+        if digests:
+            return digests
     return []
 
 
 def _audit_report_trees(audit_dir: Path) -> list[list[Path]]:
-    """Group audit reports by provenance tree: canonical live first, then fixtures.
-
-    A tree never includes another tree, so live and fixture counts are never mixed.
-    """
-    fixture_root = audit_dir / "fixtures"
-    excluded = (fixture_root, audit_dir / "runs")
-    trees: list[list[Path]] = []
-    for root, skip in ((audit_dir, excluded), (fixture_root, ())):
-        if not root.is_dir():
-            continue
-        trees.append(
-            sorted(
-                path
-                for path in root.rglob("audit-*.json")
-                if all(not path.is_relative_to(other) for other in skip)
-            )
+    """Canonical audit reports only; scoped runs and fixture trees are excluded."""
+    if not audit_dir.is_dir():
+        return []
+    excluded = (audit_dir / "runs", audit_dir / "fixtures")
+    return [
+        sorted(
+            path
+            for path in audit_dir.rglob("audit-*.json")
+            if all(not path.is_relative_to(other) for other in excluded)
         )
-    return trees
+    ]
 
 
 def _latest_audit(audit_dir: Path, topic_id: str | None = None) -> dict[str, Any]:
-    for reports in _audit_report_trees(audit_dir):
-        for path in reversed(reports):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(payload, dict):
-                    continue
-                # Canonical artifacts are live-sourced; legacy fixtures live only in fixtures/.
-                if not path.is_relative_to(audit_dir / "fixtures") and _legacy_provenance(payload):
-                    continue
-                if topic_id is None or payload.get("topic_id", DEFAULT_TOPIC_ID) == topic_id:
-                    return payload
-            except (OSError, ValueError):
-                continue
-    return {}
+    best_key: tuple[str, int, float] | None = None
+    best: dict[str, Any] = {}
+    for path in _canonical_audit_candidates(audit_dir):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict) or _legacy_provenance(payload):
+            continue
+        if topic_id is not None and payload.get("topic_id", DEFAULT_TOPIC_ID) != topic_id:
+            continue
+        dated = _AUDIT_DATED_NAME.fullmatch(path.name)
+        day = str(payload.get("report_date") or (dated.group(1) if dated else ""))
+        # A live run outranks an archive copy of the same day; mtime breaks ties.
+        key = (day, int(bool(_LIVE_RUN_NAME.fullmatch(path.name))), path.stat().st_mtime)
+        if best_key is None or key > best_key:
+            best_key, best = key, payload
+    return best
 
 
 _AUDIT_DATED_NAME = re.compile(r"^audit-(\d{4}-\d{2}-\d{2})\.json$")
+_LIVE_RUN_NAME = re.compile(r"^run-[\w-]+\.json$")
+
+
+def _canonical_audit_candidates(audit_dir: Path) -> list[Path]:
+    """Daily audits plus live run reports in the canonical tree, not scoped runs."""
+    if not audit_dir.is_dir():
+        return []
+    excluded = (audit_dir / "runs", audit_dir / "fixtures")
+    return [
+        path
+        for path in audit_dir.rglob("*.json")
+        if (_AUDIT_DATED_NAME.fullmatch(path.name) or _LIVE_RUN_NAME.fullmatch(path.name))
+        and all(not path.is_relative_to(other) for other in excluded)
+    ]
 
 
 def _within_window(path: Path, start: date, end: date) -> bool:
@@ -168,15 +264,15 @@ def daily_source_coverage(
     *,
     report_window_days: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Collect per-source coverage from the first provenance tree with matching reports.
+    """Collect per-source coverage from canonical audit reports only.
 
-    Live and fixture trees are never combined, so a source/day is not double counted.
     Only filenames dated inside the recent window are opened; malformed names fail open.
     """
     if report_window_days is None:
         report_window_days = get_settings().report_window_days
+    window_days = report_window_days or get_settings().report_window_days
     today = date.today()
-    window_start = today - timedelta(days=max(report_window_days, 1) - 1)
+    window_start = today - timedelta(days=max(window_days, 1) - 1)
     for reports in _audit_report_trees(audit_dir):
         records: list[dict[str, Any]] = []
         matched = False
@@ -189,7 +285,7 @@ def daily_source_coverage(
                 continue
             if not isinstance(payload, dict):
                 continue
-            if not path.is_relative_to(audit_dir / "fixtures") and _legacy_provenance(payload):
+            if _legacy_provenance(payload):
                 continue
             if topic_id and payload.get("topic_id") != topic_id:
                 continue
@@ -207,6 +303,33 @@ def daily_source_coverage(
         if matched:
             return records
     return []
+
+
+def coverage_heatmap_option(matrix: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build an ECharts heatmap from the source-by-day coverage matrix."""
+    dates = [key for key in matrix[0] if key not in ("source_id", "total_quotes")] if matrix else []
+    sources = [str(row.get("source_id") or "") for row in matrix]
+    values = [
+        [day_index, source_index, int(row.get(day) or 0)]
+        for source_index, row in enumerate(matrix)
+        for day_index, day in enumerate(dates)
+    ]
+    peak = max((cell[2] for cell in values), default=0)
+    return {
+        "tooltip": {"position": "top"},
+        "grid": {"left": 160, "right": 24, "top": 12, "bottom": 72},
+        "xAxis": {"type": "category", "data": dates, "axisLabel": {"rotate": 45}},
+        "yAxis": {"type": "category", "data": sources, "inverse": True},
+        "visualMap": {
+            "min": 0,
+            "max": peak or 1,
+            "calculable": True,
+            "orient": "horizontal",
+            "left": "center",
+            "bottom": 0,
+        },
+        "series": [{"type": "heatmap", "data": values}],
+    }
 
 
 def coverage_by_day_matrix(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -240,15 +363,16 @@ def browse_quotes(
         return []
 
     display_fields = (
-        "quote_id",
         "publication_date",
+        "quote_text_original",
+        "speaker",
+        "quote_id",
         "source_id",
         "source_name",
         "source_tier",
         "section_id",
         "claim_only",
         "is_obsolete",
-        "quote_text_original",
         "quote_text_en",
         "original_reporting_flag",
         "rights_status",
@@ -261,37 +385,32 @@ def browse_quotes(
     )
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for root in (export_dir, export_dir / "fixtures"):
-        for target_dir in _topic_artifact_dirs(root, topic_id):
-            for path in sorted(target_dir.glob("quotes-*.jsonl"), reverse=True):
-                try:
-                    with path.open(encoding="utf-8") as handle:
-                        for line in handle:
-                            if not line.strip():
-                                continue
-                            try:
-                                record = json.loads(line)
-                            except json.JSONDecodeError:
-                                continue
-                            if not isinstance(record, dict):
-                                continue
-                            if root != export_dir / "fixtures" and _legacy_provenance(record):
-                                continue
-                            if topic_id and record.get("topic_id", DEFAULT_TOPIC_ID) != topic_id:
-                                continue
-                            quote_id = str(record.get("quote_id") or "")
-                            if not quote_id or quote_id in seen:
-                                continue
-                            seen.add(quote_id)
-                            rows.append(
-                                {key: record[key] for key in display_fields if key in record}
-                            )
-                            if limit is not None and len(rows) >= limit:
-                                return rows
-                except OSError:
-                    continue
-        if rows:
-            return rows
+    for target_dir in _topic_artifact_dirs(export_dir, topic_id):
+        for path in sorted(target_dir.glob("quotes-*.jsonl"), reverse=True):
+            try:
+                with path.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.strip():
+                            continue
+                        try:
+                            record = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(record, dict):
+                            continue
+                        if _legacy_provenance(record):
+                            continue
+                        if topic_id and record.get("topic_id", DEFAULT_TOPIC_ID) != topic_id:
+                            continue
+                        quote_id = str(record.get("quote_id") or "")
+                        if not quote_id or quote_id in seen:
+                            continue
+                        seen.add(quote_id)
+                        rows.append({key: record[key] for key in display_fields if key in record})
+                        if limit is not None and len(rows) >= limit:
+                            return rows
+            except OSError:
+                continue
     return rows
 
 
@@ -301,19 +420,34 @@ def filter_quotes(
     text: str = "",
     source_id: str = "",
     section_id: str = "",
+    source_ids: Sequence[str] = (),
+    speakers: Sequence[str] = (),
+    date_start: str = "",
+    date_end: str = "",
     include_obsolete: bool = False,
 ) -> list[dict[str, Any]]:
     """Apply cheap interactive filters after the cached JSONL load."""
     needle = text.strip().casefold()
     source = source_id.strip().casefold()
     section = section_id.strip().casefold()
+    selected_sources = {value.casefold() for value in source_ids}
+    selected_speakers = {value.casefold() for value in speakers}
     filtered: list[dict[str, Any]] = []
     for row in rows:
         if not include_obsolete and row.get("is_obsolete"):
             continue
         if source and source not in str(row.get("source_id") or "").casefold():
             continue
+        if selected_sources and str(row.get("source_id") or "").casefold() not in selected_sources:
+            continue
+        if selected_speakers and str(row.get("speaker") or "").casefold() not in selected_speakers:
+            continue
         if section and section not in str(row.get("section_id") or "").casefold():
+            continue
+        published = str(row.get("publication_date") or "")
+        if date_start and published and published < date_start:
+            continue
+        if date_end and published and published > date_end:
             continue
         if needle and not any(
             needle in str(row.get(field) or "").casefold()
@@ -322,6 +456,14 @@ def filter_quotes(
             continue
         filtered.append(row)
     return filtered
+
+
+def latest_quotes(rows: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
+    """Newest active quotes by publication date; ISO dates sort as strings."""
+    active = (row for row in rows if not row.get("is_obsolete"))
+    return sorted(active, key=lambda row: str(row.get("publication_date") or ""), reverse=True)[
+        :limit
+    ]
 
 
 def recent_logs(logs_dir: Path, limit: int = 50) -> list[str]:  # pragma: no cover
@@ -337,6 +479,15 @@ def recent_logs(logs_dir: Path, limit: int = 50) -> list[str]:  # pragma: no cov
                     if len(lines) >= limit:
                         return lines
     return lines
+
+
+def log_event(line: str) -> dict[str, Any]:
+    """Parse one JSONL log line into a dict, keeping malformed lines readable."""
+    try:
+        payload = json.loads(line)
+    except json.JSONDecodeError:
+        return {"event": line, "raw": True}
+    return payload if isinstance(payload, dict) else {"event": line, "raw": True}
 
 
 def schema_summary(schema_sql: Path) -> list[str]:  # pragma: no cover
@@ -477,7 +628,7 @@ def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
             return {"status": "unreachable", "uri": cfg.neo4j_uri}
         with graph_session(driver, cfg.neo4j_database) as session:
             node_rows = session.run("MATCH (n) RETURN count(n) AS node_count").data()
-            edge_rows = session.run("MATCH ()-[r] RETURN count(r) AS rel_count").data()
+            edge_rows = session.run("MATCH ()-[r]->() RETURN count(r) AS rel_count").data()
             node_count = node_rows[0]["node_count"] if node_rows else 0
             edge_count = edge_rows[0]["rel_count"] if edge_rows else 0
             metadata = fetch_sync_metadata(session)
@@ -488,6 +639,65 @@ def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
             "uri": cfg.neo4j_uri,
             **metadata,
         }
+    except Exception as exc:
+        return {"status": "error", "error": str(exc)}
+    finally:
+        if driver is not None:
+            driver.close()
+
+
+def graph_views(
+    cfg: Settings,
+    topic_id: str,
+    *,
+    speaker: str = "",
+    quote_id: str = "",
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Run the read-only analytical graph queries in one session."""
+    driver = None
+    try:
+        if __package__:
+            from .graph import (
+                check_graph_connectivity,
+                fetch_cross_tier_divergence,
+                fetch_graphrag_subgraph,
+                fetch_speaker_timeline,
+                fetch_supersession_lineage,
+                fetch_sync_metadata,
+                get_driver,
+                graph_session,
+            )
+        else:
+            from media_quotes.graph import (
+                check_graph_connectivity,
+                fetch_cross_tier_divergence,
+                fetch_graphrag_subgraph,
+                fetch_speaker_timeline,
+                fetch_supersession_lineage,
+                fetch_sync_metadata,
+                get_driver,
+                graph_session,
+            )
+
+        driver = get_driver(cfg)
+        if not check_graph_connectivity(driver):
+            return {"status": "unreachable", "uri": cfg.neo4j_uri}
+        with graph_session(driver, cfg.neo4j_database) as session:
+            return {
+                "status": "connected",
+                "sync": fetch_sync_metadata(session),
+                "divergence": fetch_cross_tier_divergence(session, topic_id=topic_id),
+                "context": fetch_graphrag_subgraph(session, topic_id=topic_id, limit=limit),
+                "speaker": (
+                    fetch_speaker_timeline(session, speaker, topic_id=topic_id)
+                    if speaker.strip()
+                    else []
+                ),
+                "lineage": (
+                    fetch_supersession_lineage(session, quote_id) if quote_id.strip() else {}
+                ),
+            }
     except Exception as exc:
         return {"status": "error", "error": str(exc)}
     finally:
@@ -527,6 +737,7 @@ def _render_overview(
     gaps: list[dict[str, Any]],
     queue: list[dict[str, Any]],
     source_count: int,
+    quotes: list[dict[str, Any]],
 ) -> None:
     with st.container(border=True):
         st.subheader("Run overview")
@@ -556,37 +767,93 @@ def _render_overview(
                 y="quotes",
                 alt="Verified quotes by source for the latest audit",
             )
+        if quotes:
+            st.subheader("Latest 5 quotes")
+            for row in quotes:
+                person = _attribution_label(
+                    str(row.get("speaker") or ""), str(row.get("article_author") or "")
+                )
+                source = str(row.get("source_name") or row.get("source_id") or "")
+                url = str(row.get("article_url") or "")
+                text = str(row.get("quote_text_original") or row.get("quote_text_en") or "")
+                with st.container(border=True):
+                    st.markdown(
+                        f"*{row.get('publication_date') or ''}* · {text}",
+                    )
+                    if person and hasattr(st, "badge"):
+                        st.badge(person)
+                    elif person:
+                        st.caption(person)
+                    if url:
+                        st.markdown(f"[{source or 'Source'}]({url})")
+                    elif source:
+                        st.caption(source)
 
 
 def _render_coverage(
-    cfg: Settings, topic: str, coverage: list[dict[str, Any]], gaps: list[dict[str, Any]]
+    cfg: Settings,
+    topic: str,
+    coverage: list[dict[str, Any]],
+    gaps: list[dict[str, Any]],
+    sources: list[dict[str, str]],
 ) -> None:
     with st.container(border=True):
         st.subheader("Per-source coverage")
         if coverage:
-            st.dataframe(coverage, hide_index=True, alt="Latest per-source coverage")
+            names = {
+                str(row.get("source_id")): str(row.get("source_name") or row.get("source_id") or "")
+                for row in sources
+            }
+            source_rows = [
+                {
+                    "source_name": names.get(str(row.get("source_id")))
+                    or str(row.get("source_name") or row.get("source_id") or ""),
+                    **{key: value for key, value in row.items() if key != "source_name"},
+                }
+                for row in coverage
+            ]
+            st.dataframe(source_rows, hide_index=True, alt="Latest per-source coverage")
         else:
             st.write("No coverage data found in latest audit.")
         st.subheader("Per-source coverage by day")
+        default_days = cfg.report_window_days if cfg.report_window_days in (7, 14, 30) else 14
+        window_days = st.segmented_control(
+            "Window", options=(7, 14, 30), default=default_days, key="coverage_window"
+        )
         daily = daily_source_coverage_cached(
-            cfg.audit_dir, topic_id=topic, report_window_days=cfg.report_window_days
+            cfg.audit_dir,
+            topic_id=topic,
+            report_window_days=int(window_days or default_days),
         )
         if daily:
-            st.dataframe(
-                coverage_by_day_matrix(daily),
-                hide_index=True,
-                alt="Per-source quote counts by day",
+            st.echarts_chart(
+                coverage_heatmap_option(coverage_by_day_matrix(daily)),
+                alt="Verified quotes per source and day",
             )
         else:
             st.write("No multi-day coverage data found.")
         st.subheader("Coverage gaps")
         if gaps:
-            st.dataframe(gaps, hide_index=True, alt="Latest coverage gaps")
+            reasons: dict[str, int] = {}
+            for row in gaps:
+                reason = str(row.get("gap_reason") or row.get("status") or "unknown")
+                reasons[reason] = reasons.get(reason, 0) + 1
+            st.bar_chart(
+                [
+                    {"Reason": reason, "Gaps": count}
+                    for reason, count in sorted(reasons.items(), key=lambda item: -item[1])
+                ],
+                x="Reason",
+                y="Gaps",
+                alt="Coverage gaps by reason",
+            )
+            with st.expander("Gap details"):
+                st.dataframe(gaps, hide_index=True, alt="Latest coverage gaps")
         else:
             st.write("No gap report yet; run `mq run --date …`.")
 
 
-def _render_digests_and_logs(cfg: Settings, topic: str) -> None:
+def _render_digests(cfg: Settings, topic: str) -> None:
     with st.container(border=True):
         st.subheader("Latest digests")
         digests = latest_digests_cached(cfg.digest_dir, topic_id=topic)
@@ -596,11 +863,24 @@ def _render_digests_and_logs(cfg: Settings, topic: str) -> None:
                     st.markdown(markdown)
         else:
             st.write("No digests generated yet for this topic.")
+
+
+def _render_logs(cfg: Settings) -> None:
+    with st.container(border=True):
         st.subheader("Recent logs")
         logs = recent_logs(cfg.logs_dir)
         if logs:
             for line in logs:
-                st.code(line, language="json")
+                event = log_event(line)
+                label = str(event.get("event") or event.get("message") or "event")
+                level = str(event.get("level") or event.get("severity") or "info")
+                with st.expander(f"{level.upper()} · {label}"):
+                    if hasattr(st, "badge"):
+                        st.badge(level.upper())
+                    st.code(
+                        json.dumps(event, indent=2, ensure_ascii=False, default=str),
+                        language="json",
+                    )
         else:
             st.write("No log files found.")
 
@@ -614,16 +894,55 @@ def _render_quotes(export_dir: Path, topic: str) -> None:
             return
         with st.expander("Filters", expanded=True):
             text = st.text_input("Quote or article contains", key="qb_text", type="search")
-            source = st.text_input("Source ID", key="qb_source")
+            source_names = {
+                str(row.get("source_id")): str(row.get("source_name") or row.get("source_id"))
+                for row in rows
+                if row.get("source_id")
+            }
+            sources = st.multiselect(
+                "Sources",
+                sorted(source_names, key=lambda sid: source_names[sid].casefold()),
+                format_func=lambda sid: source_names.get(sid, sid),
+                key="qb_sources",
+            )
+            speaker_options = sorted(
+                {
+                    str(row.get("speaker") or "").strip()
+                    for row in rows
+                    if str(row.get("speaker") or "").strip()
+                },
+                key=str.casefold,
+            )
+            speakers = st.multiselect("Speakers", speaker_options, key="qb_speakers")
             section = st.text_input("Section", key="qb_section")
+            date_range = st.date_input("Publication date", value=(), key="qb_dates")
+            date_start = date_range[0].isoformat() if date_range else ""
+            date_end = date_range[-1].isoformat() if date_range else ""
             include_obsolete = st.checkbox("Include obsolete", value=False, key="qb_obsolete")
         filtered = filter_quotes(
             rows,
             text=text,
-            source_id=source,
             section_id=section,
+            source_ids=sources,
+            speakers=speakers,
+            date_start=date_start,
+            date_end=date_end,
             include_obsolete=include_obsolete,
         )
+        if filtered:
+            sections: dict[str, int] = {}
+            for row in filtered:
+                section_id = str(row.get("section_id") or "other")
+                sections[section_id] = sections.get(section_id, 0) + 1
+            st.bar_chart(
+                [
+                    {"Section": name, "Quotes": count}
+                    for name, count in sorted(sections.items(), key=lambda item: -item[1])
+                ],
+                x="Section",
+                y="Quotes",
+                alt="Verified quotes by section",
+            )
         dataframe_options: dict[str, Any] = {}
         if hasattr(st, "column_config"):
             dataframe_options["column_config"] = {
@@ -686,7 +1005,166 @@ def _render_data(cfg: Settings, schema_sql: Path, queue: list[dict[str, Any]]) -
                     alt="Neo4j projection element counts",
                 )
             else:
-                st.write(f"Neo4j status: {graph_info.get('status')} ({graph_info.get('uri', '')})")
+                detail = graph_info.get("error") or graph_info.get("uri") or ""
+                suffix = f" ({detail})" if detail else ""
+                st.write(f"Neo4j status: {graph_info.get('status')}{suffix}")
+
+
+def _render_graph(cfg: Settings, topic: str) -> None:
+    with st.container(border=True):
+        st.subheader("Graph projection (Neo4j)")
+        speaker = st.text_input("Speaker name", key="graph_speaker")
+        quote_id = st.text_input("Quote ID for lineage", key="graph_quote_id")
+        limit = int(
+            st.number_input(
+                "Context quote limit",
+                min_value=1,
+                max_value=100,
+                value=20,
+                key="graph_limit",
+            )
+        )
+        results = graph_views(cfg, topic, speaker=speaker, quote_id=quote_id, limit=limit)
+        if results.get("status") != "connected":
+            detail = results.get("error") or results.get("uri") or ""
+            suffix = f" ({detail})" if detail else ""
+            st.write(f"Graph status: {results.get('status')}{suffix}")
+            return
+        sync = results.get("sync") or {}
+        if sync:
+            st.caption(
+                f"Last sync: {sync.get('last_synced_at', 'unknown')} — "
+                f"{sync.get('quotes_projected', 0)} quotes projected, "
+                f"{sync.get('error_count', 0)} errors."
+            )
+        st.subheader("Tier and region divergence")
+        divergence = results.get("divergence") or []
+        if divergence:
+            chart_rows = [
+                {
+                    "Region": str(row.get("country_region") or "unknown"),
+                    "Tier": f"Tier {row.get('tier', '?')}",
+                    "Quotes": int(row.get("quote_count") or 0),
+                }
+                for row in divergence
+            ]
+            st.bar_chart(
+                chart_rows,
+                x="Region",
+                y="Quotes",
+                color="Tier",
+                stack=True,
+                alt="Verified quotes by country region, stacked by source tier",
+            )
+        else:
+            st.write("No divergence data for this topic.")
+        st.subheader("Tier, region and section mix")
+        tiers: dict[str, dict[str, dict[str, int]]] = {}
+        for row in divergence:
+            tier = f"Tier {row.get('tier', '?')}"
+            region = str(row.get("country_region") or "unknown")
+            section = str(row.get("section_id") or "other")
+            tiers.setdefault(tier, {}).setdefault(region, {})
+            tiers[tier][region][section] = tiers[tier][region].get(section, 0) + int(
+                row.get("quote_count") or 0
+            )
+        tree = [
+            {
+                "name": tier,
+                "children": [
+                    {
+                        "name": region,
+                        "children": [
+                            {"name": section, "value": count} for section, count in regions.items()
+                        ],
+                    }
+                    for region, regions in by_region.items()
+                ],
+            }
+            for tier, by_region in tiers.items()
+        ]
+        if tree:
+            st.echarts_chart(
+                {"tooltip": {}, "series": [{"type": "treemap", "data": tree, "roam": False}]},
+                alt="Quote counts by tier, region and section",
+            )
+        st.subheader("Speaker timeline")
+        speaker_rows = results.get("speaker") or []
+        if speaker.strip():
+            if speaker_rows:
+                per_day: dict[str, int] = {}
+                for row in speaker_rows:
+                    day = str(row.get("publication_date") or "")
+                    per_day[day] = per_day.get(day, 0) + 1
+                st.area_chart(
+                    [{"Date": day, "Quotes": count} for day, count in sorted(per_day.items())],
+                    x="Date",
+                    y="Quotes",
+                    alt=f"Quotes by {speaker} over time",
+                )
+                with st.expander(f"Quote rows for {speaker}"):
+                    st.dataframe(speaker_rows, hide_index=True, alt=f"Quotes by {speaker}")
+            else:
+                st.write(f"No quotes found for {speaker!r}.")
+        else:
+            st.caption("Enter a speaker name to see their quotes over time.")
+        st.subheader("GraphRAG context")
+        context = results.get("context") or []
+        if context:
+            st.dataframe(context, hide_index=True, alt="Active quotes with graph metadata")
+        else:
+            st.write("No active quotes in the graph for this topic.")
+        nodes: dict[str, dict[str, Any]] = {}
+        links: list[dict[str, str]] = []
+        for row in context[:12]:
+            quote = str(row.get("quote_id") or "")
+            if not quote:
+                continue
+            quote_name = f"Q {quote}"
+            nodes.setdefault(quote_name, {"name": quote_name, "category": 0})
+            source = str(row.get("source_id") or "")
+            if source:
+                source_name = f"S {source}"
+                nodes.setdefault(source_name, {"name": source_name, "category": 1})
+                links.append({"source": source_name, "target": quote_name})
+            person = str(row.get("speaker") or "")
+            if person and not person.startswith("http"):
+                person_name = f"P {person[:40]}"
+                nodes.setdefault(person_name, {"name": person_name, "category": 2})
+                links.append({"source": person_name, "target": quote_name})
+        if links:
+            st.subheader("Quote network")
+            st.echarts_chart(
+                {
+                    "tooltip": {},
+                    "legend": [{"data": ["Quote", "Source", "Speaker"]}],
+                    "series": [
+                        {
+                            "type": "graph",
+                            "layout": "force",
+                            "roam": True,
+                            "label": {"show": False},
+                            "data": list(nodes.values()),
+                            "links": links,
+                            "categories": [
+                                {"name": "Quote"},
+                                {"name": "Source"},
+                                {"name": "Speaker"},
+                            ],
+                        }
+                    ],
+                },
+                alt="Network of recent quotes, their sources and speakers",
+            )
+        st.subheader("Quote lineage")
+        lineage = results.get("lineage") or {}
+        if quote_id.strip():
+            if lineage:
+                st.json(lineage)
+            else:
+                st.write(f"Quote {quote_id!r} not found in the graph.")
+        else:
+            st.caption("Enter a quote ID to see its supersession chain.")
 
 
 def main(settings: Settings | None = None) -> None:  # pragma: no cover
@@ -715,27 +1193,51 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
         st.stop()
         return
 
-    # Authentication Gate: 8-hour session TTL plus a per-session attempt lockout
+    # Authentication gate: per-session lockout and optional 30-day remembered cookie
     if hasattr(st, "session_state"):
         state = st.session_state
         now = time.time()
+        clear_cookie = bool(state.pop(COOKIE_DISABLED_KEY, False))
+        write_cookie = state.pop(COOKIE_WRITE_KEY, "")
+
+        def _on_cookie_change() -> None:
+            token = (st.session_state.get(COOKIE_BRIDGE_KEY) or {}).get("token") or ""
+            if token and _verify_auth_token(str(token), password_val or ""):
+                st.session_state["authenticated"] = True
+                st.session_state["auth_time"] = time.time()
+                if hasattr(st, "rerun"):
+                    st.rerun()
+
+        _mount_auth_cookie(str(write_cookie), _on_cookie_change)
+        cookie_state = state.get(COOKIE_BRIDGE_KEY) or {}
+        cookie_token = "" if clear_cookie else str(cookie_state.get("token") or "")
+        if cookie_token and _verify_auth_token(cookie_token, password_val or ""):
+            state["authenticated"] = True
+            state["auth_time"] = now
+
         if not _session_active(state, now):
             state.pop("auth_time", None)
             state["authenticated"] = False
 
         if not state.get("authenticated", False):
             # This viewer's lockout never affects another viewer's session.
-            if now < float(state.get("auth_locked_until", 0.0) or 0.0):
+            locked_until = float(state.get("auth_locked_until", 0.0) or 0.0)
+            if now < locked_until:
                 st.error("Too many attempts. Wait 15 minutes before retrying.")
                 st.stop()
                 return
+            if locked_until:
+                state["auth_attempts"] = 0
+                state["auth_locked_until"] = 0.0
             st.title("Media quotes — Login")
             form_ctx = st.form("login_form") if hasattr(st, "form") else None
             entered = ""
+            remember = False
             submit = False
             if form_ctx is not None and hasattr(form_ctx, "__enter__"):
                 with form_ctx:
                     entered = st.text_input("Dashboard password", type="password")
+                    remember = st.checkbox("Remember me on this device", value=False)
                     submit = st.form_submit_button("Enter")
             else:
                 entered = st.text_input("Dashboard password", type="password")
@@ -747,6 +1249,8 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
                     state["auth_locked_until"] = 0.0
                     state["authenticated"] = True
                     state["auth_time"] = now
+                    if remember:
+                        state[COOKIE_WRITE_KEY] = _make_auth_token(password_val)
                     if hasattr(st, "rerun"):
                         st.rerun()
                 else:
@@ -778,6 +1282,8 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
             st.subheader("Session")
             if st.button("Log Out") and hasattr(st, "session_state"):
                 st.session_state["authenticated"] = False
+                st.session_state[COOKIE_DISABLED_KEY] = True
+                st.session_state[COOKIE_WRITE_KEY] = "__clear__"
                 if hasattr(st, "rerun"):
                     st.rerun()
 
@@ -821,36 +1327,72 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
     schema_sql = Path(__file__).resolve().parents[2] / "migrations" / "schema.sql"
 
     tabs = st.tabs(
-        ["Overview", "Coverage", "Digests and logs", "Quotes", "Data"],
+        [
+            ":material/dashboard: Overview",
+            ":material/public: Sources",
+            ":material/description: Digests",
+            ":material/terminal: Logs",
+            ":material/format_quote: Quotes",
+            ":material/database: Data",
+            ":material/graph: Graph",
+        ],
         on_change="rerun",
     )
-    overview, coverage_tab, digests_tab, quotes_tab, data_tab = tabs
+    (
+        overview,
+        sources_tab,
+        digests_tab,
+        logs_tab,
+        quotes_tab,
+        data_tab,
+        graph_tab,
+    ) = tabs
     if overview.open:
         with overview:
-            _render_overview(audit, coverage, gaps, queue, len(sources))
-    if coverage_tab.open:
-        with coverage_tab:
-            _render_coverage(cfg, selected_topic, coverage, gaps)
+            _render_overview(
+                audit,
+                coverage,
+                gaps,
+                queue,
+                len(sources),
+                latest_quotes(browse_quotes_cached(cfg.export_dir, topic_id=selected_topic)),
+            )
+    if sources_tab.open:
+        with sources_tab:
+            _render_coverage(cfg, selected_topic, coverage, gaps, sources)
     if digests_tab.open:
         with digests_tab:
-            _render_digests_and_logs(cfg, selected_topic)
+            _render_digests(cfg, selected_topic)
+    if logs_tab.open:
+        with logs_tab:
+            _render_logs(cfg)
     if quotes_tab.open:
         with quotes_tab:
             _render_quotes(cfg.export_dir, selected_topic)
     if data_tab.open:
         with data_tab:
             _render_data(cfg, schema_sql, queue)
+    if graph_tab.open:
+        with graph_tab:
+            if cfg.sync_to_neo4j:
+                _render_graph(cfg, selected_topic)
+            else:
+                st.write("Set SYNC_TO_NEO4J=true to enable graph projection.")
 
 
 __all__ = [
     "browse_quotes",
     "coverage_by_day_matrix",
+    "coverage_heatmap_option",
     "daily_source_coverage",
     "database_summary",
     "filter_quotes",
     "graph_projection_summary",
+    "graph_views",
     "guidance",
     "latest_digests",
+    "latest_quotes",
+    "log_event",
     "main",
     "recent_logs",
     "registered_sources",

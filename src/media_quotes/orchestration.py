@@ -7,7 +7,7 @@ asset run config.
 
 Includes:
 - Rich Dagster UI metadata (inline Markdown digest & audit previews, per-source coverage
-  tables, artifact file links, and numeric trend sparklines).
+  tables and artifact file links).
 - Structured compute logging with secret redaction and trace correlation.
 - Contract asset checks (`export_schema_valid`, `audit_gates_pass`, `coverage_gaps_disclosed`,
   `t0_rights_boundary_enforced`, `quote_rights_limits_respected`, `gold_set_thresholds_met`).
@@ -15,15 +15,17 @@ Includes:
 - Operational sensor (`review_queue_sla_sensor`).
 """
 
+import hashlib
 import json
+import math
 import re
 from collections.abc import Sequence
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import dagster as dg
-from pydantic import field_validator
+from pydantic import Field, field_validator
 
 from .config import DEFAULT_TOPIC_ID, Settings, get_settings
 from .db.resources import DatabaseResourceHandle
@@ -33,14 +35,16 @@ from .pipeline import DailyPipelineResult, run_daily_pipeline
 
 PARTITION_START = "2026-10-01"
 CODE_VERSION = "c4-daily-pipeline-v2"
-SCHEDULE_CRON = "0 6 * * *"
+# 07:00 avoids the 06:00 tier-1 slot (0 */6) so the two schedules never write one partition
+# concurrently.
+SCHEDULE_CRON = "0 7 * * *"
 TIER1_SCHEDULE_CRON = "0 */6 * * *"
 SCHEDULE_TIMEZONE = "UTC"
 
 _OBSERVABILITY_CONFIGURED = False
 
 _SOURCE_MODES = frozenset({"fixtures", "blobs", "live"})
-_LIVE_PROVENANCES = frozenset({"live_feed", "live_bing", "manual_sample"})
+_LIVE_PROVENANCES = frozenset({"live_feed", "manual_sample"})
 
 _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 
@@ -50,6 +54,29 @@ def _clean_slug(val: str | None, default: str) -> str:
     if not _SLUG_RE.match(candidate):
         raise ValueError(f"Invalid topic/gold-set slug: {candidate!r}")
     return candidate
+
+
+def _context_run_key(context: dg.AssetExecutionContext) -> str:
+    """Stable identity for this run; distinct across same-day tier-1 executions."""
+    key = getattr(context, "run_key", None)
+    if not key:
+        try:  # real runs expose the Dagster run; direct invocation has none
+            dagster_run = context.run
+            key = getattr(dagster_run, "run_key", None) or dagster_run.run_id
+        except Exception:
+            key = ""
+    return str(key or "")
+
+
+def _pipeline_run_id(
+    report_date: date, topic: str, source_mode: str, tier: int | None, run_key: str
+) -> str:
+    """Build a pipeline run id; tiered runs add a stable run-key hash to stay distinct."""
+    base = f"dagster-{report_date.isoformat()}-{topic}-{source_mode}"
+    if tier is None:
+        return base
+    suffix = hashlib.sha256(run_key.encode("utf-8")).hexdigest()[:8]
+    return f"{base}-t{tier}-{suffix}"
 
 
 class DailyPipelineConfig(dg.Config):
@@ -71,6 +98,36 @@ class DailyPipelineConfig(dg.Config):
         return value
 
 
+class BackfillConfig(dg.Config):
+    """Run config for the batched archive backfill; executing requires explicit opt-in."""
+
+    start: str | None = None
+    end: str | None = None
+    batch_days: int = 5
+    execute: bool = False
+    max_cost: float | None = None
+    topic_id: str | None = None
+    source_ids: list[str] = Field(default_factory=list)
+    retry_empty: bool = False
+    browser: bool = False
+    inference: str = "offline"
+    accept_source_gaps: bool = False
+
+    @field_validator("batch_days")
+    @classmethod
+    def _validate_batch_days(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("batch_days must be positive")
+        return value
+
+    @field_validator("inference")
+    @classmethod
+    def _validate_inference(cls, value: str) -> str:
+        if value not in {"offline", "env"}:
+            raise ValueError("inference must be offline or env")
+        return value
+
+
 class CheckConfig(dg.Config):
     """Topic used by the asset under check; mirrors DailyPipelineConfig.topic_id.
 
@@ -83,16 +140,17 @@ class CheckConfig(dg.Config):
 
 
 class GoldSetCheckConfig(dg.Config):
-    """Gold set whose evaluation report this check validates."""
+    """Gold set whose evaluation report this check validates; mirrors the evaluation asset."""
 
-    gold_set: str = "synthetic-v1"
+    gold_set: str = "live-feed-v3"
 
 
 class GoldSetEvalConfig(dg.Config):
     """Run config for on-demand gold-set evaluation."""
 
-    gold_set: str = "synthetic-v1"
+    gold_set: str = "live-feed-v3"
     report_date: str | None = None
+    full: bool = True
 
 
 @dg.resource
@@ -373,13 +431,15 @@ def build_definitions() -> dg.Definitions:
             f"Starting daily_quotes_digest for partition {report_date.isoformat()} "
             f"(topic={active_topic}, dry_run={config.dry_run})"
         )
-        tier_suffix = f"-t{config.tier}" if config.tier is not None else ""
         result: DailyPipelineResult = run_daily_pipeline(
             app_settings,
             report_date=report_date,
-            run_id=(
-                f"dagster-{report_date.isoformat()}-{active_topic}-{config.source_mode}"
-                f"{tier_suffix}"
+            run_id=_pipeline_run_id(
+                report_date,
+                active_topic,
+                config.source_mode,
+                config.tier,
+                _context_run_key(context),
             ),
             dry_run=config.dry_run,
             pipeline="dagster-tier1" if config.tier == 1 else "dagster-daily",
@@ -390,6 +450,12 @@ def build_definitions() -> dg.Definitions:
             tier=config.tier,
         )
         _log_pipeline_events(context, result)
+        if result.status == "failed":
+            raise dg.Failure(
+                f"Daily pipeline failed for {report_date.isoformat()} (topic={active_topic}): "
+                f"run_id={result.run_id}",
+                metadata={"status": result.status, "run_id": result.run_id},
+            )
         if result.dry_run:
             summary = {
                 "run_id": result.run_id,
@@ -477,13 +543,179 @@ def build_definitions() -> dg.Definitions:
 
     @dg.asset(
         code_version=CODE_VERSION,
+        name="archive_backfill",
+        group_name="media_quotes",
+        owners=["team:Balgove Innovations"],
+        tags={"domain": "media_quotes", "work": "archive_backfill", "mode": "rights-gated"},
+        description=(
+            "Batched archive backfill over an explicit date range. Every batch delegates to the "
+            "same rights-gated historical backfill used by `mq backfill`. Off by default: "
+            "execute=true and a positive max_cost are required to make network calls."
+        ),
+        retry_policy=dg.RetryPolicy(max_retries=1, delay=2),
+    )
+    def archive_backfill(
+        context: dg.AssetExecutionContext,
+        config: BackfillConfig,
+        settings: dg.ResourceParam[Settings],
+    ) -> dict[str, Any]:
+        from .cli.common import (
+            _ARTICLES_PER_HOUR,
+            _ARTICLES_PER_SOURCE_DAY,
+            _CALLS_PER_ARTICLE,
+            _MAX_BACKFILL_DAYS,
+            _PRICE_PER_CALL,
+        )
+        from .cli.ops import _resolve_backfill_rows
+        from .ingestion.backfill import run_historical_backfill
+        from .risk_controls import estimate_backfill
+
+        app_settings = settings
+        try:
+            start = (
+                date.fromisoformat(config.start) if config.start else app_settings.backfill_start
+            )
+            end = date.fromisoformat(config.end) if config.end else app_settings.report_date
+        except ValueError as exc:
+            raise ValueError("start and end must be YYYY-MM-DD") from exc
+        if end < start:
+            raise ValueError("end must not precede start")
+        span_days = (end - start).days + 1
+        if span_days > _MAX_BACKFILL_DAYS:
+            raise ValueError(f"backfill span exceeds the {_MAX_BACKFILL_DAYS}-day limit")
+
+        batch_ranges: list[tuple[date, date]] = []
+        cursor = start
+        while cursor <= end:
+            batch_end = min(cursor + timedelta(days=config.batch_days - 1), end)
+            batch_ranges.append((cursor, batch_end))
+            cursor = batch_end + timedelta(days=1)
+        range_labels = [f"{s.isoformat()}..{e.isoformat()}" for s, e in batch_ranges]
+        source_ids = sorted({sid.strip() for sid in config.source_ids if sid.strip()}) or None
+        requested_ids = set(source_ids) if source_ids else None
+        rows = _resolve_backfill_rows(app_settings, requested_ids)
+
+        if not config.execute:
+            estimate = estimate_backfill(
+                articles_per_source_day=_ARTICLES_PER_SOURCE_DAY,
+                sources=max(1, len(rows)),
+                days=span_days,
+                calls_per_article=_CALLS_PER_ARTICLE,
+                price_per_call=_PRICE_PER_CALL,
+                articles_per_hour=_ARTICLES_PER_HOUR,
+            )
+            plan = {
+                "execute": False,
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "batch_days": config.batch_days,
+                "batches": range_labels,
+                "estimated_calls": estimate.calls,
+                "estimated_cost": estimate.cost,
+            }
+            context.log.info(
+                f"Archive backfill plan (no network): {json.dumps(plan, sort_keys=True)}"
+            )
+            context.add_output_metadata(
+                {
+                    "execute": False,
+                    "status": "plan-only; no network calls",
+                    "batches": len(range_labels),
+                    "plan": dg.MetadataValue.json(plan),
+                }
+            )
+            return plan
+
+        if config.max_cost is None or config.max_cost <= 0 or not math.isfinite(config.max_cost):
+            raise ValueError("max_cost must be positive and finite when execute=true")
+        effective_settings = (
+            app_settings.offline_copy() if config.inference == "offline" else app_settings
+        )
+        batches: list[dict[str, Any]] = []
+        for batch_start, batch_end in batch_ranges:
+            summary = run_historical_backfill(
+                effective_settings,
+                start=batch_start,
+                end=batch_end,
+                max_cost=config.max_cost,
+                topic_id=config.topic_id,
+                # Unfiltered runs must keep canonical scope; resolved rows would narrow it.
+                source_ids=requested_ids,
+                retry_empty=config.retry_empty,
+                browser=config.browser,
+            )
+            statuses = {str(k): int(v) for k, v in summary.get("statuses", {}).items()}
+            batch = {
+                "range": f"{batch_start.isoformat()}..{batch_end.isoformat()}",
+                "manifest": str(summary.get("manifest", "")),
+                "quotes": int(summary.get("quotes", 0)),
+                "gaps": int(summary.get("gaps", 0)),
+                "discovered": int(summary.get("discovered", 0)),
+                "fetched": int(summary.get("fetched", 0)),
+                "paid_calls": int(summary.get("paid_calls", 0)),
+                "statuses": statuses,
+            }
+            batches.append(batch)
+            counts = {k: batch[k] for k in ("quotes", "gaps", "discovered", "fetched")}
+            context.log.info(
+                f"Archive backfill batch {batch['range']}: {json.dumps(counts, sort_keys=True)}"
+            )
+            issues = [str(issue) for issue in summary.get("issues", [])]
+            if issues:
+                context.log.warning(
+                    f"Archive backfill batch {batch['range']} issues: {'; '.join(issues[:5])}"
+                )
+            # A blocked or missing sitemap *page* is a normal gap: the manifest records it and
+            # the day's status carries it. Only source-wide discovery breakdowns are fatal.
+            fatal_markers = (
+                "archive discovery/fetch failed",
+                " rejected: ",
+                "sitemap limit (",
+            )
+            fatal = [issue for issue in issues if any(marker in issue for marker in fatal_markers)]
+            batch["discovery_issues"] = len(fatal)
+            if fatal:
+                message = f"Archive backfill batch {batch['range']} discovery failed: {fatal[0]}"
+                if config.accept_source_gaps:
+                    context.log.warning(
+                        f"{message} (accepted; re-run with retry_empty=true to collect it later)"
+                    )
+                else:
+                    raise RuntimeError(message)
+            incomplete = {k: v for k, v in statuses.items() if k in {"pending", "skipped"}}
+            if incomplete:
+                raise RuntimeError(
+                    f"Archive backfill batch {batch['range']} incomplete: {incomplete}"
+                )
+
+        totals = {
+            "quotes": sum(batch["quotes"] for batch in batches),
+            "gaps": sum(batch["gaps"] for batch in batches),
+            "discovered": sum(batch["discovered"] for batch in batches),
+            "fetched": sum(batch["fetched"] for batch in batches),
+            "paid_calls": sum(batch["paid_calls"] for batch in batches),
+        }
+        context.add_output_metadata(
+            {
+                "execute": True,
+                "batches": len(batches),
+                **totals,
+                "per_batch": dg.MetadataValue.json(batches),
+                "manifests": dg.MetadataValue.json([b["manifest"] for b in batches]),
+            }
+        )
+        return {"execute": True, "batches": batches, **totals}
+
+    @dg.asset(
+        code_version=CODE_VERSION,
         name="gold_set_evaluation",
         group_name="media_quotes_governance",
         owners=["team:Balgove Innovations"],
         tags={"domain": "media_quotes", "contract": "CHK-03"},
         description=(
-            "Deterministic 60/20/20 train/dev/test gold-set evaluation against acceptance "
-            "thresholds (0% false quote rate, >=90% recall, >=95% span & metadata accuracy)."
+            "Versioned gold-set evaluation against acceptance thresholds. Defaults to the "
+            "real live-feed candidate in full/fail-closed mode; synthetic-v1 remains available "
+            "for deterministic regression checks."
         ),
     )
     def gold_set_evaluation(
@@ -499,9 +731,9 @@ def build_definitions() -> dg.Definitions:
             if config.report_date
             else app_settings.report_date
         )
-        safe_gold_set = _clean_slug(config.gold_set, "synthetic-v1")
+        safe_gold_set = _clean_slug(config.gold_set, "live-feed-v3")
         metrics = evaluate_gold_set_report(
-            app_settings, gold_set=safe_gold_set, report_date=eval_date
+            app_settings, gold_set=safe_gold_set, report_date=eval_date, full=config.full
         )
         splits = metrics.get("splits", {})
         version_str = metrics["gold_set_version"]
@@ -513,6 +745,8 @@ def build_definitions() -> dg.Definitions:
         )
         md_lines = [
             f"### Gold Set Evaluation (`{version_str}` — `{date_str}`)",
+            f"- **Provenance:** `{metrics.get('provenance', 'unknown')}`",
+            f"- **Full Evaluation:** `{config.full}`",
             f"- **Overall Pass:** `{metrics['pass']}`",
             f"- **Splits:** {splits_str}",
             f"- **Article Recall:** `{metrics['article_recall']}`",
@@ -521,6 +755,7 @@ def build_definitions() -> dg.Definitions:
             f"- **Metadata Accuracy:** `{metrics['metadata_accuracy']}`",
             f"- **Section Accuracy:** `{metrics['section_accuracy']}`",
             f"- **False Quote Rate:** `{metrics['false_quote_rate']}`",
+            f"- **Judge Kappa:** `{metrics['judge_kappa']}`",
         ]
         context.log.info(
             f"Gold set {safe_gold_set} evaluated: pass={metrics['pass']}, "
@@ -531,6 +766,8 @@ def build_definitions() -> dg.Definitions:
             {
                 "gold_set_version": str(metrics["gold_set_version"]),
                 "report_date": str(metrics["report_date"]),
+                "full_evaluation": config.full,
+                "provenance": str(metrics.get("provenance", "unknown")),
                 "passed": bool(metrics["pass"]),
                 "article_recall": float(metrics["article_recall"]),
                 "quote_recall": float(metrics["quote_recall"]),
@@ -538,6 +775,9 @@ def build_definitions() -> dg.Definitions:
                 "metadata_accuracy": float(metrics["metadata_accuracy"]),
                 "section_accuracy": float(metrics["section_accuracy"]),
                 "false_quote_rate": float(metrics["false_quote_rate"]),
+                "judge_kappa": float(metrics["judge_kappa"]),
+                "judge_model_snapshot": str(metrics.get("judge_model_snapshot", "")),
+                "judge_escalations": int(metrics.get("judge_escalations", 0)),
                 "eval_report_path": dg.MetadataValue.path(
                     str(app_settings.audit_dir / f"eval-{safe_gold_set}.json")
                 ),
@@ -649,7 +889,7 @@ def build_definitions() -> dg.Definitions:
         return dg.AssetCheckResult(
             passed=bool(records),
             severity=dg.AssetCheckSeverity.ERROR,
-            metadata={"quote_count": len(records)},
+            metadata={"topic_id": topic, "quote_count": len(records)},
             description="No strict quote records were found for the partition"
             if not records
             else None,
@@ -673,7 +913,7 @@ def build_definitions() -> dg.Definitions:
         return dg.AssetCheckResult(
             passed=gates_pass,
             severity=dg.AssetCheckSeverity.ERROR,
-            metadata={"gates_pass": gates_pass},
+            metadata={"topic_id": topic, "gates_pass": gates_pass},
             description="Audit report is missing or gates did not pass" if not gates_pass else None,
         )
 
@@ -703,7 +943,7 @@ def build_definitions() -> dg.Definitions:
         return dg.AssetCheckResult(
             passed=passed,
             severity=dg.AssetCheckSeverity.ERROR,
-            metadata={"gaps": len(gaps), "disclosed": disclosed},
+            metadata={"topic_id": topic, "gaps": len(gaps), "disclosed": disclosed},
             description="Coverage gaps exist but were not disclosed" if not passed else None,
         )
 
@@ -757,6 +997,7 @@ def build_definitions() -> dg.Definitions:
             passed=passed,
             severity=dg.AssetCheckSeverity.ERROR,
             metadata={
+                "topic_id": topic,
                 "checked_quotes": len(records),
                 "violations": len(violations),
             },
@@ -769,7 +1010,7 @@ def build_definitions() -> dg.Definitions:
         asset=daily_quotes_digest,
         name="quote_rights_limits_respected",
         description=(
-            "DEC-10 / CHK-19: Exported quotes never exceed max_quote_words (<=30 words) "
+            "DEC-10 / CHK-19: Exported quotes never exceed max_quote_words (<=60 words) "
             "and always carry attribution."
         ),
     )
@@ -807,6 +1048,7 @@ def build_definitions() -> dg.Definitions:
             passed=passed,
             severity=dg.AssetCheckSeverity.ERROR,
             metadata={
+                "topic_id": topic,
                 "checked_quotes": len(records),
                 "over_limit_or_unattributed": len(decision.rejected),
                 "max_quote_words": app_settings.max_quote_words,
@@ -841,7 +1083,11 @@ def build_definitions() -> dg.Definitions:
             return dg.AssetCheckResult(
                 passed=True,
                 severity=dg.AssetCheckSeverity.WARN,
-                metadata={"source_mode": source_mode, "provenance": provenance},
+                metadata={
+                    "topic_id": topic,
+                    "source_mode": source_mode,
+                    "provenance": provenance,
+                },
                 description="Fixture replay run; live-export provenance check not applicable.",
             )
         path = _store_path(
@@ -851,7 +1097,11 @@ def build_definitions() -> dg.Definitions:
             return dg.AssetCheckResult(
                 passed=False,
                 severity=dg.AssetCheckSeverity.ERROR,
-                metadata={"source_mode": source_mode, "provenance": provenance},
+                metadata={
+                    "topic_id": topic,
+                    "source_mode": source_mode,
+                    "provenance": provenance,
+                },
                 description=f"Canonical live export missing: {path}",
             )
         offenders = [
@@ -863,6 +1113,7 @@ def build_definitions() -> dg.Definitions:
             passed=not offenders,
             severity=dg.AssetCheckSeverity.ERROR,
             metadata={
+                "topic_id": topic,
                 "source_mode": source_mode,
                 "provenance": provenance,
                 "fixture_records": len(offenders),
@@ -885,7 +1136,7 @@ def build_definitions() -> dg.Definitions:
         settings: dg.ResourceParam[Settings],
     ) -> dg.AssetCheckResult:
         del context
-        safe_gold_set = _clean_slug(config.gold_set, "synthetic-v1")
+        safe_gold_set = _clean_slug(config.gold_set, "live-feed-v3")
         path = settings.audit_dir / f"eval-{safe_gold_set}.json"
         if not path.is_file():
             return dg.AssetCheckResult(
@@ -912,6 +1163,12 @@ def build_definitions() -> dg.Definitions:
         name="daily_quotes_digest_job",
         selection=[daily_quotes_digest],
         tags={"domain": "media_quotes"},
+    )
+
+    backfill_job = dg.define_asset_job(
+        name="archive_backfill_job",
+        selection=[archive_backfill],
+        tags={"domain": "media_quotes", "work": "archive_backfill"},
     )
 
     governance_job = dg.define_asset_job(
@@ -1022,14 +1279,31 @@ def build_definitions() -> dg.Definitions:
         context.update_cursor(json.dumps(cursor_payload, sort_keys=True))
         if alerts:
             details = "; ".join(alerts)
-            context.log.warning(
+            alert_path = app_settings.audit_dir / "sla-alerts.json"
+            alert_path.parent.mkdir(parents=True, exist_ok=True)
+            alert_path.write_text(
+                json.dumps(
+                    {
+                        "checked_at": now.isoformat(),
+                        "alerts": alerts,
+                        "overdue_quote_ids": sorted(all_overdue),
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            context.log.error(
                 f"RSK-07 SLA breach: {len(all_overdue)} obsolescence review flag(s) overdue "
-                f">24h by provenance: {details}"
+                f">24h by provenance: {details}; saved to {alert_path}"
             )
             return dg.SensorResult(
                 skip_reason=dg.SkipReason(
                     f"ALERT: {len(all_overdue)} overdue review item(s): "
-                    f"{', '.join(sorted(all_overdue))} (by provenance: {details})"
+                    f"{', '.join(sorted(all_overdue))} (by provenance: {details}); "
+                    f"saved to {alert_path}"
                 )
             )
         if all_overdue:
@@ -1041,7 +1315,12 @@ def build_definitions() -> dg.Definitions:
         )
 
     return dg.Definitions(
-        assets=[daily_quotes_digest, gold_set_evaluation, retention_readiness_report],
+        assets=[
+            daily_quotes_digest,
+            archive_backfill,
+            gold_set_evaluation,
+            retention_readiness_report,
+        ],
         asset_checks=[
             export_schema_valid,
             audit_gates_pass,
@@ -1052,7 +1331,7 @@ def build_definitions() -> dg.Definitions:
             gold_set_thresholds_met,
             retention_index_bloat_within_limit,
         ],
-        jobs=[job, governance_job],
+        jobs=[job, backfill_job, governance_job],
         schedules=[daily_digest_schedule, tier1_six_hourly_schedule],
         sensors=[review_queue_sla_sensor],
         resources=job_resource_defs,
@@ -1060,6 +1339,11 @@ def build_definitions() -> dg.Definitions:
 
 
 _defs: dg.Definitions | None = None
+
+
+def __dir__() -> list[str]:
+    """Expose only the lazy ``defs``; a cached ``_defs`` would look like a second Definitions."""
+    return [name for name in globals() if name != "_defs"] + ["defs"]
 
 
 def __getattr__(name: str) -> Any:

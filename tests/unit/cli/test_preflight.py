@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+import media_quotes.cli.preflight as preflight
 from conftest import llm_settings, settings_for
 from media_quotes.cli.common import EXIT_FAILURE, EXIT_OK
 from media_quotes.cli.preflight import _do_preflight
@@ -52,6 +55,7 @@ def test_postgres_probe_success_and_failure(
 ) -> None:
     import media_quotes.db.engine as engine_module
 
+    monkeypatch.setattr(preflight, "_check_docker", lambda _settings, _probe: ("disabled", "test"))
     settings = settings_for(tmp_path, persist_to_postgres=True)
     monkeypatch.setattr(engine_module, "create_db_engine", lambda _settings: _Engine())
 
@@ -70,3 +74,118 @@ def test_llm_missing_cache_is_a_blocker(tmp_path: Path, capsys: pytest.CaptureFi
     out = capsys.readouterr().out
     assert "misconfigured" in out
     assert "PERSIST_TO_POSTGRES" in out
+
+
+class _FakeHttpClient:
+    status_code = 200
+
+    def __init__(self, **kwargs: object) -> None:
+        return None
+
+    def __enter__(self) -> _FakeHttpClient:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def get(self, url: str, *, headers: dict[str, str]) -> _FakeHttpClient:
+        assert url.endswith("/models")
+        assert headers["Authorization"].startswith("Bearer ")
+        return self
+
+    def json(self) -> dict[str, list[dict[str, str]]]:
+        return {"data": [{"id": "openai/gpt-4o-mini-2024-07-18"}]}
+
+
+def test_docker_and_llm_live_probes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(preflight.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(preflight, "_installed", lambda _module: True)
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[1:3] == ["compose", "config"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "27.0.1\n", "")
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+    monkeypatch.setattr(preflight.httpx, "Client", _FakeHttpClient)
+
+    settings: Any = llm_settings(
+        persist_to_postgres=True,
+        otel_enabled=True,
+        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+    )
+    assert _do_preflight(settings, probe=True) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "compose config valid; Docker 27.0.1" in out
+    assert "pinned model listed" in out
+
+
+def test_docker_subprocesses_run_from_project_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.config import PROJECT_ROOT
+
+    monkeypatch.chdir(tmp_path)  # invoke from anywhere; compose.yml lives at the project root
+    monkeypatch.setattr(preflight.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(preflight, "_installed", lambda _module: True)
+    seen: list[object] = []
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(kwargs.get("cwd"))
+        if args[1:3] == ["compose", "config"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "27.0.1\n", "")
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+    settings = settings_for(
+        tmp_path,
+        otel_enabled=True,
+        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+    )
+    assert _do_preflight(settings, probe=True) == EXIT_OK
+    assert seen == [PROJECT_ROOT, PROJECT_ROOT]
+
+
+def test_docker_daemon_down_is_a_blocker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(preflight.shutil, "which", lambda _name: "/usr/bin/docker")
+    monkeypatch.setattr(preflight, "_installed", lambda _module: True)
+
+    def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if args[1:3] == ["compose", "config"]:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 1, "", "Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+    settings = settings_for(
+        tmp_path,
+        otel_enabled=True,
+        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+    )
+    assert _do_preflight(settings, probe=True) == EXIT_FAILURE
+    out = capsys.readouterr().out
+    assert "unreachable" in out and "Cannot connect to the Docker daemon" in out
+
+
+def test_chat_probe_uses_one_completion(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Completions:
+        def create(self, **kwargs: object) -> SimpleNamespace:
+            assert kwargs["max_tokens"] == 1
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
+
+    class _FakeChatClient:
+        chat = SimpleNamespace(completions=_Completions())
+
+    monkeypatch.setattr(preflight.httpx, "Client", _FakeHttpClient)
+    monkeypatch.setattr(
+        "media_quotes.ai.llm_openrouter.make_openrouter_client",
+        lambda _settings: _FakeChatClient(),
+    )
+    status, detail = preflight._probe_llm(
+        llm_settings(persist_to_postgres=True), True, True, "ok", "configured"
+    )
+    assert status == "ok"
+    assert "chat reply in" in detail

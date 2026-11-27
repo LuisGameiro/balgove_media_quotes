@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ..ai.llm import make_provider
+from ..ai.metering import CallMeter, call_meter
 from ..config import DEFAULT_TOPIC_ID, Settings
 from ..enums import AcquisitionProvenance
 from ..exceptions import ConfigError
@@ -46,7 +47,8 @@ def _resolve_backfill_rows(
     """Resolve backfill rows: explicit ids win at any tier; otherwise exclude tier 4."""
     rows = _load_registry(settings)
     if source_ids is None:
-        return [row for row in rows if row.tier < 4]
+        # Tiers are categories now, so backfill is gated on usability, not a tier number.
+        return [row for row in rows if row.usable]
     by_id = {row.source_id: row for row in rows}
     unknown = source_ids - by_id.keys()
     if unknown:
@@ -67,12 +69,18 @@ def _do_backfill(  # pragma: no cover
     provenance: AcquisitionProvenance = "fixture",
     source_ids: set[str] | None = None,
     retry_empty: bool = False,
+    allow_paid: bool = False,
+    max_calls: int | None = None,
+    browser: bool = False,
 ) -> int:
     if end < start:
         raise ConfigError("--to must not precede --from")
     span = (end - start).days + 1
     if span > _MAX_BACKFILL_DAYS:
         raise ConfigError(f"backfill span exceeds the {_MAX_BACKFILL_DAYS}-day limit")
+    if allow_paid and (max_calls is None or max_calls <= 0):
+        raise ConfigError("--allow-paid requires a positive --max-calls")
+    meter = CallMeter(max_calls) if allow_paid and max_calls is not None else None
     rows = _resolve_backfill_rows(settings, source_ids)
     resolved_ids = {row.source_id for row in rows}
     base = estimate_backfill(
@@ -114,8 +122,12 @@ def _do_backfill(  # pragma: no cover
     )
     note = "budget not capped"
     if source_mode == "live":
-        note = "paid inference disabled; actual paid calls are zero (operator cap only)"
-        print("Archive backfill: paid inference is disabled; actual paid calls are zero.")
+        note = (
+            f"paid inference is metered; hard cap {max_calls} live call(s)"
+            if allow_paid
+            else "paid inference is disabled; actual paid calls are zero (operator cap only)"
+        )
+        print(f"Archive backfill: {note}.")
     elif max_cost is not None:
         note = budget_gate(estimate, max_cost)
     print(
@@ -132,51 +144,62 @@ def _do_backfill(  # pragma: no cover
     if execute and max_cost is None:
         raise ConfigError("--max-cost is required to execute a backfill")
     if execute and not dry_run:
-        if source_mode == "live":
-            from ..ingestion.backfill import run_historical_backfill
+        with call_meter(meter):
+            if source_mode == "live":
+                from ..ingestion.backfill import run_historical_backfill
 
-            if max_cost is None:
-                raise ConfigError("--max-cost is required to execute a backfill")
-            print(f"Budget: {note}; executing bounded historical backfill (archive).")
-            summary = run_historical_backfill(
-                settings,
-                start=start,
-                end=end,
-                max_cost=max_cost,
-                topic_id=topic_id,
-                source_ids=resolved_ids,
-                retry_empty=retry_empty,
+                if max_cost is None:
+                    raise ConfigError("--max-cost is required to execute a backfill")
+                print(f"Budget: {note}; executing bounded historical backfill (archive).")
+                summary = run_historical_backfill(
+                    settings,
+                    start=start,
+                    end=end,
+                    max_cost=max_cost,
+                    topic_id=topic_id,
+                    # An unfiltered CLI backfill must stay canonical; resolved_ids is only
+                    # for the estimate and row resolution above.
+                    source_ids=source_ids,
+                    retry_empty=retry_empty,
+                    allow_paid=allow_paid,
+                    browser=browser,
+                )
+                summary["paid_calls"] = meter.calls if meter is not None else 0
+                print(f"Manifest: {summary['manifest']}")
+                print(
+                    f"Backfill summary: {json.dumps(summary, ensure_ascii=False, sort_keys=True)}"
+                )
+                return EXIT_GAPS if summary["gaps"] else EXIT_OK
+
+            from ..pipeline import run_daily_pipeline
+
+            print(f"Budget: {note}; executing bounded historical backfill ({source_mode}).")
+            total_quotes = 0
+            total_gaps = 0
+            persisted_quotes = 0
+            for day_offset in range(span):
+                current = start + timedelta(days=day_offset)
+                result = run_daily_pipeline(
+                    settings,
+                    report_date=current,
+                    dry_run=False,
+                    pipeline="mq-backfill",
+                    topic_id=topic_id,
+                    source_mode=source_mode,
+                    provenance=provenance,
+                    source_ids=resolved_ids,
+                )
+                total_quotes += len(result.records)
+                total_gaps += len(result.gaps)
+                persisted_quotes += int(result.persistence.get("stored_quotes", 0))
+            print(
+                f"Backfill executed: {span} day(s), {total_quotes} verified quote(s), "
+                f"{total_gaps} coverage gap(s), "
+                f"{persisted_quotes} Postgres quote row(s) persisted."
             )
-            print(f"Manifest: {summary['manifest']}")
-            print(f"Backfill summary: {json.dumps(summary, ensure_ascii=False, sort_keys=True)}")
-            return EXIT_GAPS if summary["gaps"] else EXIT_OK
-
-        from ..pipeline import run_daily_pipeline
-
-        print(f"Budget: {note}; executing bounded historical backfill ({source_mode}).")
-        total_quotes = 0
-        total_gaps = 0
-        persisted_quotes = 0
-        for day_offset in range(span):
-            current = start + timedelta(days=day_offset)
-            result = run_daily_pipeline(
-                settings,
-                report_date=current,
-                dry_run=False,
-                pipeline="mq-backfill",
-                topic_id=topic_id,
-                source_mode=source_mode,
-                provenance=provenance,
-                source_ids=resolved_ids,
-            )
-            total_quotes += len(result.records)
-            total_gaps += len(result.gaps)
-            persisted_quotes += int(result.persistence.get("stored_quotes", 0))
-        print(
-            f"Backfill executed: {span} day(s), {total_quotes} verified quote(s), "
-            f"{total_gaps} coverage gap(s), {persisted_quotes} Postgres quote row(s) persisted."
-        )
-        return EXIT_GAPS if total_gaps else EXIT_OK
+            if meter is not None:
+                print(f"Live model calls: {meter.calls} (cap {meter.max_calls}).")
+            return EXIT_GAPS if total_gaps else EXIT_OK
 
     print(f"Budget: {note}; pass --execute to run daily partitions for this period.")
     if not dry_run:
@@ -243,6 +266,41 @@ def _do_audit_quotes(
     return EXIT_OK
 
 
+def _do_audit_data(
+    settings: Settings,
+    *,
+    report_date: date,
+    topic_id: str | None,
+    limit: int,
+    max_cost: float | None,
+    execute: bool,
+    apply: bool,
+    provenance: AcquisitionProvenance = "live_feed",
+    source_id: str | None = None,
+) -> int:  # pragma: no cover
+    import json
+
+    from ..ai.data_audit import audit_data, write_report
+
+    report, path = audit_data(
+        settings,
+        report_date=report_date,
+        topic_id=topic_id,
+        limit=limit,
+        max_cost=max_cost,
+        execute=execute,
+        apply=apply,
+        provenance=provenance,
+        source_id=source_id,
+    )
+    if execute:
+        write_report(report, path)
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+    if execute:
+        print(f"Data audit report: {path}")
+    return EXIT_OK
+
+
 def _do_sources(
     settings: Settings,
     *,
@@ -258,12 +316,8 @@ def _do_sources(
     topic_id: str | None = None,
     probe: bool = False,
     live: bool = False,
-    backfill: bool = False,
     max_cost: float | None = None,
 ) -> int:  # pragma: no cover
-    if backfill and action == "list":
-        action = "backfill"
-
     if action == "add":
         if not source_id or not homepage_url:
             raise ConfigError("sources --action add requires --source-id and --homepage-url")

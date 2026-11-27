@@ -164,7 +164,7 @@ def test_fixture_and_live_review_queues_coexist(tmp_path: Path) -> None:
     settings.audit_dir.mkdir(parents=True, exist_ok=True)
     fixture_path = settings.audit_dir / "review-queue.json"
     live_path = settings.audit_dir / "review-queue-live_feed.json"
-    bing_path = settings.audit_dir / "review-queue-live_bing.json"
+    manual_path = settings.audit_dir / "review-queue-manual_sample.json"
     shared_fixture = {"flags": [_flag_payload("Q-SHARED")]}
     shared_live = {"flags": [_flag_payload("Q-SHARED")]}
     fixture_path.write_text(json.dumps(shared_fixture), encoding="utf-8")
@@ -180,10 +180,13 @@ def test_fixture_and_live_review_queues_coexist(tmp_path: Path) -> None:
     assert json.loads(live_path.read_text(encoding="utf-8"))["flags"][0]["state"] == "confirmed"
     assert json.loads(fixture_path.read_text(encoding="utf-8")) == shared_fixture
 
-    assert _do_review(settings, action="seed", quote_id="Q-BING-SEED", provenance="live_bing") == 0
-    assert bing_path.is_file()
-    seeded = json.loads(bing_path.read_text(encoding="utf-8"))["flags"]
-    assert seeded[0]["evidence"]["old_quote_id"] == "Q-BING-SEED"
+    assert (
+        _do_review(settings, action="seed", quote_id="Q-MANUAL-SEED", provenance="manual_sample")
+        == 0
+    )
+    assert manual_path.is_file()
+    seeded = json.loads(manual_path.read_text(encoding="utf-8"))["flags"]
+    assert seeded[0]["evidence"]["old_quote_id"] == "Q-MANUAL-SEED"
     assert json.loads(fixture_path.read_text(encoding="utf-8")) == shared_fixture
     assert json.loads(live_path.read_text(encoding="utf-8"))["flags"][0]["state"] == "confirmed"
 
@@ -285,6 +288,19 @@ def test_restore_drill_needs_two_exports(
 ) -> None:
     assert _do_restore_drill(settings_for(tmp_path)) == 1
     assert "--reference" in capsys.readouterr().out
+
+
+def test_restore_drill_rejects_fallback_to_the_reference_itself(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = settings_for(tmp_path, report_date=date(2026, 11, 19))
+    fixtures_dir = settings.export_dir / "fixtures"
+    fixtures_dir.mkdir(parents=True)
+    reference = fixtures_dir / "quotes-2026-11-18.jsonl"
+    reference.write_text("", encoding="utf-8")
+
+    assert _do_restore_drill(settings, reference=reference) == 1
+    assert "missing export" in capsys.readouterr().out
 
 
 def test_restore_drill_with_two_files_and_reference(

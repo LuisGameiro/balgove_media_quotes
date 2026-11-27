@@ -120,6 +120,29 @@ def test_extract_text_variations() -> None:
     )
 
 
+def test_extract_text_rejects_incomplete_responses_results() -> None:
+    def result(body: dict[str, object]) -> dict[str, object]:
+        return {"response": {"status_code": 200, "body": body}}
+
+    assert _extract_text(result({"status": "incomplete", "output_text": "Partial"})) is None
+    assert _extract_text(result({"status": "in_progress", "output_text": "Partial"})) is None
+    assert _extract_text(result({"status": "failed", "output_text": "Partial"})) is None
+    assert (
+        _extract_text(
+            result(
+                {
+                    "status": "completed",
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "output_text": "Partial",
+                }
+            )
+        )
+        is None
+    )
+    assert _extract_text(result({"status": "completed", "output_text": "Complete"})) == "Complete"
+    assert _extract_text(result({"status": "success", "output_text": "Complete"})) == "Complete"
+
+
 def test_apply_results_never_caches_plain_text_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     from collections.abc import Iterator
     from contextlib import contextmanager

@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
+import subprocess
+import time
 from collections.abc import Callable
+from typing import Any
 
+import httpx
 from sqlalchemy import text
 
-from ..config import Settings
+from ..config import PROJECT_ROOT, Settings
 from ..validation import validate_data_dir
 from .common import DATA_DIR, EXIT_FAILURE, EXIT_OK
 
@@ -124,19 +129,105 @@ def _check_dagster(settings: Settings) -> Status:
     return "ok", "flags set; start existing schedules with scripts/ops/enable_automation.ps1"
 
 
+def _check_docker(settings: Settings, probe: bool) -> Status:
+    needed = settings.persist_to_postgres or settings.sync_to_neo4j or settings.otel_enabled
+    if not needed:
+        return _disabled("no Docker-backed feature enabled")
+    if not probe:
+        return "config-ok", "Docker-backed features enabled (probe skipped)"
+    docker = shutil.which("docker")
+    if docker is None:
+        return "misconfigured", "docker CLI is not on PATH"
+    try:
+        compose = subprocess.run(  # noqa: S603 - PATH-resolved docker with fixed arguments
+            [docker, "compose", "config", "--quiet"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            cwd=PROJECT_ROOT,
+        )
+        if compose.returncode != 0:
+            return "misconfigured", (compose.stderr or "invalid docker-compose.yml").strip()[:200]
+        daemon = subprocess.run(  # noqa: S603 - PATH-resolved docker with fixed arguments
+            [docker, "info", "--format", "{{.ServerVersion}}"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            cwd=PROJECT_ROOT,
+        )
+        if daemon.returncode != 0:
+            return "unreachable", (daemon.stderr or "Docker daemon not running").strip()[:200]
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "unreachable", f"{type(exc).__name__}: {exc}"
+    return "ok", f"compose config valid; Docker {daemon.stdout.strip()}"
+
+
+def _probe_llm(
+    settings: Settings, probe: bool, chat: bool, config_state: str, detail: str
+) -> Status:
+    if config_state == "disabled":
+        return "skipped", detail
+    if config_state == "misconfigured":
+        return "skipped", detail
+    if not probe:
+        return "config-ok", "OpenRouter configured (probe skipped)"
+
+    key = settings.openrouter_api_key.get_secret_value() if settings.openrouter_api_key else ""
+    url = f"{settings.openrouter_base_url.rstrip('/')}/models"
+    try:
+        with httpx.Client(timeout=settings.openrouter_timeout_seconds) as client:
+            response = client.get(url, headers={"Authorization": f"Bearer {key}"})
+    except Exception as exc:
+        return "unreachable", f"{type(exc).__name__}: {exc}"
+    if response.status_code != 200:
+        return "unreachable", f"GET /models returned HTTP {response.status_code}"
+
+    payload: Any = response.json()
+    models = payload.get("data", payload) if isinstance(payload, dict) else payload
+    ids = (
+        {str(item.get("id") or "") for item in models if isinstance(item, dict)}
+        if isinstance(models, list)
+        else set()
+    )
+    pinned = str(settings.llm_model_snapshot).strip().lower()
+    if ids and pinned not in ids:
+        return "misconfigured", f"pinned model {settings.llm_model_snapshot} is not listed"
+    result = f"GET /models OK; pinned model listed ({len(ids)} models)"
+
+    if not chat:
+        return "ok", result
+    from ..ai.llm_openrouter import make_openrouter_client
+
+    started = time.monotonic()
+    try:
+        client = make_openrouter_client(settings)
+        completion = client.chat.completions.create(
+            model=settings.llm_model_snapshot,
+            messages=[{"role": "user", "content": "Reply with the single word: ok"}],
+            max_tokens=1,
+        )
+        str(completion.choices[0].message.content or "")
+    except Exception as exc:
+        return "unreachable", f"chat probe failed: {type(exc).__name__}: {exc}"
+    return "ok", f"{result}; chat reply in {time.monotonic() - started:.2f}s"
+
+
 def _report(label: str, status: Status) -> tuple[str, bool]:
     state, detail = status
     failed = state in {"unreachable", "misconfigured"}
     return f"{label:<20} {state:<13} {detail}", failed
 
 
-def _do_preflight(settings: Settings, *, probe: bool = True) -> int:
-    """Print one line per feature; return failure only for a real blocker."""
+def _do_preflight(settings: Settings, *, probe: bool = True, chat_probe: bool = False) -> int:
+    """Print config analysis, then live probes; fail only on a real blocker."""
+    llm_status = _check_llm(settings)
     checks: list[tuple[str, Callable[[], Status]]] = [
         ("data files", _check_data),
         ("postgres", lambda: _check_postgres(settings, probe)),
         ("neo4j", lambda: _check_graph(settings, probe)),
-        ("llm / openrouter", lambda: _check_llm(settings)),
+        ("llm / openrouter", lambda: llm_status),
         ("dashboard", lambda: _check_dashboard(settings)),
         ("otel", lambda: _check_otel(settings)),
         ("dagster", lambda: _check_dagster(settings)),
@@ -145,6 +236,16 @@ def _do_preflight(settings: Settings, *, probe: bool = True) -> int:
     print("== mq preflight ==")
     for label, check in checks:
         line, is_failed = _report(label, check())
+        print(line)
+        failed = failed or is_failed
+
+    print("== live probes ==")
+    probes: list[tuple[str, Status]] = [
+        ("docker / compose", _check_docker(settings, probe)),
+        ("llm responsive", _probe_llm(settings, probe, chat_probe, *llm_status)),
+    ]
+    for label, status in probes:
+        line, is_failed = _report(label, status)
         print(line)
         failed = failed or is_failed
     return EXIT_FAILURE if failed else EXIT_OK

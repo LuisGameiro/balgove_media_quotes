@@ -355,6 +355,9 @@ def _do_restore_drill(
         reference = files[1] if current_path == files[0] else files[0]
     elif not current_path.is_file() and files:
         current_path = files[0]
+        if current_path.resolve() == reference.resolve():
+            print(f"restore drill missing export: {current_path}")
+            return EXIT_FAILURE
 
     if not current_path.is_file() or not reference.is_file():
         print(f"restore drill missing export: {current_path} or {reference}")
@@ -366,3 +369,133 @@ def _do_restore_drill(
     for reason in reasons:
         print(f"  {reason}")
     return EXIT_OK if ok else EXIT_FAILURE
+
+
+# Fixture purge: Postgres is authoritative; SQLAlchemy Core text() mirrors _do_blob_prune.
+_FIXTURE_COUNT_SQL = {
+    "quotes": "SELECT count(*) FROM quotes WHERE provenance = 'fixture'",
+    "articles": "SELECT count(*) FROM articles WHERE provenance = 'fixture'",
+    "quote_classifications": (
+        "SELECT count(*) FROM quote_classifications AS qc "
+        "JOIN quotes AS q ON qc.quote_id = q.quote_id WHERE q.provenance = 'fixture'"
+    ),
+    "obsolescence_flags": (
+        "SELECT count(*) FROM obsolescence_flags AS f "
+        "JOIN quotes AS q ON f.quote_id = q.quote_id WHERE q.provenance = 'fixture'"
+    ),
+    "digests": "SELECT count(*) FROM digests WHERE provenance = 'fixture'",
+}
+_FIXTURE_IDS_SQL = "SELECT canonical_quote_id FROM quotes WHERE provenance = 'fixture'"
+# FK-safe order: child rows (classifications/flags) before quotes, then articles.
+_FIXTURE_DELETE_SQL = (
+    (
+        "quote_classifications",
+        "DELETE FROM quote_classifications WHERE quote_id IN "
+        "(SELECT quote_id FROM quotes WHERE provenance = 'fixture')",
+    ),
+    (
+        "obsolescence_flags",
+        "DELETE FROM obsolescence_flags WHERE quote_id IN "
+        "(SELECT quote_id FROM quotes WHERE provenance = 'fixture')",
+    ),
+    ("quotes", "DELETE FROM quotes WHERE provenance = 'fixture'"),
+    ("articles", "DELETE FROM articles WHERE provenance = 'fixture'"),
+    ("digests", "DELETE FROM digests WHERE provenance = 'fixture'"),
+)
+_PURGE_TABLES = (
+    "quotes",
+    "articles",
+    "quote_classifications",
+    "obsolescence_flags",
+    "digests",
+    "neo4j_quotes",
+)
+# Graph nodes carry no provenance, so the ids must come from Postgres fixture quotes.
+_NEO4J_COUNT_CYPHER = "MATCH (q:Quote) WHERE q.canonical_quote_id IN $ids RETURN count(q) AS count"
+_NEO4J_DELETE_CYPHER = "MATCH (q:Quote) WHERE q.canonical_quote_id IN $ids DETACH DELETE q"
+
+
+def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
+    """Plan by default; with --execute irreversibly delete fixture rows and Quote nodes."""
+    from sqlalchemy import text
+
+    from ..pipeline import default_session_context
+
+    planned = {name: 0 for name in _PURGE_TABLES}
+    deleted = {name: 0 for name in _PURGE_TABLES}
+    issues: list[str] = []
+    postgres = "unavailable"
+    neo4j = "unavailable"
+    fixture_ids: list[str] = []
+
+    # Read the plan and the authoritative id list first; no irreversible write yet.
+    if settings.persist_to_postgres:
+        try:
+            with default_session_context(settings) as session:
+                for name, sql in _FIXTURE_COUNT_SQL.items():
+                    planned[name] = int(session.execute(text(sql)).scalar() or 0)
+                fixture_ids = [
+                    str(value) for value in session.execute(text(_FIXTURE_IDS_SQL)).scalars().all()
+                ]
+            postgres = "ok"
+        except Exception as exc:
+            issues.append(f"postgres unavailable: {exc}")
+            fixture_ids = []  # never touch graph nodes when the authoritative store failed
+    else:
+        issues.append("postgres unavailable: persistence is disabled")
+
+    # Graph work happens before the Postgres commit: a required graph failure must abort
+    # the purge instead of leaving stale Quote nodes behind.
+    if not settings.sync_to_neo4j:
+        issues.append("neo4j unavailable: SYNC_TO_NEO4J is false")
+    elif not fixture_ids:
+        issues.append("neo4j unavailable: no fixture canonical_quote_id list from Postgres")
+    else:
+        from ..graph import get_driver, graph_session
+
+        driver = None
+        try:
+            driver = get_driver(settings)
+            with graph_session(driver, settings.neo4j_database) as graph:
+                rows = graph.run(_NEO4J_COUNT_CYPHER, ids=fixture_ids).data()
+                planned["neo4j_quotes"] = int(rows[0]["count"]) if rows else 0
+                if execute:
+                    graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids)
+                    deleted["neo4j_quotes"] = planned["neo4j_quotes"]
+            neo4j = "ok"
+        except Exception as exc:
+            issues.append(f"neo4j unavailable: {exc}")
+        finally:
+            if driver is not None:
+                driver.close()
+
+    graph_deletion_required = execute and settings.sync_to_neo4j and bool(fixture_ids)
+    if execute and postgres == "ok" and not (graph_deletion_required and neo4j == "unavailable"):
+        try:
+            with default_session_context(settings) as session:
+                for name, sql in _FIXTURE_DELETE_SQL:
+                    deleted[name] = max(int(session.execute(text(sql)).rowcount), 0)
+                session.commit()
+        except Exception as exc:
+            issues.append(f"postgres delete failed: {exc}")
+            postgres = "unavailable"
+            for name, _sql in _FIXTURE_DELETE_SQL:
+                deleted[name] = 0
+
+    report = {
+        "command": "maintenance purge-fixtures",
+        "dry_run": not execute,
+        "executed": execute,
+        "postgres": postgres,
+        "neo4j": neo4j,
+        "planned": planned,
+        "deleted": deleted,
+        "issues": issues,
+    }
+    print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
+    # Postgres is authoritative, but a required graph deletion that failed leaves stale
+    # Quote nodes behind: that is a partial failure and must not report success.
+    failed = (execute and postgres == "unavailable") or (
+        graph_deletion_required and neo4j == "unavailable"
+    )
+    return EXIT_FAILURE if failed else EXIT_OK

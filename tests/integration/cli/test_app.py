@@ -22,8 +22,15 @@ def test_validate_alias(capsys) -> None:
 
 
 def test_bootstrap_command_is_offline(monkeypatch) -> None:
-    monkeypatch.setattr("media_quotes.cli.app._bootstrap", lambda: 7)
+    seen: dict[str, object] = {}
+
+    def fake_bootstrap(**kwargs: object) -> int:
+        seen.update(kwargs)
+        return 7
+
+    monkeypatch.setattr("media_quotes.cli.app._bootstrap", fake_bootstrap)
     assert cli.main(["bootstrap"]) == 7
+    assert seen == {"allow_legacy_retag": False}
 
 
 def test_data_dir_points_at_project_data() -> None:

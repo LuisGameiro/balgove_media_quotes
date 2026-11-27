@@ -181,8 +181,8 @@ def test_provenance_option_reaches_audit_digest_export_and_drill(
     assert calls["_do_export"]["provenance"] == "live_feed"
     assert calls["_do_export"]["from_db"] is True
 
-    assert main(["restore-drill", "--provenance", "live_bing"]) == 0
-    assert calls["_do_restore_drill"]["provenance"] == "live_bing"
+    assert main(["restore-drill", "--provenance", "live_feed"]) == 0
+    assert calls["_do_restore_drill"]["provenance"] == "live_feed"
 
     with pytest.raises(SystemExit):
         main(["digest", "--provenance", "not-a-provenance"])

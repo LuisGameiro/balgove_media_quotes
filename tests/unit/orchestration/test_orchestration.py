@@ -9,13 +9,14 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from pydantic import SecretStr
 
 pytest.importorskip("dagster")
 
+from dagster import AssetsDefinition, Definitions, ScheduleDefinition
 from dagster._core.errors import DagsterMaxRetriesExceededError
 
 import media_quotes.orchestration as orchestration
@@ -49,10 +50,20 @@ def test_importing_constants_does_not_build_definitions(
     assert orchestration.PARTITION_START
 
 
+def test_lazy_defs_is_discoverable_by_dagster() -> None:
+    assert "defs" in dir(orchestration)
+    assert isinstance(orchestration.defs, Definitions)
+
+
 def test_jobs_carry_concurrency_tag() -> None:
     defs = build_definitions()
-    for name in ("daily_quotes_digest_job", "governance_audit_job"):
+    for name in (
+        "daily_quotes_digest_job",
+        "archive_backfill_job",
+        "governance_audit_job",
+    ):
         assert defs.resolve_job_def(name).run_tags.get("domain") == "media_quotes"
+    assert defs.resolve_job_def("archive_backfill_job").run_tags.get("work") == "archive_backfill"
 
 
 def _check_names(defs: Any) -> list[str]:
@@ -66,20 +77,23 @@ def _make_settings(tmp_path: Path) -> Settings:
 
 def test_definitions_expose_asset_job_checks_and_schedule() -> None:
     defs = build_definitions()
-    assert sorted(asset.key.to_user_string() for asset in defs.assets) == [
+    assets = cast(list[AssetsDefinition], list(defs.assets or []))
+    assert sorted(asset.key.to_user_string() for asset in assets) == [
+        "archive_backfill",
         "daily_quotes_digest",
         "gold_set_evaluation",
         "retention_readiness_report",
     ]
-    assert sorted(job.name for job in defs.jobs) == [
+    assert sorted(job.name for job in defs.jobs or []) == [
+        "archive_backfill_job",
         "daily_quotes_digest_job",
         "governance_audit_job",
     ]
-    assert [schedule.name for schedule in defs.schedules] == [
+    assert [schedule.name for schedule in defs.schedules or []] == [
         "daily_digest_schedule",
         "tier1_six_hourly_schedule",
     ]
-    assert [sensor.name for sensor in defs.sensors] == ["review_queue_sla_sensor"]
+    assert [sensor.name for sensor in defs.sensors or []] == ["review_queue_sla_sensor"]
     assert _check_names(defs) == [
         "audit_gates_pass",
         "coverage_gaps_disclosed",
@@ -96,46 +110,76 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
 
 def test_schedule_runs_daily_at_0600_utc() -> None:
     defs = build_definitions()
-    schedule = defs.schedules[0]
-    assert schedule.cron_schedule == SCHEDULE_CRON == "0 6 * * *"
+    schedule = cast(list[ScheduleDefinition], list(defs.schedules or []))[0]
+    assert schedule.cron_schedule == SCHEDULE_CRON == "0 7 * * *"
     assert schedule.execution_timezone == SCHEDULE_TIMEZONE == "UTC"
 
 
 def test_asset_has_governance_metadata() -> None:
     defs = build_definitions()
-    spec = next(iter(defs.assets[0].specs))
+    assets = cast(list[AssetsDefinition], list(defs.assets or []))
+    spec = next(iter(assets[0].specs))
     assert spec.group_name == "media_quotes"
     assert spec.code_version == CODE_VERSION
     assert spec.tags.get("domain") == "media_quotes"
 
 
-def test_schedule_emits_todays_partition_at_0600() -> None:
+def test_schedule_emits_todays_partition_at_0700() -> None:
     import dagster as dg
 
     defs = build_definitions()
-    scheduled = datetime(2026, 11, 20, 6, tzinfo=UTC)
+    scheduled = datetime(2026, 11, 20, 7, tzinfo=UTC)
     context = dg.build_schedule_context(
         repository_def=defs.get_repository_def(),
         scheduled_execution_time=scheduled,
     )
-    request = defs.schedules[0]._execution_fn.decorated_fn(context)
+    schedule = cast(list[ScheduleDefinition], list(defs.schedules or []))[0]
+    # dagster's stubs omit decorated_fn, which the @schedule decorator exposes at runtime.
+    request = cast(dg.RunRequest | None, cast(Any, schedule._execution_fn).decorated_fn(context))
     assert request is not None
     assert request.partition_key == "2026-11-20"
     assert request.run_key == "2026-11-20"
 
 
-def test_schedules_request_live_collection_but_stay_stopped() -> None:
+def test_schedules_do_not_share_an_execution_hour() -> None:
+    # Daily at 07:00 must stay outside the tier-1 slots (00, 06, 12, 18) or both
+    # schedules launch two live runs that write the same partition artifacts.
+    assert int(SCHEDULE_CRON.split()[1]) % 6 != 0
+
+
+def test_tier1_same_day_runs_get_distinct_stable_run_ids() -> None:
+    day = date(2026, 11, 19)
+    midnight = orchestration._pipeline_run_id(day, "ukraine-war", "live", 1, "2026-11-19-tier1-00")
+    morning = orchestration._pipeline_run_id(day, "ukraine-war", "live", 1, "2026-11-19-tier1-06")
+    assert midnight != morning
+    assert midnight == orchestration._pipeline_run_id(
+        day, "ukraine-war", "live", 1, "2026-11-19-tier1-00"
+    )
+    # Non-tiered daily runs keep their canonical, run-key-independent id.
+    assert orchestration._pipeline_run_id(day, "ukraine-war", "live", None, "any") == (
+        f"dagster-{day.isoformat()}-ukraine-war-live"
+    )
+
+
+def test_schedules_request_live_collection_but_stay_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     import dagster as dg
 
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
     defs = build_definitions()
-    for schedule, expected_tier in zip(defs.schedules, (None, 1), strict=True):
+    schedules = cast(list[ScheduleDefinition], list(defs.schedules or []))
+    for schedule, expected_tier in zip(schedules, (None, 1), strict=True):
         # Schedules ship STOPPED; enabling one later performs live collection.
         assert schedule.default_status == dg.DefaultScheduleStatus.STOPPED
         context = dg.build_schedule_context(
             repository_def=defs.get_repository_def(),
-            scheduled_execution_time=datetime(2026, 11, 20, 6, tzinfo=UTC),
+            scheduled_execution_time=datetime(2026, 11, 20, 7, tzinfo=UTC),
         )
-        request = schedule._execution_fn.decorated_fn(context)
+        # dagster's stubs omit decorated_fn, which the @schedule decorator exposes at runtime.
+        request = cast(
+            dg.RunRequest | None, cast(Any, schedule._execution_fn).decorated_fn(context)
+        )
         assert request is not None
         run_config = request.run_config["ops"]["daily_quotes_digest"]["config"]
         assert run_config["source_mode"] == "live"
@@ -150,16 +194,20 @@ def test_automation_default_statuses_follow_settings_flags(
     base = _make_settings(tmp_path)
     monkeypatch.setattr(orchestration, "get_settings", lambda: base)
     stopped = build_definitions()
-    assert all(s.default_status == dg.DefaultScheduleStatus.STOPPED for s in stopped.schedules)
-    assert all(s.default_status == dg.DefaultSensorStatus.STOPPED for s in stopped.sensors)
+    assert all(
+        s.default_status == dg.DefaultScheduleStatus.STOPPED for s in stopped.schedules or []
+    )
+    assert all(s.default_status == dg.DefaultSensorStatus.STOPPED for s in stopped.sensors or [])
 
     enabled = base.model_copy(
         update={"enable_tier1_schedules": True, "enable_review_sla_sensor": True}
     )
     monkeypatch.setattr(orchestration, "get_settings", lambda: enabled)
     running = build_definitions()
-    assert all(s.default_status == dg.DefaultScheduleStatus.RUNNING for s in running.schedules)
-    assert all(s.default_status == dg.DefaultSensorStatus.RUNNING for s in running.sensors)
+    assert all(
+        s.default_status == dg.DefaultScheduleStatus.RUNNING for s in running.schedules or []
+    )
+    assert all(s.default_status == dg.DefaultSensorStatus.RUNNING for s in running.sensors or [])
 
 
 def test_daily_pipeline_config_rejects_unknown_source_mode() -> None:
@@ -170,6 +218,13 @@ def test_daily_pipeline_config_rejects_unknown_source_mode() -> None:
     assert DailyPipelineConfig(source_mode="live").source_mode == "live"
     with pytest.raises(ValidationError, match="unsupported source_mode"):
         DailyPipelineConfig(source_mode="direct-network")
+
+
+def test_gold_set_eval_defaults_to_live_candidate_in_full_mode() -> None:
+    config = orchestration.GoldSetEvalConfig()
+    assert config.gold_set == "live-feed-v3"
+    assert config.full is True
+    assert orchestration.GoldSetCheckConfig().gold_set == "live-feed-v3"
 
 
 def test_materialize_one_partition_with_resource_overrides(
@@ -209,6 +264,43 @@ def test_materialize_one_partition_with_resource_overrides(
     }
 
 
+def test_pipeline_status_controls_materialization_success(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from media_quotes.pipeline import DailyPipelineResult
+
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+
+    def fake_pipeline(status: str) -> Any:
+        def run(*args: Any, **kwargs: Any) -> DailyPipelineResult:
+            return DailyPipelineResult(
+                run_id="synthetic-run",
+                report_date=date(2026, 11, 19),
+                dry_run=False,
+                records=(),
+                coverage=(),
+                gaps=(),
+                events=(),
+                rejected=0,
+                rejected_total=0,
+                status=status,
+            )
+
+        return run
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("daily_quotes_digest_job")
+
+    monkeypatch.setattr(orchestration, "run_daily_pipeline", fake_pipeline("failed"))
+    with pytest.raises(DagsterMaxRetriesExceededError, match="pipeline failed"):
+        job.execute_in_process(partition_key="2026-11-19")
+
+    # Disclosed gaps are "partial" and must remain a successful materialization.
+    monkeypatch.setattr(orchestration, "run_daily_pipeline", fake_pipeline("partial"))
+    assert job.execute_in_process(partition_key="2026-11-19").success
+
+
 def test_checks_read_their_own_topic_when_both_exist(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -223,20 +315,29 @@ def test_checks_read_their_own_topic_when_both_exist(
 
     defs = build_definitions()
     job = defs.resolve_job_def("daily_quotes_digest_job")
-    result = job.execute_in_process(
-        partition_key="2026-11-19",
-        run_config={
-            "ops": {
-                "daily_quotes_digest": {
-                    "config": {"topic_id": "ai-policy", "persist_to_postgres": False}
+    # ai-policy has no approved route for these fixtures, so the run must fail rather
+    # than be reported as a successful materialization with failed gates.
+    with pytest.raises(DagsterMaxRetriesExceededError, match="pipeline failed"):
+        job.execute_in_process(
+            partition_key="2026-11-19",
+            run_config={
+                "ops": {
+                    "daily_quotes_digest": {
+                        "config": {"topic_id": "ai-policy", "persist_to_postgres": False}
+                    }
                 }
-            }
-        },
+            },
+        )
+    # The checks must still read the ai-policy files, not the populated default-topic files.
+    checked = (
+        "export_schema_valid",
+        "audit_gates_pass",
+        "coverage_gaps_disclosed",
+        "t0_rights_boundary_enforced",
+        "quote_rights_limits_respected",
+        "live_export_has_no_fixture_records",
     )
-    assert result.success
-    check_results = {ev.check_name: ev.passed for ev in result.get_asset_check_evaluations()}
-    # ai-policy has no approved route for these fixtures, so its artifacts are empty.
-    # The checks must still read those files, not the populated default-topic files.
+    check_results = {name: _check_result(defs, name, settings).passed for name in checked}
     assert check_results == {
         "export_schema_valid": False,
         "audit_gates_pass": False,
@@ -254,13 +355,34 @@ def test_materialize_governance_job_in_process(
 ) -> None:
     import dagster as dg
 
+    from media_quotes.cli import eval as eval_cli
+
     settings = _make_settings(tmp_path)
     monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    real_eval = eval_cli.evaluate_gold_set_report
+    eval_kwargs: dict[str, Any] = {}
+
+    def spy_eval(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        eval_kwargs.update(kwargs)
+        return real_eval(*args, **kwargs)
+
+    monkeypatch.setattr(eval_cli, "evaluate_gold_set_report", spy_eval)
     defs = build_definitions()
     job = defs.resolve_job_def("governance_audit_job")
 
-    result = job.execute_in_process()
+    result = job.execute_in_process(
+        run_config={
+            "ops": {
+                "gold_set_evaluation": {"config": {"gold_set": "synthetic-v1", "full": False}},
+                "gold_set_evaluation_gold_set_thresholds_met": {
+                    "config": {"gold_set": "synthetic-v1"}
+                },
+            }
+        }
+    )
     assert result.success
+    assert eval_kwargs["gold_set"] == "synthetic-v1"
+    assert eval_kwargs["full"] is False
     assert (tmp_path / "audit" / "eval-synthetic-v1.json").is_file()
 
     eval_out = result.output_for_node("gold_set_evaluation")
@@ -338,6 +460,7 @@ def test_retention_uses_observed_months_when_persisting(
             "metadata_accuracy": 0.0,
             "section_accuracy": 0.0,
             "false_quote_rate": 0.0,
+            "judge_kappa": 1.0,
         },
     )
 
@@ -375,7 +498,7 @@ def test_review_queue_sla_sensor_healthy_and_overdue(
     settings.audit_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
     defs = build_definitions()
-    sensor = defs.sensors[0]
+    sensor = next(iter(defs.sensors or []))
 
     # 1. Healthy empty queue
     ctx_healthy = dg.build_sensor_context(repository_def=defs.get_repository_def())
@@ -419,6 +542,12 @@ def test_review_queue_sla_sensor_healthy_and_overdue(
     assert "ALERT: 1 overdue review item(s): Q-20261115-0001" in res_overdue.skip_message
     assert ctx_overdue.cursor is not None
     assert json.loads(ctx_overdue.cursor)["overdue_quote_ids"] == ["Q-20261115-0001"]
+    alert_file = settings.audit_dir / "sla-alerts.json"
+    assert alert_file.is_file()
+    assert json.loads(alert_file.read_text(encoding="utf-8"))["overdue_quote_ids"] == [
+        "Q-20261115-0001"
+    ]
+    assert str(alert_file) in (res_overdue.skip_message or "")
 
 
 def _queue_flag(quote_id: str, *, overdue: bool) -> dict[str, Any]:
@@ -462,13 +591,12 @@ def test_review_queue_sensor_handles_multiple_provenances(
             _queue_flag("Q-LIVE", overdue=False),
         ],
         "review-queue-manual_sample.json": [_queue_flag("Q-MANUAL", overdue=False)],
-        "review-queue-live_bing.json": [],
     }
     for name, flags in queues.items():
         (settings.audit_dir / name).write_text(json.dumps({"flags": flags}), encoding="utf-8")
 
     defs = build_definitions()
-    sensor = defs.sensors[0]
+    sensor = next(iter(defs.sensors or []))
     context = dg.build_sensor_context(repository_def=defs.get_repository_def())
     result = sensor.evaluate_tick(context)
 
@@ -481,7 +609,6 @@ def test_review_queue_sensor_handles_multiple_provenances(
     assert cursor["queues"]["fixture"]["pending_count"] == 2
     assert cursor["queues"]["live_feed"]["pending_count"] == 2
     assert cursor["queues"]["manual_sample"]["pending_count"] == 1
-    assert cursor["queues"]["live_bing"]["pending_count"] == 0
     assert cursor["queues"]["fixture"]["overdue_count"] == 1
     assert cursor["queues"]["live_feed"]["overdue_count"] == 1
     assert cursor["overdue_quote_ids"] == ["Q-SHARED"]
@@ -622,7 +749,9 @@ def test_schema_check_reads_selected_provenance(tmp_path: Path) -> None:
     fixture_export.write_text("", encoding="utf-8")  # only the live export has records
 
     defs = build_definitions()
-    assert _check_result(defs, "export_schema_valid", settings).passed is True
+    schema_check = _check_result(defs, "export_schema_valid", settings)
+    assert schema_check.passed is True
+    assert schema_check.metadata["topic_id"].value == "ukraine-war"
 
     # No live audit: fall back to the empty fixture export and fail.
     (tmp_path / "audit" / "audit-2026-11-19.json").unlink()
@@ -859,3 +988,244 @@ def test_scoped_audit_resolves_real_topic_and_scope(tmp_path: Path, topic: str) 
         "live_export_has_no_fixture_records",
     )
     assert all(_check_result(defs, name, settings).passed for name in checked)
+
+
+def _backfill_config(**overrides: object) -> dict[str, Any]:
+    return {"start": "2026-10-01", "end": "2026-10-12", "batch_days": 5, **overrides}
+
+
+def _backfill_run_config(config: dict[str, Any]) -> dict[str, Any]:
+    return {"ops": {"archive_backfill": {"config": config}}}
+
+
+def _backfill_summary(start: date, end: date, **overrides: object) -> dict[str, Any]:
+    return {
+        "manifest": f"/fake/{start.isoformat()}-{end.isoformat()}.json",
+        "quotes": 3,
+        "gaps": 1,
+        "discovered": 10,
+        "fetched": 9,
+        "paid_calls": 0,
+        "statuses": {"succeeded": (end - start).days + 1},
+        **overrides,
+    }
+
+
+def test_backfill_config_validators() -> None:
+    from pydantic import ValidationError
+
+    from media_quotes.orchestration import BackfillConfig
+
+    assert BackfillConfig().batch_days == 5
+    assert BackfillConfig().execute is False
+    with pytest.raises(ValidationError, match="batch_days must be positive"):
+        BackfillConfig(batch_days=0)
+    with pytest.raises(ValidationError, match="inference must be offline or env"):
+        BackfillConfig(inference="paid")
+
+
+def test_archive_backfill_plan_is_batched_and_makes_no_calls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+
+    def forbidden(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("plan-only backfill must not call run_historical_backfill")
+
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", forbidden)
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    result = job.execute_in_process(run_config=_backfill_run_config(_backfill_config()))
+    assert result.success
+
+    out = result.output_for_node("archive_backfill")
+    assert out["execute"] is False
+    assert out["batches"] == [
+        "2026-10-01..2026-10-05",
+        "2026-10-06..2026-10-10",
+        "2026-10-11..2026-10-12",
+    ]
+    assert out["estimated_calls"] > 0
+
+
+def test_archive_backfill_runs_five_day_batches(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    # A configured paid provider must not leak into a backfill that defaults to offline.
+    settings = _make_settings(tmp_path).model_copy(update={"llm_provider": "openrouter"})
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    calls: list[tuple[Settings, date, date, dict[str, Any]]] = []
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        start, end = kwargs["start"], kwargs["end"]
+        calls.append((settings_arg, start, end, kwargs))
+        return _backfill_summary(start, end)
+
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    result = job.execute_in_process(
+        run_config=_backfill_run_config(
+            _backfill_config(
+                execute=True,
+                max_cost=50,
+                source_ids=["bbc"],
+                retry_empty=True,
+                browser=True,
+            )
+        )
+    )
+    assert result.success
+    assert [(start, end) for _, start, end, _ in calls] == [
+        (date(2026, 10, 1), date(2026, 10, 5)),
+        (date(2026, 10, 6), date(2026, 10, 10)),
+        (date(2026, 10, 11), date(2026, 10, 12)),
+    ]
+    assert calls[0][3]["max_cost"] == 50
+    assert calls[0][3]["source_ids"] == {"bbc"}
+    assert calls[0][3]["retry_empty"] is True
+    assert calls[0][3]["browser"] is True
+    assert calls[0][0].llm_provider == "local"
+    assert settings.llm_provider == "openrouter"  # offline_copy must not mutate settings
+
+    out = result.output_for_node("archive_backfill")
+    assert out["quotes"] == 9
+    assert out["gaps"] == 3
+
+    # Unfiltered runs must pass source_ids=None so canonical scope is retained.
+    calls.clear()
+    unfiltered = job.execute_in_process(
+        run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
+    )
+    assert unfiltered.success
+    assert len(calls) == 3
+    assert all(call[3]["source_ids"] is None for call in calls)
+
+    # inference=env keeps the configured provider for an explicitly paid run.
+    calls.clear()
+    paid = job.execute_in_process(
+        run_config=_backfill_run_config(
+            _backfill_config(execute=True, max_cost=50, inference="env", source_ids=["bbc"])
+        )
+    )
+    assert paid.success
+    assert calls[0][0].llm_provider == "openrouter"
+
+
+def test_archive_backfill_fails_closed_on_skipped_batch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    calls: list[date] = []
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        del settings_arg
+        start: date = kwargs["start"]
+        calls.append(start)
+        return _backfill_summary(start, kwargs["end"], statuses={"skipped": 5})
+
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    with pytest.raises(DagsterMaxRetriesExceededError):
+        job.execute_in_process(
+            run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
+        )
+    assert calls and all(start == date(2026, 10, 1) for start in calls)
+
+
+def test_archive_backfill_fails_on_fatal_discovery_issue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    calls: list[date] = []
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        del settings_arg
+        start: date = kwargs["start"]
+        calls.append(start)
+        # The day "succeeds" via another source, so only the fatal issue exposes the failure.
+        return _backfill_summary(
+            start,
+            kwargs["end"],
+            issues=["reuters: archive discovery/fetch failed: playwright not installed"],
+        )
+
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    with pytest.raises(DagsterMaxRetriesExceededError):
+        job.execute_in_process(
+            run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
+        )
+    assert calls and all(start == date(2026, 10, 1) for start in calls)
+
+    # Opt-in: accept the blocked day, keep it in the manifest and let retry_empty re-enter it.
+    calls.clear()
+    accepted = job.execute_in_process(
+        run_config=_backfill_run_config(
+            _backfill_config(
+                execute=True,
+                max_cost=50,
+                retry_empty=True,
+                accept_source_gaps=True,
+            )
+        )
+    )
+    assert accepted.success
+    assert len(calls) == 3  # all batches ran; the fatal issue did not stop the range
+    assert accepted.output_for_node("archive_backfill")["batches"][0]["discovery_issues"] == 1
+
+
+def test_archive_backfill_tolerates_missing_sitemap_part_pages(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        del settings_arg
+        return _backfill_summary(
+            kwargs["start"],
+            kwargs["end"],
+            discovered=12,
+            fetched=11,
+            issues=[
+                "reuters: failed to fetch 'https://www.reuters.com/sitemap/2026-10/01/3/': "
+                "browser fetch returned HTTP 404"
+            ],
+        )
+
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    result = job.execute_in_process(
+        run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
+    )
+
+    assert result.success
+    assert result.output_for_node("archive_backfill")["batches"][0]["discovery_issues"] == 0
+
+
+def test_archive_backfill_requires_cost_ceiling_when_executing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    with pytest.raises(DagsterMaxRetriesExceededError):
+        job.execute_in_process(run_config=_backfill_run_config(_backfill_config(execute=True)))

@@ -10,15 +10,30 @@ gatherUsageStats = false
 
 [theme]
 paddingTop = "2rem"
+baseRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = true
 
 [theme.light]
 primaryColor = "#1F6FEB"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F6F8"
 textColor = "#1F2328"
+chartCategoricalColors = ["#1F6FEB", "#2DA44E", "#BF8700", "#8250DF", "#CF222E", "#0969DA", "#1A7F37", "#9A6700"]
 
 [theme.dark]
 primaryColor = "#58A6FF"
 backgroundColor = "#0D1117"
+secondaryBackgroundColor = "#161B22"
+textColor = "#C9D1D9"
+chartCategoricalColors = ["#58A6FF", "#3FB950", "#D29922", "#A371F7", "#F85149", "#79C0FF", "#56D364", "#E3B341"]
+
+[theme.light.sidebar]
+backgroundColor = "#EEF2F7"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2328"
+
+[theme.dark.sidebar]
+backgroundColor = "#010409"
 secondaryBackgroundColor = "#161B22"
 textColor = "#C9D1D9"

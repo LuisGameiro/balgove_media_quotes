@@ -89,7 +89,27 @@ class MockSt:
     def bar_chart(self, data: Any, **kwargs: Any) -> None:
         self.charts.append(data)
 
+    def area_chart(self, data: Any, **kwargs: Any) -> None:
+        self.charts.append(data)
+
+    def segmented_control(
+        self, label: str, options: Any, default: Any = None, **kwargs: Any
+    ) -> Any:
+        return default
+
+    def echarts_chart(self, spec: Any, **kwargs: Any) -> None:
+        self.charts.append(spec)
+
     def checkbox(self, label: str, value: bool = False, **kwargs: Any) -> bool:
+        return value
+
+    def multiselect(self, label: str, options: Any, **kwargs: Any) -> list[Any]:
+        return []
+
+    def date_input(self, label: str, **kwargs: Any) -> tuple[Any, ...]:
+        return ()
+
+    def number_input(self, label: str, value: int = 0, **kwargs: Any) -> int:
         return value
 
     def tabs(self, names: list[str], **kwargs: Any) -> list[MockTab]:
@@ -198,10 +218,19 @@ def test_dashboard_full_authenticated_flow(tmp_path: Path, monkeypatch: Any) -> 
     assert any(len(df) > 0 for df in mock_st.dataframes)
     assert len(mock_st.codes) > 0
     assert len(mock_st.metrics) == 5
-    assert mock_st.tabs_created == ["Overview", "Coverage", "Digests and logs", "Quotes", "Data"]
+    assert mock_st.tabs_created == [
+        ":material/dashboard: Overview",
+        ":material/public: Sources",
+        ":material/description: Digests",
+        ":material/terminal: Logs",
+        ":material/format_quote: Quotes",
+        ":material/database: Data",
+        ":material/graph: Graph",
+    ]
     assert mock_st.charts  # quotes-by-source bar chart
     assert any("pending" in str(label).lower() for label, _ in mock_st.metrics)
     assert mock_st.session_state["authenticated"] is False
+    assert mock_st.session_state[dashboard.COOKIE_DISABLED_KEY] is True
 
 
 def test_dashboard_login_submission(tmp_path: Path, monkeypatch: Any) -> None:
@@ -383,6 +412,25 @@ def test_dashboard_st_none(monkeypatch: Any, capsys: Any) -> None:
     assert "Dashboard not launched in blocked mode" in captured.out
 
 
+def test_auth_token_is_signed_and_expires(monkeypatch: Any) -> None:
+    token = dashboard._make_auth_token("secret")
+    assert dashboard._verify_auth_token(token, "secret")
+    assert not dashboard._verify_auth_token(token, "other-secret")
+    assert not dashboard._verify_auth_token("not-a-token", "secret")
+
+    now = time.time()
+    monkeypatch.setattr(dashboard.time, "time", lambda: now + 31 * 24 * 60 * 60)
+    assert not dashboard._verify_auth_token(token, "secret")
+
+
+def test_log_event_parses_json_and_keeps_bad_lines() -> None:
+    assert dashboard.log_event('{"event": "start", "level": "info"}') == {
+        "event": "start",
+        "level": "info",
+    }
+    assert dashboard.log_event("not-json") == {"event": "not-json", "raw": True}
+
+
 def test_session_active_uses_eight_hour_auth_time_window() -> None:
     now = time.time()
     assert dashboard._session_active({"authenticated": True, "auth_time": now - 10}, now)
@@ -441,6 +489,15 @@ def test_two_sessions_do_not_share_lockout(tmp_path: Path, monkeypatch: Any) -> 
     assert any("Too many attempts" in msg for msg in locked_viewer.errors)
     assert locked_viewer.session_state["authenticated"] is False
 
+    # Once the lockout expires, wrong passwords start counting from zero again.
+    locked_viewer.session_state["auth_locked_until"] = time.time() - 1
+    dashboard.main(settings=settings)
+    assert locked_viewer.session_state["auth_attempts"] == 1
+    assert locked_viewer.session_state["auth_locked_until"] == 0.0
+    dashboard.main(settings=settings)
+    assert locked_viewer.session_state["auth_attempts"] == 2
+    assert locked_viewer.session_state["auth_locked_until"] == 0.0
+
 
 def test_success_resets_attempts_in_the_same_session(tmp_path: Path, monkeypatch: Any) -> None:
     settings = Settings(
@@ -480,6 +537,9 @@ def test_graph_projection_summary_closes_driver_on_success_and_failure(
     monkeypatch: Any,
 ) -> None:
     class FakeSession:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
         def __enter__(self) -> FakeSession:
             return self
 
@@ -487,18 +547,22 @@ def test_graph_projection_summary_closes_driver_on_success_and_failure(
             return False
 
         def run(self, query: str) -> Any:
+            self.queries.append(query)
             key = "node_count" if "count(n)" in query else "rel_count"
             return SimpleNamespace(data=lambda: [{key: 7}])
 
     class FakeDriver:
         def __init__(self) -> None:
             self.closed = 0
+            self.sessions: list[FakeSession] = []
 
         def close(self) -> None:
             self.closed += 1
 
         def session(self, database: str | None = None) -> FakeSession:
-            return FakeSession()
+            session = FakeSession()
+            self.sessions.append(session)
+            return session
 
     settings = Settings(_env_file=None, sync_to_neo4j=True, neo4j_password=SecretStr("secret"))
     good = FakeDriver()
@@ -512,6 +576,7 @@ def test_graph_projection_summary_closes_driver_on_success_and_failure(
     result = dashboard.graph_projection_summary(settings)
     assert result["status"] == "connected"
     assert result["node_count"] == 7
+    assert "MATCH ()-[r]->()" in good.sessions[0].queries[1]
     assert good.closed == 1
 
     bad = FakeDriver()
@@ -524,6 +589,90 @@ def test_graph_projection_summary_closes_driver_on_success_and_failure(
     failed = dashboard.graph_projection_summary(settings)
     assert failed["status"] == "error"
     assert bad.closed == 1
+
+
+def test_graph_views_collects_all_projections_and_closes_driver(monkeypatch: Any) -> None:
+    from media_quotes import graph as graph_module
+    from media_quotes.config import Settings
+
+    class FakeSession:
+        def __enter__(self) -> FakeSession:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+    class FakeDriver:
+        def __init__(self) -> None:
+            self.closed = 0
+
+        def close(self) -> None:
+            self.closed += 1
+
+    driver = FakeDriver()
+    monkeypatch.setattr(graph_module, "get_driver", lambda _: driver)
+    monkeypatch.setattr(graph_module, "check_graph_connectivity", lambda _: True)
+    monkeypatch.setattr(graph_module, "graph_session", lambda _driver, _db: FakeSession())
+    monkeypatch.setattr(graph_module, "fetch_sync_metadata", lambda _: {"error_count": 0})
+    monkeypatch.setattr(
+        graph_module, "fetch_cross_tier_divergence", lambda _s, **_kw: [{"tier": 1}]
+    )
+    monkeypatch.setattr(
+        graph_module, "fetch_graphrag_subgraph", lambda _s, **_kw: [{"quote_id": "Q-1"}]
+    )
+    monkeypatch.setattr(
+        graph_module, "fetch_speaker_timeline", lambda _s, _name, **_kw: [{"speaker": "Jane"}]
+    )
+    monkeypatch.setattr(
+        graph_module, "fetch_supersession_lineage", lambda _s, _q: {"quote_id": "Q-1"}
+    )
+
+    result = dashboard.graph_views(
+        Settings(_env_file=None),
+        "ukraine-war",
+        speaker="Jane",
+        quote_id="Q-1",
+        limit=3,
+    )
+    assert result["status"] == "connected"
+    assert result["divergence"] == [{"tier": 1}]
+    assert result["context"] == [{"quote_id": "Q-1"}]
+    assert result["speaker"] == [{"speaker": "Jane"}]
+    assert result["lineage"] == {"quote_id": "Q-1"}
+    assert driver.closed == 1
+
+
+def test_neo4j_error_shows_the_failure_detail(tmp_path: Path, monkeypatch: Any) -> None:
+    settings = Settings(
+        _env_file=None,
+        dashboard_password=SecretStr("pass123"),
+        sync_to_neo4j=True,
+        neo4j_password=SecretStr("secret"),
+        audit_dir=tmp_path / "audit",
+        logs_dir=tmp_path / "logs",
+    )
+    mock_st = MockSt(authenticated=True)
+    monkeypatch.setattr(dashboard, "st", mock_st)
+    monkeypatch.setattr(
+        dashboard,
+        "graph_projection_summary",
+        lambda _: {"status": "error", "error": "authentication failed"},
+    )
+    monkeypatch.setattr(
+        dashboard,
+        "graph_views",
+        lambda *_args, **_kwargs: {
+            "status": "connected",
+            "sync": {},
+            "divergence": [],
+            "context": [],
+            "speaker": [],
+            "lineage": {},
+        },
+    )
+
+    dashboard.main(settings=settings)
+    assert any("Neo4j status: error (authentication failed)" in w for w in mock_st.writes)
 
 
 def test_db_counts_cache_key_is_a_sha256_digest(monkeypatch: Any) -> None:

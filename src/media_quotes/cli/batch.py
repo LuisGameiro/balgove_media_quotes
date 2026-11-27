@@ -46,6 +46,11 @@ def _extract_text(result: dict[str, Any]) -> str | None:
         return None
     if body.get("refusal"):
         return None
+    status = body.get("status")
+    if status is not None and status not in {"completed", "success"}:
+        return None
+    if body.get("incomplete_details"):
+        return None
 
     # Responses API (the default endpoint): output[].content[].text.
     pieces: list[str] = []
