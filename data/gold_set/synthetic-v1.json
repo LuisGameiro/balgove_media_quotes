@@ -12,12 +12,14 @@
         {
           "quote_text": "Frontline engagements have intensified across eastern axes with sustained artillery duels over key transit nodes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "General Marcus Vance"
         },
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -30,7 +32,8 @@
         {
           "quote_text": "Allied partners finalized a bilateral security protocol guaranteeing expedited delivery of heavy ammunition supplies,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Minister Claire Dubois"
         }
       ]
     },
@@ -43,7 +46,8 @@
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -56,7 +60,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -69,7 +74,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -82,7 +88,8 @@
         {
           "quote_text": "Environmental rehabilitation teams are assessing agricultural soil contamination following infrastructure strikes,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ecologist Anna Lindemann"
         }
       ]
     },
@@ -95,12 +102,14 @@
         {
           "quote_text": "Defensive fortifications around the northern sector continue to absorb repeated tactical reconnaissance probes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Colonel Elena Rostova"
         },
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -113,7 +122,8 @@
         {
           "quote_text": "Technical training cohorts for advanced radar systems have graduated ahead of scheduled field deployment dates,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ambassador Lars Lindqvist"
         }
       ]
     },
@@ -126,7 +136,8 @@
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -139,7 +150,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -152,7 +164,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -165,7 +178,8 @@
         {
           "quote_text": "Civilian municipal utilities restored district heating to eighty percent of residential zones before nightfall,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Mayor Oksana Boyko"
         }
       ]
     },
@@ -178,12 +192,14 @@
         {
           "quote_text": "Air defence units intercepted multiple cruise missiles aimed at critical regional power infrastructure early Wednesday,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Commander David Sterling"
         },
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -196,7 +212,8 @@
         {
           "quote_text": "Logistical corridors through central Europe remain fully operational under collective security transit arrangements,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Coordinator Hans Weber"
         }
       ]
     },
@@ -209,7 +226,8 @@
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -222,7 +240,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -235,7 +254,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -248,7 +268,8 @@
         {
           "quote_text": "Border management agencies recorded orderly freight clearance following the implementation of digitized customs clearance,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Inspector Richard Davies"
         }
       ]
     },
@@ -261,12 +282,14 @@
         {
           "quote_text": "Frontline engagements have intensified across eastern axes with sustained artillery duels over key transit nodes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "General Marcus Vance"
         },
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -279,7 +302,8 @@
         {
           "quote_text": "Allied partners finalized a bilateral security protocol guaranteeing expedited delivery of heavy ammunition supplies,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Minister Claire Dubois"
         }
       ]
     },
@@ -292,7 +316,8 @@
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -305,7 +330,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -318,7 +344,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -331,7 +358,8 @@
         {
           "quote_text": "Environmental rehabilitation teams are assessing agricultural soil contamination following infrastructure strikes,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ecologist Anna Lindemann"
         }
       ]
     },
@@ -344,12 +372,14 @@
         {
           "quote_text": "Defensive fortifications around the northern sector continue to absorb repeated tactical reconnaissance probes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Colonel Elena Rostova"
         },
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -362,7 +392,8 @@
         {
           "quote_text": "Technical training cohorts for advanced radar systems have graduated ahead of scheduled field deployment dates,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ambassador Lars Lindqvist"
         }
       ]
     },
@@ -375,7 +406,8 @@
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -388,7 +420,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -401,7 +434,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -414,7 +448,8 @@
         {
           "quote_text": "Civilian municipal utilities restored district heating to eighty percent of residential zones before nightfall,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Mayor Oksana Boyko"
         }
       ]
     },
@@ -427,12 +462,14 @@
         {
           "quote_text": "Air defence units intercepted multiple cruise missiles aimed at critical regional power infrastructure early Wednesday,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Commander David Sterling"
         },
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -445,7 +482,8 @@
         {
           "quote_text": "Logistical corridors through central Europe remain fully operational under collective security transit arrangements,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Coordinator Hans Weber"
         }
       ]
     },
@@ -458,7 +496,8 @@
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -471,7 +510,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -484,7 +524,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -497,7 +538,8 @@
         {
           "quote_text": "Border management agencies recorded orderly freight clearance following the implementation of digitized customs clearance,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Inspector Richard Davies"
         }
       ]
     },
@@ -510,12 +552,14 @@
         {
           "quote_text": "Frontline engagements have intensified across eastern axes with sustained artillery duels over key transit nodes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "General Marcus Vance"
         },
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -528,7 +572,8 @@
         {
           "quote_text": "Allied partners finalized a bilateral security protocol guaranteeing expedited delivery of heavy ammunition supplies,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Minister Claire Dubois"
         }
       ]
     },
@@ -541,7 +586,8 @@
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -554,7 +600,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -567,7 +614,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -580,7 +628,8 @@
         {
           "quote_text": "Environmental rehabilitation teams are assessing agricultural soil contamination following infrastructure strikes,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ecologist Anna Lindemann"
         }
       ]
     },
@@ -593,12 +642,14 @@
         {
           "quote_text": "Defensive fortifications around the northern sector continue to absorb repeated tactical reconnaissance probes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Colonel Elena Rostova"
         },
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -611,7 +662,8 @@
         {
           "quote_text": "Technical training cohorts for advanced radar systems have graduated ahead of scheduled field deployment dates,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ambassador Lars Lindqvist"
         }
       ]
     },
@@ -624,7 +676,8 @@
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -637,7 +690,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -650,7 +704,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -663,7 +718,8 @@
         {
           "quote_text": "Civilian municipal utilities restored district heating to eighty percent of residential zones before nightfall,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Mayor Oksana Boyko"
         }
       ]
     },
@@ -676,12 +732,14 @@
         {
           "quote_text": "Air defence units intercepted multiple cruise missiles aimed at critical regional power infrastructure early Wednesday,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Commander David Sterling"
         },
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -694,7 +752,8 @@
         {
           "quote_text": "Logistical corridors through central Europe remain fully operational under collective security transit arrangements,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Coordinator Hans Weber"
         }
       ]
     },
@@ -707,7 +766,8 @@
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -720,7 +780,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -733,7 +794,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -746,7 +808,8 @@
         {
           "quote_text": "Border management agencies recorded orderly freight clearance following the implementation of digitized customs clearance,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Inspector Richard Davies"
         }
       ]
     },
@@ -759,12 +822,14 @@
         {
           "quote_text": "Frontline engagements have intensified across eastern axes with sustained artillery duels over key transit nodes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "General Marcus Vance"
         },
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -777,7 +842,8 @@
         {
           "quote_text": "Allied partners finalized a bilateral security protocol guaranteeing expedited delivery of heavy ammunition supplies,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Minister Claire Dubois"
         }
       ]
     },
@@ -790,7 +856,8 @@
         {
           "quote_text": "Diplomatic channels remain receptive to verifiable de-escalation benchmarks mediated by neutral partner states,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Special Envoy Roberto Gomez"
         }
       ]
     },
@@ -803,7 +870,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -816,7 +884,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -829,7 +898,8 @@
         {
           "quote_text": "Environmental rehabilitation teams are assessing agricultural soil contamination following infrastructure strikes,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ecologist Anna Lindemann"
         }
       ]
     },
@@ -842,12 +912,14 @@
         {
           "quote_text": "Defensive fortifications around the northern sector continue to absorb repeated tactical reconnaissance probes,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Colonel Elena Rostova"
         },
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -860,7 +932,8 @@
         {
           "quote_text": "Technical training cohorts for advanced radar systems have graduated ahead of scheduled field deployment dates,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Ambassador Lars Lindqvist"
         }
       ]
     },
@@ -873,7 +946,8 @@
         {
           "quote_text": "Any durable cessation of hostilities requires reciprocal observation posts and legally binding arbitration guarantees,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Dr. Sarah Jenkins"
         }
       ]
     },
@@ -886,7 +960,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     },
@@ -899,7 +974,8 @@
         {
           "quote_text": "Торгово-экономические связи с региональными партнерами демонстрируют стабильность в условиях внешних рестрикций,",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Михаил Васильев"
         }
       ]
     },
@@ -912,7 +988,8 @@
         {
           "quote_text": "Civilian municipal utilities restored district heating to eighty percent of residential zones before nightfall,",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Mayor Oksana Boyko"
         }
       ]
     },
@@ -925,12 +1002,14 @@
         {
           "quote_text": "Air defence units intercepted multiple cruise missiles aimed at critical regional power infrastructure early Wednesday,",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Commander David Sterling"
         },
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -943,7 +1022,8 @@
         {
           "quote_text": "Logistical corridors through central Europe remain fully operational under collective security transit arrangements,",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Coordinator Hans Weber"
         }
       ]
     },
@@ -956,7 +1036,8 @@
         {
           "quote_text": "Preliminary discussions in Geneva focused on humanitarian corridors and civilian infrastructure protection agreements,",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Undersecretary Maria Rossi"
         }
       ]
     },
@@ -969,7 +1050,8 @@
         {
           "quote_text": "Відновлення енергетичної інфраструктури триває цілодобово за підтримки міжнародних інженерних команд,",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Олександр Коваленко"
         }
       ]
     }

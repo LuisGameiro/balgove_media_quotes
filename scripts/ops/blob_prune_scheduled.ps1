@@ -3,30 +3,39 @@
 Operator-run, tombstone-gated blob prune. No tombstone is ever invented.
 
 .DESCRIPTION
-Requires an explicit, existing, non-empty tombstone manifest. Without -DryRun the
-script passes --execute to `mq blob-prune`; with -DryRun it passes --dry-run
-(plan only). Refuses to run when the manifest path is absent or the file is empty.
+Plan-only by default: passes --dry-run to `mq blob-prune`. Deletions require an explicit
+-Execute, which passes --execute instead. -DryRun remains as an explicit, mutually
+exclusive spelling of the safe default. Refuses to run when the manifest path is absent
+or the file is empty.
 
 .PARAMETER Tombstones
 Path to the tombstone manifest. Required; there is no default.
 
+.PARAMETER Execute
+Opt in to deletions by passing --execute to `mq blob-prune`.
+
 .PARAMETER DryRun
-Plan only: pass --dry-run instead of --execute.
+Compatibility spelling of the default plan-only mode; mutually exclusive with -Execute.
 
 .EXAMPLE
 powershell -ExecutionPolicy Bypass -File .\scripts\ops\blob_prune_scheduled.ps1 -Tombstones .\var\output\tombstones.json
 
 .EXAMPLE
-powershell -ExecutionPolicy Bypass -File .\scripts\ops\blob_prune_scheduled.ps1 -Tombstones .\var\output\tombstones.json -DryRun
+powershell -ExecutionPolicy Bypass -File .\scripts\ops\blob_prune_scheduled.ps1 -Tombstones .\var\output\tombstones.json -Execute
 #>
 param(
     [Parameter(Mandatory = $true)]
     [string]$Tombstones,
 
+    [switch]$Execute,
+
     [switch]$DryRun
 )
 $ErrorActionPreference = 'Stop'
 
+if ($Execute -and $DryRun) {
+    throw 'BLOB PRUNE ABORTED: -Execute and -DryRun are mutually exclusive.'
+}
 if ([string]::IsNullOrWhiteSpace($Tombstones)) {
     throw 'BLOB PRUNE ABORTED: an explicit -Tombstones path is required; no tombstones are invented.'
 }
@@ -41,8 +50,8 @@ if ((Get-Item -LiteralPath $tombstonePath).Length -le 0) {
 Set-Location (Join-Path $PSScriptRoot '../..')
 
 $pruneArgs = @('blob-prune', '--tombstones', $tombstonePath)
-if ($DryRun) { $pruneArgs += '--dry-run' } else { $pruneArgs += '--execute' }
-$mode = if ($DryRun) { 'DRY RUN (no deletions)' } else { 'EXECUTE' }
+if ($Execute) { $pruneArgs += '--execute' } else { $pruneArgs += '--dry-run' }
+$mode = if ($Execute) { 'EXECUTE' } else { 'DRY RUN (no deletions)' }
 Write-Host "blob-prune: $mode using $tombstonePath" -ForegroundColor Cyan
 
 & mq @pruneArgs

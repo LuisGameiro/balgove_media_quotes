@@ -1,0 +1,226 @@
+{
+  "version": "live-feed-v1",
+  "provenance": "live_feed",
+  "notice": "CANDIDATE LIVE GOLD SET: real BBC blobs collected 2026-11-14..2026-11-26. Labels are provisional system output, not human-approved. human_label is false and obsolete_quote_ids is empty, so full evaluation must fail until review.",
+  "split": "deterministic 60/20/20 by sha256(version:article_ref); candidate review only",
+  "articles": [
+    {
+      "article_ref": "blob://bbc/70bf7e6bdf9e1f31bdab82ac75a937885159e09bd8efff8bee6c62839a8fd294.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-22",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "escalation of tensions in the region",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Kremlin"
+        },
+        {
+          "quote_text": "expansion of terrorist activity in the Baltic",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Dmitry Peskov"
+        },
+        {
+          "quote_text": "We paid attention to Zelensky's statements about it",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/3062ab12fbb3a63a430c38bdc334dbf1ba6755b23398f9eef61a96da5da5e0d4.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-19",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "Thank you for organising this,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Putin"
+        },
+        {
+          "quote_text": "Vladimir Putin and Xi Jinping are not our friends",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Senator John Curtis"
+        },
+        {
+          "quote_text": "I don't think anyone even expected everything to go so well.",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/e3b2377c8f7e7c7ff3bcea183962e3a88e9345b80bd029159b01379732f210c7.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "if, God forbid, this country did find itself at war",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "The Telegraph"
+        },
+        {
+          "quote_text": "You can't not look at what's going on in Europe and not be concerned about a threat environment which has deteriorated in recent years and is sadly increasing,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Today"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/7a2924d623d146e31bb4fcfe2f7f4f701039a69962ddd60b2267014b7a109509.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "move forward steadily and boldly",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Xi"
+        },
+        {
+          "quote_text": "stable as a mountain, unshaken by storms",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Xi"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/eeded33aa0fbbdbb341807e70f5a053eeba8e7ed4407fa36fb99501d7d87b8f5.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "temporary aviation and maritime restrictions",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Prime Minister Petteri Orpo"
+        },
+        {
+          "quote_text": "War is spilling over into our immediate vicinity,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Prime Minister Petteri Orpo"
+        },
+        {
+          "quote_text": "Ukraine has the right to fight back against the aggressor.",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Prime Minister Petteri Orpo"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/264e22a186991b25dcd144340b3eab59f31ff6e0e1210f5b26497bace95fc65c.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-17",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "damage to critical infrastructure systems",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Zelensky"
+        },
+        {
+          "quote_text": "deal a very heavy blow to the morale of the Russians",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Andrii"
+        },
+        {
+          "quote_text": "be restored following Ukrainian strikes, and it will be even better than before",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Dmitry Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/f12424403e2b933ae049ea6256ee54618ad77c6abddfd2ef7854c688adb2da4f.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "reminding them of their responsibilities",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Dame Clare Moriarty"
+        },
+        {
+          "quote_text": "We are staring down the barrel of a brutal winter,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Dame Clare Moriarty"
+        },
+        {
+          "quote_text": "For too long, British families have been paying the price for conflicts overseas and volatile fossil fuel markets,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Energy Secretary Miatta Fahnbulleh"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/8b94593647bed3e988272fdcfd0722eb4e0b889300aeecd34660f825dfb6b219.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We really don't want this to turn into 'Yalta 2, 3, 4' with a redistribution of influence,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Zelensky"
+        },
+        {
+          "quote_text": "We see such examples in the failed attempts to isolate our country, Russia, which has faced unprecedented sanctions pressure,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/53f4533fa6cbff7f091e743f9a04fce8bd865b1d8f7cf66e12c9ca4c2f61d8a2.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "maximalist demands are not realistic",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "German Chancellor Friedrich Merz"
+        },
+        {
+          "quote_text": "to defend itself against Putin who he called a",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Streeting"
+        },
+        {
+          "quote_text": "detected a drone strike on a Russian merchant vessel",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Finland"
+        }
+      ]
+    }
+  ],
+  "negative_candidates": [],
+  "obsolete_quote_ids": []
+}

@@ -13,7 +13,11 @@ from media_quotes.ai.judge import JudgeDecision
 from media_quotes.config import Settings
 from media_quotes.models import ExportQuoteRecord, VerificationRecord
 from media_quotes.pipeline import run_daily_pipeline
-from media_quotes.risk_controls.models import ObsolescenceEvidence, ObsolescenceFlag
+from media_quotes.risk_controls.models import (
+    ObsolescenceEvidence,
+    ObsolescenceFlag,
+    ReviewState,
+)
 from media_quotes.risk_controls.obsolescence import ObsolescenceProposal
 
 REPORT_DATE = date(2026, 11, 19)
@@ -124,8 +128,10 @@ def test_daily_pipeline_proposes_merges_and_persists_review_flags(
     result = run_daily_pipeline(settings, report_date=REPORT_DATE)
 
     assert result.store_path == settings.export_dir / "fixtures" / "quotes-2026-11-19.jsonl"
+    assert result.store_path is not None
     assert result.store_path.is_file()
     assert result.digest_path == settings.digest_dir / "fixtures" / "2026-11-19.md"
+    assert result.digest_path is not None
     assert result.digest_path.is_file()
     assert len(provider.calls) == 1
     assert provider.calls[0]["task"] == "obsolescence_review"
@@ -170,7 +176,7 @@ def test_daily_pipeline_records_obsolescence_failure_without_blocking(
 def test_new_and_interleaved_flags_survive_the_review_queue_merge(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    def flag(quote_id: str, state: str = "pending") -> ObsolescenceFlag:
+    def flag(quote_id: str, state: ReviewState = "pending") -> ObsolescenceFlag:
         return ObsolescenceFlag(
             evidence=ObsolescenceEvidence(
                 old_quote_id=quote_id,

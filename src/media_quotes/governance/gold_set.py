@@ -1,6 +1,6 @@
 """Versioned gold set with deterministic 60/20/20 article splits.
 
-A gold set records acquisition provenance (`fixture`, `live_feed`, `live_bing`, `manual_sample`) and
+A gold set records acquisition provenance (`fixture`, `live_feed`, `manual_sample`) and
 its article refs may be `blob://` paths so evaluation can run on collected text. The fixture is
 synthetic; the label model and split function are production-shaped. Splitting is deterministic by
 sha256(article_ref) so a gold-set version always yields the same train, dev and test sets — no
@@ -30,6 +30,7 @@ class GoldQuoteLabel(BaseModel):
     quote_text: str = Field(min_length=1)
     section_id: str
     human_label: bool
+    speaker: str = ""
 
 
 class GoldArticle(BaseModel):

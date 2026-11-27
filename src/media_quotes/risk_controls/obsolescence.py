@@ -234,8 +234,6 @@ def propose_obsolescence(
     pairs_skipped = 0
     cap_reached = False
     for index, old in enumerate(records):
-        if cap_reached:
-            break
         old_speaker = normalise_text((speakers or {}).get(old.quote_id, "")).casefold()
         for newer in records[index + 1 :]:
             if speakers is not None:
@@ -244,10 +242,12 @@ def propose_obsolescence(
                     continue
             if not _eligible_pair(old, newer):
                 continue
-            if max_pairs is not None and pairs_evaluated >= max_pairs:
-                pairs_skipped += 1
+            if not cap_reached and max_pairs is not None and pairs_evaluated >= max_pairs:
                 cap_reached = True
-                break  # cap reached; stop scanning the remaining pairs entirely
+            if cap_reached:
+                # Count every remaining eligible pair without spending a judge call on it.
+                pairs_skipped += 1
+                continue
             decision = _pair_decision(judge, old, newer)
             pairs_evaluated += 1
             flag = assess_obsolescence(old, newer, now=now, judge=decision)

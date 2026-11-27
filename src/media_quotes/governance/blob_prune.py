@@ -7,6 +7,7 @@ the age cutoff and a tombstone before a file may be deleted.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from collections.abc import Mapping
@@ -101,11 +102,14 @@ def prune_blobs(
             if not dry_run:
                 try:
                     blob.unlink()
-                    meta_file = blob.with_suffix(".meta")
-                    if meta_file.exists():
-                        meta_file.unlink()
-                    report["pruned"] += 1
-                    report["deleted"].append(f"{source_dir.name}/{blob.name}")
                 except OSError:
                     report["kept"] += 1
+                    continue
+                # The blob is gone; a failing sidecar cleanup must not uncount the prune.
+                report["pruned"] += 1
+                report["deleted"].append(f"{source_dir.name}/{blob.name}")
+                meta_file = blob.with_suffix(".meta")
+                if meta_file.exists():
+                    with contextlib.suppress(OSError):
+                        meta_file.unlink()
     return report

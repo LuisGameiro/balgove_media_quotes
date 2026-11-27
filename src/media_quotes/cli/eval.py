@@ -5,14 +5,19 @@ from __future__ import annotations
 import json
 import sys
 from datetime import UTC, date, datetime, time
-from typing import Any
+from typing import Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
-from ..adapters import BlobCache, FixtureSource, build_adapter
+from ..adapters import BlobCache, FixtureSource, SourceAdapter, build_adapter
 from ..config import Settings
 from ..enums import SECTION_IDS, AcquisitionProvenance
-from ..exceptions import SourceNotPermitted
-from ..governance.evaluation import AcceptanceThresholds, evaluate_metrics, obsolete_precision
+from ..exceptions import BudgetExceededError, SourceNotPermitted
+from ..governance.evaluation import (
+    AcceptanceThresholds,
+    cohen_kappa,
+    evaluate_metrics,
+    obsolete_precision,
+)
 from ..governance.gold_set import load_gold_set, split_articles, split_for
 from ..governance.relevance import evaluate_topic, load_topic_rules
 from ..models import QuoteCandidate
@@ -25,6 +30,7 @@ from .common import (
     EXIT_OK,
     _load_registry,
     _load_source_configs,
+    _load_topic_pack,
     _window,
     _write_json,
     load_review_flags,
@@ -68,6 +74,21 @@ def evaluate_gold_set_report(
     gold_data = load_gold_set(path)
     provenance: AcquisitionProvenance = gold_data.provenance
     is_fixture = provenance == "fixture"
+    # Fixture labels carry their own publication dates: anchor verification to the gold set's
+    # latest labelled date so a later --date cannot push every label outside the window.
+    # Live/blob evaluation keeps the wall-clock report date.
+    verification_date = effective_date
+    if is_fixture:
+        labelled_dates: list[date] = []
+        for article in gold_data.articles:
+            if not any(quote.human_label for quote in article.quotes):
+                continue
+            try:
+                labelled_dates.append(date.fromisoformat(str(article.publication_date)[:10]))
+            except ValueError:
+                continue
+        if labelled_dates:
+            verification_date = max(labelled_dates)
     labelled_obsolete = set(gold_data.obsolete_quote_ids)
     confirmed_obsolete = [
         flag.evidence.old_quote_id
@@ -104,17 +125,39 @@ def evaluate_gold_set_report(
     splits = split_articles(gold_data)
     rows = {row.source_id: row for row in _load_registry(settings)}
     source_configs = _load_source_configs(settings)
+    active_pack = _load_topic_pack(settings)
     blob_cache = None if is_fixture else BlobCache(settings.blob_dir)
-    window_start, _ = _window(effective_date, settings)
-    now = datetime.combine(effective_date, time(12, 0), tzinfo=UTC)
+    window_start, _ = _window(verification_date, settings)
+    now = datetime.combine(verification_date, time(12, 0), tzinfo=UTC)
     gate = _topic_gate(settings)
     rules = load_topic_rules(settings.topic_rules_path)
+    judge: Any | None = None
+    judge_pairs: list[tuple[str, str]] = []
+    judge_items = 0
+    judge_escalations = 0
+    judge_call_failures = 0
+    judge_model_snapshot = ""
+    judge_prompt_version = str(settings.judge_prompt_version)
+    judge_error = ""
+    if full and not is_fixture:
+        if str(settings.ai_judge_mode).strip().lower() == "off":
+            judge_error = "judge disabled; calibration pending"
+        else:
+            try:
+                from ..ai.judge import make_judge
+
+                judge = make_judge(settings)
+                judge_model_snapshot = str(settings.ai_judge_model_snapshot)
+            except (ImportError, ValueError, KeyError, TypeError) as exc:
+                judge_error = f"judge unavailable: {type(exc).__name__}: {exc}"
     labels = 0
     verified = 0
     spans_ok = 0
     metadata_ok = 0
     sections_ok = 0
     sections_checked = 0
+    speaker_ok = 0
+    speaker_checked = 0
     section_mismatch_controls = 0
     articles_ok = 0
     relevant_articles = 0
@@ -156,10 +199,12 @@ def evaluate_gold_set_report(
                 if blob_source == source_id and str(sidecar.get("provenance") or "") == provenance:
                     raw = blob_cache.read(blob_source, digest, suffix=suffix)
                     adapter = build_adapter(
-                        row,
+                        # Enable only this in-memory row; registry and live rights stay unchanged.
+                        row.model_copy(update={"enabled": True}),
                         FixtureSource(settings.blob_dir),
                         replay=False,
                         extraction_fallback=settings.extraction_fallback,
+                        topic_pack=active_pack,
                     )
                     source_url = str(sidecar.get("url") or "")
                     metadata = (
@@ -180,6 +225,7 @@ def evaluate_gold_set_report(
                 FixtureSource(settings.fixtures_dir),
                 replay=True,
                 extraction_fallback=settings.extraction_fallback,
+                topic_pack=active_pack,
             )
             try:
                 raw = adapter.fetch(ref)
@@ -187,6 +233,24 @@ def evaluate_gold_set_report(
                 text = str(metadata.get("article_text") or "")
             except (FileNotFoundError, ValueError):
                 text = ""
+
+        # Compare the extractor's own attribution with the gold speaker label. Fixture
+        # spans are deliberately not used here: they would make this metric tautological.
+        # Live metadata spans carry the same attribution/speaker normalisation used in production.
+        spans: list[dict[str, Any]] = []
+        if isinstance(adapter, SourceAdapter) and text:
+            metadata_spans = metadata.get("quote_spans")
+            spans = (
+                cast(list[dict[str, Any]], metadata_spans)
+                if not is_fixture and isinstance(metadata_spans, list)
+                else adapter.extract_quotes(text)
+            )
+        extracted_speakers = {
+            normalise_text(str(span.get("quote_text") or "")): normalise_text(
+                str(span.get("speaker") or "")
+            )
+            for span in spans
+        }
 
         # Topic decisions are recorded for relevant *and* non-relevant labelled articles.
         status = "accepted"
@@ -268,6 +332,45 @@ def evaluate_gold_set_report(
             )
         topic_decisions.append(decision_fields)
 
+        if judge is not None and text and adapter is not None:
+            judge_items += 1
+            judged_verdict = "escalate"
+            try:
+                decision = judge.decide(
+                    task="topic_relevance",
+                    context={
+                        "question": (
+                            "Does the Russia-Ukraine war constitute a major subject of the "
+                            "article, even if it also covers diplomacy, domestic policy or "
+                            "security? Return confirm if the war is a major theme, reject if "
+                            "it is only incidental, and escalate if unclear. Return confidence "
+                            "as a number between 0 and 1."
+                        ),
+                        "topic_id": str(settings.active_topic),
+                        "article": {
+                            "article_text": text,
+                            "title": str(metadata.get("title") or ref),
+                            "canonical_url": str(metadata.get("canonical_url") or ""),
+                            "tags": [],
+                            "article_ref": ref,
+                            "language": str(metadata.get("language") or ""),
+                        },
+                    },
+                )
+                raw_verdict = str(getattr(decision, "verdict", "")).strip().lower()
+                if raw_verdict in {"confirm", "confirmed"}:
+                    judged_verdict = "confirm"
+                elif raw_verdict in {"reject", "rejected"}:
+                    judged_verdict = "reject"
+            except BudgetExceededError:
+                raise
+            except Exception as exc:  # calibration must fail closed, not invent agreement
+                judge_call_failures += 1
+                judge_error = f"judge call failed: {type(exc).__name__}: {exc}"
+            if judged_verdict == "escalate":
+                judge_escalations += 1
+            judge_pairs.append(("confirm" if expected_relevant else "reject", judged_verdict))
+
         # Quote-level verification is only meaningful for relevant articles.
         if not expected_relevant or not text or adapter is None or row is None:
             continue
@@ -282,6 +385,11 @@ def evaluate_gold_set_report(
             if not label.human_label or position < 0:
                 continue
             labels += 1
+            expected_speaker = normalise_text(str(label.speaker or ""))
+            if expected_speaker:
+                speaker_checked += 1
+                actual_speaker = extracted_speakers.get(normalise_text(quote_text), "")
+                speaker_ok += int(actual_speaker.casefold() == expected_speaker.casefold())
             cell = (source_id, str(label.section_id))
             expected_cells.add(cell)
             span = by_text.get(normalise_text(quote_text), {})
@@ -305,7 +413,7 @@ def evaluate_gold_set_report(
                 policy_flags,
                 metadata=metadata,
                 window_start=window_start,
-                window_end=effective_date,
+                window_end=verification_date,
                 now=now,
             )
             if result.status != "verified":
@@ -338,6 +446,18 @@ def evaluate_gold_set_report(
         if article_verified:
             articles_ok += 1
 
+    if is_fixture:
+        measured_kappa = 1.0
+        judge_note = "deterministic stand-in: all synthetic labels agree; no judge model called"
+    elif judge is None:
+        measured_kappa = 0.0
+        judge_note = judge_error or "judge calibration pending"
+    else:
+        measured_kappa = cohen_kappa(judge_pairs)
+        judge_note = (
+            f"measured on {judge_items} human-labelled articles; escalations={judge_escalations}"
+        )
+
     negatives = gold_data.negative_candidates
     false_quotes = 0
     negative_row = next(iter(rows.values()), None)
@@ -360,7 +480,7 @@ def evaluate_gold_set_report(
             negative_row,
             negative_flags,
             window_start=window_start,
-            window_end=effective_date,
+            window_end=verification_date,
             now=now,
         )
         if result.status == "verified":
@@ -380,18 +500,20 @@ def evaluate_gold_set_report(
         "span_exact_match": _ratio(spans_ok, labels),
         "metadata_accuracy": _ratio(metadata_ok, labels),
         "section_accuracy": _ratio(sections_ok, sections_checked),
+        "speaker_accuracy": _ratio(speaker_ok, speaker_checked),
         "section_mismatch_controls": section_mismatch_controls,
         "false_quote_rate": _ratio(false_quotes, max(1, len(negatives))),
         "obsolete_precision": held_out_precision,
         "obsolete_eval_note": obsolete_note,
         "consecutive_failures": consecutive_failures,
         "obsoletion_allowed": drift_guard_ok,
-        "judge_kappa": 1.0 if is_fixture else 0.0,
-        "judge_note": (
-            "deterministic stand-in: all synthetic labels agree; no judge model called"
-            if is_fixture
-            else "human/model judge calibration pending; agreement not yet measured"
-        ),
+        "judge_kappa": measured_kappa,
+        "judge_note": judge_note,
+        "judge_model_snapshot": judge_model_snapshot,
+        "judge_prompt_version": judge_prompt_version,
+        "judge_calibration_items": judge_items,
+        "judge_escalations": judge_escalations,
+        "judge_call_failures": judge_call_failures,
         "relevant_articles": relevant_articles,
         "non_relevant_articles": non_relevant_articles,
         "topic_true_positive": topic_true_positive,
@@ -423,6 +545,8 @@ def evaluate_gold_set_report(
         ),
     }
     metrics = evaluate_metrics(metrics, AcceptanceThresholds())
+    if judge_call_failures:
+        full_blockers.append("judge_call_failures")
     if full_blockers:
         metrics["failed_checks"] = sorted([*metrics["failed_checks"], *full_blockers])
         metrics["pass"] = False

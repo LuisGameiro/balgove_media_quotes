@@ -1,0 +1,572 @@
+{
+  "version": "live-feed-v3-candidate",
+  "provenance": "live_feed",
+  "notice": "REVIEW CANDIDATE: expands approved live-feed-v2 from 12 to 32 real articles across BBC, Reuters, Guardian, DW, Anadolu, Interfax-Ukraine, Kyiv Independent, Le Monde, Suspilne and TASS. The original 21 labels remain approved; all new quote labels are provisional and human_label=false. New spans may contain up to 60 words. Two new off-topic controls are proposed.",
+  "split": "deterministic 60/20/20 by sha256(version:article_ref); candidate review only",
+  "articles": [
+    {
+      "article_ref": "blob://bbc/70bf7e6bdf9e1f31bdab82ac75a937885159e09bd8efff8bee6c62839a8fd294.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-22",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "escalation of tensions in the region",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Kremlin"
+        },
+        {
+          "quote_text": "expansion of terrorist activity in the Baltic",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        },
+        {
+          "quote_text": "We paid attention to Zelensky's statements about it",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/3062ab12fbb3a63a430c38bdc334dbf1ba6755b23398f9eef61a96da5da5e0d4.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-19",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "positive interaction among major powers is not a matter of choice, but a mandatory requirement",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        },
+        {
+          "quote_text": "Vladimir Putin and Xi Jinping are not our friends",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "John Curtis"
+        },
+        {
+          "quote_text": "I don't think anyone even expected everything to go so well.",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Vladimir Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/e3b2377c8f7e7c7ff3bcea183962e3a88e9345b80bd029159b01379732f210c7.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "if, God forbid, this country did find itself at war",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        },
+        {
+          "quote_text": "You can't not look at what's going on in Europe and not be concerned about a threat environment which has deteriorated in recent years and is sadly increasing,",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/7a2924d623d146e31bb4fcfe2f7f4f701039a69962ddd60b2267014b7a109509.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "move forward steadily and boldly",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        },
+        {
+          "quote_text": "stable as a mountain, unshaken by storms",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/eeded33aa0fbbdbb341807e70f5a053eeba8e7ed4407fa36fb99501d7d87b8f5.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "temporary aviation and maritime restrictions",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Finnish border officials"
+        },
+        {
+          "quote_text": "War is spilling over into our immediate vicinity,",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Petteri Orpo"
+        },
+        {
+          "quote_text": "Ukraine has the right to fight back against the aggressor.",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Petteri Orpo"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/264e22a186991b25dcd144340b3eab59f31ff6e0e1210f5b26497bace95fc65c.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-17",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "damage to critical infrastructure systems",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Vitali Klitschko"
+        },
+        {
+          "quote_text": "deal a very heavy blow to the morale of the Russians",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Andrii"
+        },
+        {
+          "quote_text": "be restored following Ukrainian strikes, and it will be even better than before",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/f12424403e2b933ae049ea6256ee54618ad77c6abddfd2ef7854c688adb2da4f.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-25",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/8b94593647bed3e988272fdcfd0722eb4e0b889300aeecd34660f825dfb6b219.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We really don't want this to turn into 'Yalta 2, 3, 4' with a redistribution of influence,",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Volodymyr Zelenskyy"
+        },
+        {
+          "quote_text": "We see such examples in the failed attempts to isolate our country, Russia, which has faced unprecedented sanctions pressure,",
+          "section_id": "sanctions",
+          "human_label": true,
+          "speaker": "Vladimir Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/53f4533fa6cbff7f091e743f9a04fce8bd865b1d8f7cf66e12c9ca4c2f61d8a2.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "maximalist demands are not realistic",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Friedrich Merz"
+        },
+        {
+          "quote_text": "The more Putin tries to divide us, the more resolute we become,",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        },
+        {
+          "quote_text": "detected a drone strike on a Russian merchant vessel",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Finnish Defence Ministry"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/3e11537a2648eb8fce7f8eb0d1bfcc0a0cd9e621fd106e2a50c5f5f63bfa8fa1.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/cf6fee798478cba06155e21e2527f95a90e3f21afc7dc067183889b19078915b.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-15",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/8ec1be58a34e7f1eaac14ca227694dae2ab0621f40cbbfb6a4e5ce69811dd101.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-16",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://anadolu/f678f0342f84bedcb2f8e3d5cea062b060839a12f1b0fe9a7efb2f4f785d1ab5.html",
+      "source_id": "anadolu",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We are not going to decide anything without agreement with Europe and without agreement of Ukraine,",
+          "section_id": "international_support",
+          "human_label": false,
+          "speaker": "Jared Kushner"
+        },
+        {
+          "quote_text": "goal of the trilateral (talks earlier this month in Abu Dhabi involving the US, Russia and Ukraine) was really to number one see if we could accomplish a big humanitarian prisoner exchange.",
+          "section_id": "peace_initiatives",
+          "human_label": false,
+          "speaker": "Jared Kushner"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://dw/6715c7976b3e0bbab9d3eda5e0e5de9c72c6545d838b9e8dce95eea4f1a3be9b.html",
+      "source_id": "dw",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "it will be important to see",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Berlin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://dw/eca2fa72fad35d3d29bb5a70d2fb3fdb6daba957380d1446186f53014889f14e.html",
+      "source_id": "dw",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "Any act of violating the sovereign rights of the DPRK and the interests of its citizens can never be welcomed by us,",
+          "section_id": "sanctions",
+          "human_label": false,
+          "speaker": "Pyongyang"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://guardian/9bd1f7ce8274108f257b9f9295c2ae2020d0fd5047788f3ae6f27cdd9cc8e360.html",
+      "source_id": "guardian",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "Russia is escalating in the Baltic region, in Poland, on the Black Sea; Russia is escalating in space, and Russia is by now also escalating massively here in our own country.",
+          "section_id": "international_support",
+          "human_label": false,
+          "speaker": "Friedrich Merz"
+        },
+        {
+          "quote_text": "It cannot be said often enough, against the far right as much as the far left: Russia knows exactly what it wants. And Russia wants more than Ukraine,",
+          "section_id": "international_support",
+          "human_label": false,
+          "speaker": "Friedrich Merz"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://guardian/a2d9340d12326a253599099766aa4e0873717cc2f8460b6be20f5b945f7049ae.html",
+      "source_id": "guardian",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We see that the Kyiv regime continues to attack our refining facilities, despite the US president’s appeal and direct request to refrain from such attacks. But the Kyiv authorities are ignoring this advice,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Vladimir Putin"
+        },
+        {
+          "quote_text": "Zelenskyy and I could simply go and fly to Moscow. The two of us. As a guarantor of his safety, I could sit with him and fly to Moscow,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Alexander Lukashenko"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://guardian/0d6d16a84f667da8e98fbee658c5bf562d7a21e587806f96e735328d29a269a4.html",
+      "source_id": "guardian",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "According to preliminary information, three Russian MiG-31s and two Su-34s have been struck and will be unable to fly for some time. The extent of the damage and the exact number of affected aircraft are currently being verified. There is a possibility of even better news,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Sergiy Koretskyi"
+        },
+        {
+          "quote_text": "Everything inside is scorched, completely destroyed. You can still see the windows, but they’re gutted. The entire structure of the house next to mine had to be torn down, too. And they’ve given the owner nothing so far.",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Esteban"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://interfaxukraine/a66c658dbda63ff52dfe403465f0aa7c07d3cf61f9d26ec852531997179f6b28.html",
+      "source_id": "interfaxukraine",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We are interested in new joint projects, including the procurement of locomotives for Ukrzaliznytsia, the development of road corridors connecting to the EU, and the construction of a standard-gauge (European-gauge) railway line in Lviv region. We also talked about accelerating the preparation of new investment projects,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Serhiy Koretsky"
+        },
+        {
+          "quote_text": "I asked the EBRD to strengthen its role in establishing a war-risk insurance mechanism.",
+          "section_id": "international_support",
+          "human_label": false,
+          "speaker": "Serhiy Koretsky"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://interfaxukraine/794f776687b5568d924313e3521abb8dacd2cef2e7934b6e8014910da1bd96a7.html",
+      "source_id": "interfaxukraine",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "The resolution calls on the parliaments of PABSEC member states… to condemn, at the appropriate level, the Russian Federation's policies regarding the militarization, ideological indoctrination, deportation, and forced displacement of Ukrainian children,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Deputy Chairperson Olena Kondratiuk"
+        },
+        {
+          "quote_text": "On the return of Ukrainian children and their protection from illegal deportation, forced displacement, ideological indoctrination, and militarization,",
+          "section_id": "other",
+          "human_label": false,
+          "speaker": "Deputy Chairperson Olena Kondratiuk"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://kyivindependent/0f152da857a9aca338a0682b4d263d034fa525c0c1f2810200e21a5256f96142.html",
+      "source_id": "kyivindependent",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "restricted custodial account for five years or until sanctions are lifted,",
+          "section_id": "sanctions",
+          "human_label": false,
+          "speaker": "Eldridge Industries"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://kyivindependent/c189390e671da044d039c3681e5d88d084e5cfde77367b99b2311e647485f043.html",
+      "source_id": "kyivindependent",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "the industrial zone of Nevinnomyssk",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Vladimorov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://kyivindependent/afff23b352275e75d0176d345d1a53227732bee28af58fb519b30daffc53439d.html",
+      "source_id": "kyivindependent",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We are working out the component-related issues and other technical matters. The process of integrating the components has already begun,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Volodymyr Zelenskyy"
+        },
+        {
+          "quote_text": "Unfortunately, we don't have any good news from the United States yet on accelerating deliveries. Deliveries are still delayed,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Volodymyr Zelenskyy"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://lemonde/c0cbe61915bd9646d4bd906cf8ddf9db7e30ae75598faf24100e4ed0c05df150.html",
+      "source_id": "lemonde",
+      "publication_date": "2026-11-25",
+      "relevant": true,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://reuters/5e97ca7aeda9d8a6c01fc890d1b23c92e81d90b8b875f8e367f2f1d8c33e2971.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-27",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "together with the plant’s location on the front line of an active war zone, results in an extremely precarious offsite power connection",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Director General Rafael Grossi"
+        },
+        {
+          "quote_text": "after protection devices switched on",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Director General Rafael Grossi"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://reuters/0157a3736b079a9c9186c4f5d2cc67710d58bef6e8894931c874a662dcebe75c.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "I really believe this is a strong possibility — Thousands of people are being killed each and every month, A COMPLETE BLOODBATH,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Donald Trump"
+        },
+        {
+          "quote_text": "The biggest problem to that settlement is the fact that you have two leaders that really hate each other,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Donald Trump"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://reuters/9d4068326e2f6a805960aaf0294fb9ae271ba46e77f4c675337641bdf89cdd78.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "In the coming days, please pay attention to the alarms of missile threats. And in Russia, they should know that we will rebuild what is ours and retaliate against every Russian strike.",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Volodymyr Zelenskyy"
+        },
+        {
+          "quote_text": "Unfortunately, we have information about a new mass strike being prepared by the Russians,",
+          "section_id": "war_intensity",
+          "human_label": false,
+          "speaker": "Volodymyr Zelenskyy"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://reuters/143d59b9012db5594ca3228d126b53f80190a66b3eec64b2ae358c88b83a445b.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "it's nice to have people that have 4,000 nuclear weapons as a friend as opposed to an enemy.",
+          "section_id": "peace_initiatives",
+          "human_label": false,
+          "speaker": "Asia Trump"
+        },
+        {
+          "quote_text": "numerous shared interests in the settlement of regional conflicts, including obviously the conflict in Ukraine.",
+          "section_id": "peace_initiatives",
+          "human_label": false,
+          "speaker": "Putin Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://suspilne/6cceead99d57228c1fa160b0731fec477bbeebce3ca35d5bcac8249f67b413e4.html",
+      "source_id": "suspilne",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://tass/f182081c688223123cea694d89dd79d72f807bbfc1eabaadfdff07160c93e97f.html",
+      "source_id": "tass",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "If we could have one representative, that would be ideal. But I think the group of eight actually works,",
+          "section_id": "peace_initiatives",
+          "human_label": false,
+          "speaker": "Jared Kushner"
+        },
+        {
+          "quote_text": "That's not for me to decide,",
+          "section_id": "peace_initiatives",
+          "human_label": false,
+          "speaker": "Jared Kushner"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://reuters/5f0f6a7eee14b4455a23f7778011160f2ef6645f55e42e3585e26117cfcd7a0b.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-26",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://reuters/a0d1c2de3a391d9182453fab5bdac7e9b71a3f701fe9577bc78121498d505441.html",
+      "source_id": "reuters",
+      "publication_date": "2026-11-17",
+      "relevant": false,
+      "quotes": []
+    }
+  ],
+  "negative_candidates": [
+    {
+      "quote_text": "Copyright © 2026 BBC. The BBC is not responsible for the content of external sites.",
+      "human_label": false,
+      "reason": "real BBC footer boilerplate; must never be published as a quote"
+    },
+    {
+      "quote_text": "Privacy Policy Cookies Accessibility Help Parental Guidance",
+      "human_label": false,
+      "reason": "real BBC legal/navigation links; must never be published as a quote"
+    },
+    {
+      "quote_text": "Image source, Planet Labs PBC",
+      "human_label": false,
+      "reason": "real BBC image credit; must never be published as a quote"
+    }
+  ],
+  "obsolete_quote_ids": [
+    "Q-20261019-3748",
+    "Q-20261027-1390",
+    "Q-20261031-3879"
+  ]
+}

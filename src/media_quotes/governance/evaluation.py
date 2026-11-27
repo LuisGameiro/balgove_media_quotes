@@ -15,7 +15,7 @@ STRICT = ConfigDict(strict=True, extra="forbid")
 
 # Bump when metric definitions or their computation change, so a re-eval writes a new
 # eval_runs row instead of silently keeping stale metrics for the same gold set and date.
-EVAL_CONTRACT_VERSION = "eval-contract-v1"
+EVAL_CONTRACT_VERSION = "eval-contract-v3"
 
 
 class AcceptanceThresholds(BaseModel):
@@ -52,6 +52,21 @@ def obsolete_precision(
         return 0.0
     correct = sum(1 for quote_id in confirmed_obsolete if quote_id in labelled)
     return round(correct / len(confirmed_obsolete), 4)
+
+
+def cohen_kappa(pairs: Sequence[tuple[str, str]]) -> float:
+    """Cohen's kappa for two categorical raters; empty or degenerate samples fail closed."""
+    if not pairs:
+        return 0.0
+    left = [a for a, _ in pairs]
+    right = [b for _, b in pairs]
+    labels = sorted(set(left) | set(right))
+    total = len(pairs)
+    observed = sum(a == b for a, b in pairs) / total
+    expected = sum((left.count(label) / total) * (right.count(label) / total) for label in labels)
+    if expected >= 1.0:
+        return 1.0 if observed >= 1.0 else 0.0
+    return round((observed - expected) / (1.0 - expected), 4)
 
 
 MAXIMUM_METRICS = frozenset({"false_quote_rate", "topic_false_positive_rate"})

@@ -12,7 +12,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -25,7 +26,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -38,7 +40,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -51,7 +54,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -64,7 +68,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -77,7 +82,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -90,7 +96,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -103,7 +110,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -116,7 +124,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -129,7 +138,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -142,7 +152,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -155,7 +166,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -168,7 +180,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -181,7 +194,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -194,7 +208,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -207,7 +222,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -220,7 +236,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -233,7 +250,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -246,7 +264,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -259,7 +278,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -272,7 +292,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -285,7 +306,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -298,7 +320,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -311,7 +334,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -324,7 +348,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -337,7 +362,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -350,7 +376,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -363,7 +390,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -376,7 +404,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -389,7 +418,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -402,7 +432,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -415,7 +446,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -428,7 +460,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -441,7 +474,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -454,7 +488,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -467,7 +502,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -480,7 +516,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -493,7 +530,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -506,7 +544,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -519,7 +558,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -532,7 +572,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -545,7 +586,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -558,7 +600,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -571,7 +614,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -584,7 +628,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -597,7 +642,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -610,7 +656,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -623,7 +670,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -636,7 +684,8 @@
         {
           "quote_text": "Sur le front oriental de l'Ukraine, des tirs et des frappes de drones ont été simulés cette nuit près de points de contrôle fictifs.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Marc Tymchenko"
         }
       ]
     },
@@ -649,7 +698,8 @@
         {
           "quote_text": "Le soutien international à l'Ukraine dans ce scénario comprend un programme fictif de formation à la défense aérienne le mois prochain.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Hélène Sokolova"
         }
       ]
     },
@@ -662,7 +712,8 @@
         {
           "quote_text": "Un plan de cessez-le-feu pour l'Ukraine exige une surveillance et des garanties irrévocables, selon ce scénario fictif.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Oxana Bondar"
         }
       ]
     },
@@ -675,7 +726,8 @@
         {
           "quote_text": "De nouvelles sanctions sur les exportations à double usage modifient les délais d'approvisionnement dans ce scénario de sanctions fictif.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Hélène Sokolova"
         }
       ]
     },
@@ -688,7 +740,8 @@
         {
           "quote_text": "La production fictive de munitions en Ukraine a augmenté, mais le manque de spécialistes formés reste la contrainte principale du modèle.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Marc Tymchenko"
         }
       ]
     },
@@ -701,7 +754,8 @@
         {
           "quote_text": "La responsabilité à long terme pour l'Ukraine est au coeur de ce paragraphe synthétique transversal destiné à un replay hors ligne.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Personnage Fictif Oxana Bondar"
         }
       ]
     },
@@ -714,7 +768,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -727,7 +782,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -740,7 +796,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -753,7 +810,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -766,7 +824,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -779,7 +838,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -792,7 +852,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -805,7 +866,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -818,7 +880,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -831,7 +894,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -844,7 +908,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -857,7 +922,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -870,7 +936,8 @@
         {
           "quote_text": "На сході України у цій модельованій сцені фіксують обстріли та удари дронів поблизу умовних блокпостів.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивна Ірина Вигадайко"
         }
       ]
     },
@@ -883,7 +950,8 @@
         {
           "quote_text": "Міжнародна допомога Україні у цій фіктивній історії включає вигаданий пакет навчання з повітряної оборони наступного місяця.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивна Олена Модельна"
         }
       ]
     },
@@ -896,7 +964,8 @@
         {
           "quote_text": "План перемир'я для України потребує моніторингу та гарантій, яких не можна скасувати в односторонньому порядку, йдеться у цій вигаданій сцені.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Тарас Прикладний"
         }
       ]
     },
@@ -909,7 +978,8 @@
         {
           "quote_text": "Нові санкції на експорт товарів подвійного призначення змінюють строки закупівель у цій повністю вигаданій санкційній сцені.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Дмитро Демонстраційний"
         }
       ]
     },
@@ -922,7 +992,8 @@
         {
           "quote_text": "Умовний випуск боєприпасів в Україні зріс, але навчені фахівці залишаються головним обмеженням у цій моделі.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивна Марія Макетна"
         }
       ]
     },
@@ -935,7 +1006,8 @@
         {
           "quote_text": "Довгострокова відповідальність за події в Україні є предметом цього синтетичного загального абзацу для автономного відтворення.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивна Олена Модельна"
         }
       ]
     },
@@ -948,7 +1020,8 @@
         {
           "quote_text": "На сході України у цій модельованій сцені фіксують обстріли та удари дронів поблизу умовних блокпостів.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Тарас Прикладний"
         }
       ]
     },
@@ -961,7 +1034,8 @@
         {
           "quote_text": "Міжнародна допомога Україні у цій фіктивній історії включає вигаданий пакет навчання з повітряної оборони наступного місяця.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Петро Синтетик"
         }
       ]
     },
@@ -974,7 +1048,8 @@
         {
           "quote_text": "План перемир'я для України потребує моніторингу та гарантій, яких не можна скасувати в односторонньому порядку, йдеться у цій вигаданій сцені.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Дмитро Демонстраційний"
         }
       ]
     },
@@ -987,7 +1062,8 @@
         {
           "quote_text": "Нові санкції на експорт товарів подвійного призначення змінюють строки закупівель у цій повністю вигаданій санкційній сцені.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Петро Синтетик"
         }
       ]
     },
@@ -1000,7 +1076,8 @@
         {
           "quote_text": "Умовний випуск боєприпасів в Україні зріс, але навчені фахівці залишаються головним обмеженням у цій моделі.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Олександр Прикладовий"
         }
       ]
     },
@@ -1013,7 +1090,8 @@
         {
           "quote_text": "Довгострокова відповідальність за події в Україні є предметом цього синтетичного загального абзацу для автономного відтворення.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивна Марія Макетна"
         }
       ]
     },
@@ -1026,7 +1104,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1039,7 +1118,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1052,7 +1132,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1065,7 +1146,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1078,7 +1160,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1091,7 +1174,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1104,7 +1188,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -1117,7 +1202,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1130,7 +1216,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1143,7 +1230,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1156,7 +1244,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1169,7 +1258,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1182,7 +1272,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1195,7 +1286,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1208,7 +1300,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1221,7 +1314,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1234,7 +1328,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -1247,7 +1342,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1260,7 +1356,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -1273,7 +1370,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1286,7 +1384,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1299,7 +1398,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1312,7 +1412,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1325,7 +1426,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1338,7 +1440,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1351,7 +1454,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1364,7 +1468,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1377,7 +1482,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1390,7 +1496,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1403,7 +1510,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1416,7 +1524,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1429,7 +1538,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1442,7 +1552,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1455,7 +1566,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1468,7 +1580,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1481,7 +1594,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1494,7 +1608,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1507,7 +1622,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1520,7 +1636,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1533,7 +1650,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1546,7 +1664,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1559,7 +1678,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1572,7 +1692,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1585,7 +1706,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1598,7 +1720,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1611,7 +1734,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1624,7 +1748,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1637,7 +1762,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1650,7 +1776,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1663,7 +1790,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1676,7 +1804,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1689,7 +1818,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1702,7 +1832,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1715,7 +1846,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1728,7 +1860,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1741,7 +1874,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1754,7 +1888,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1767,7 +1902,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1780,7 +1916,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1793,7 +1930,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1806,7 +1944,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1819,7 +1958,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1832,7 +1972,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -1845,7 +1986,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -1858,7 +2000,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -1871,7 +2014,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1884,7 +2028,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1897,7 +2042,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Marko Tymchenko"
         }
       ]
     },
@@ -1910,7 +2056,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -1923,7 +2070,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -1936,7 +2084,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -1949,7 +2098,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -1962,7 +2112,8 @@
         {
           "quote_text": "На востоке Украины в этой модельной сцене зафиксированы обстрелы и удары дронов возле условных блокпостов.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленная Мария Демонстра"
         }
       ]
     },
@@ -1975,7 +2126,8 @@
         {
           "quote_text": "Международная помощь Украине в этой вымышленной истории включает условный пакет обучения по противовоздушной обороне в следующем месяце.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленный Пётр Макетов"
         }
       ]
     },
@@ -1988,7 +2140,8 @@
         {
           "quote_text": "План перемирия для Украины требует мониторинга и гарантий, которые нельзя отозвать в одностороннем порядке, говорится в этой вымышленной сцене.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленная Ольга Выдумкина"
         }
       ]
     },
@@ -2001,7 +2154,8 @@
         {
           "quote_text": "Новые санкции на экспорт товаров двойного назначения меняют сроки закупок в этой полностью вымышленной санкционной сцене.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленный Сергей Прикладной"
         }
       ]
     },
@@ -2014,7 +2168,8 @@
         {
           "quote_text": "Условный выпуск боеприпасов на Украине вырос, но подготовленные специалисты остаются главным ограничением в этой модели.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленный Сергей Прикладной"
         }
       ]
     },
@@ -2027,7 +2182,8 @@
         {
           "quote_text": "Долгосрочная ответственность за события на Украине - тема этого синтетического общего абзаца для автономного воспроизведения.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленный Иван Примеров"
         }
       ]
     },
@@ -2040,7 +2196,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -2053,7 +2210,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Mykola Varenyk"
         }
       ]
     },
@@ -2066,7 +2224,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -2079,7 +2238,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -2092,7 +2252,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -2105,7 +2266,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Petro Doroshenko"
         }
       ]
     },
@@ -2118,7 +2280,8 @@
         {
           "quote_text": "Ukraine's eastern front saw synthetic shelling and drone strikes near imaginary checkpoints overnight, a fixture scenario said.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Ivan Lysenko"
         }
       ]
     },
@@ -2131,7 +2294,8 @@
         {
           "quote_text": "International support for Ukraine in this fixture includes a made-up air defence training package scheduled for next month.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Helen Sokolova"
         }
       ]
     },
@@ -2144,7 +2308,8 @@
         {
           "quote_text": "A ceasefire plan for Ukraine needs monitoring and guarantees that cannot be withdrawn unilaterally, this synthetic scenario says.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2157,7 +2322,8 @@
         {
           "quote_text": "New sanctions on dual-use exports are changing procurement timelines inside this entirely invented sanctions scenario.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -2170,7 +2336,8 @@
         {
           "quote_text": "Synthetic ammunition output in Ukraine has risen while trained personnel remain the binding constraint in this model.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2183,7 +2350,8 @@
         {
           "quote_text": "Long-term accountability for Ukraine is the focus of this synthetic cross-cutting paragraph for offline replay.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Oksana Bondar"
         }
       ]
     },
@@ -2196,7 +2364,8 @@
         {
           "quote_text": "The imaginary striker scored twice in a made-up cup final before a fictional crowd, a synthetic sports desk said.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2209,7 +2378,8 @@
         {
           "quote_text": "A fictional conference on a conflict in another region issued an invented statement about humanitarian corridors.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2222,7 +2392,8 @@
         {
           "quote_text": "The fictional ensemble accepted an imaginary television award and thanked a make-believe studio audience.",
           "section_id": "other",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2235,7 +2406,8 @@
         {
           "quote_text": "Вымышленная шахматная федерация объявила о наградах для двух воображаемых гроссмейстеров в этом сценарии.",
           "section_id": "resources",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2248,7 +2420,8 @@
         {
           "quote_text": "Вигаданий музичний фестиваль у сусідній країні оголосив уявний склад виконавців на наступний сезон.",
           "section_id": "peace_initiatives",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Фіктивний Олександр Прикладовий"
         }
       ]
     },
@@ -2261,7 +2434,8 @@
         {
           "quote_text": "Вымышленная метеослужба пообещала воображаемое похолодание в соседнем регионе на следующей неделе.",
           "section_id": "international_support",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Вымышленный Иван Примеров"
         }
       ]
     },
@@ -2274,7 +2448,8 @@
         {
           "quote_text": "A fictional commodity desk projected imaginary coffee prices for the next quarter in this fantasy market note.",
           "section_id": "sanctions",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     },
@@ -2287,7 +2462,8 @@
         {
           "quote_text": "An invented neighbourhood baking club shared a make-believe recipe for holiday bread in this synthetic lifestyle item.",
           "section_id": "war_intensity",
-          "human_label": true
+          "human_label": true,
+          "speaker": "Fixture Alina Marchenko"
         }
       ]
     }

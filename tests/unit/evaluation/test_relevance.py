@@ -38,6 +38,49 @@ def _article(
     }
 
 
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _production_rule() -> dict[str, Any]:
+    rules = load_topic_rules(ROOT / "data/topic_rules.json")
+    return next(iter(rules.values()))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Ukraine and Ukraine. Russia and the minister discussed a war-risk insurance mechanism.",
+        "Ukraine and Kyiv. Russia is preparing a new mass strike.",
+        "Ukraine and Ukraine. Russia will join technical talks.",
+    ],
+)
+def test_production_rule_accepts_war_specific_support(body: str) -> None:
+    decision = evaluate_topic(_production_rule(), _article("Ukraine update", body=body))
+
+    assert decision.status == "accepted"
+
+
+@pytest.mark.parametrize(
+    "off_topic",
+    [
+        "North Korea expels the Swiss envoy.",
+        "Kazakhstan boosts AI cooperation with Russia.",
+        "Wildlife researchers lost satellite tracking.",
+    ],
+)
+def test_production_rule_downgrades_approved_off_topic_themes(off_topic: str) -> None:
+    body = (
+        "Ukraine and Russia. Sanctions and peace talks. "
+        "Ukraine and Russia. Sanctions and peace talks. "
+        f"{off_topic}"
+    )
+
+    decision = evaluate_topic(_production_rule(), _article("Ukraine update", body=body))
+
+    assert decision.status == "uncertain"
+    assert "exclusion_downgrades" in decision.reasons
+
+
 def test_accepted_article_records_evidence(tmp_path: Path) -> None:
     rule_path = tmp_path / "rules.json"
     rule_path.write_text(json.dumps({"ukraine-war": _rule()}), encoding="utf-8")
@@ -106,6 +149,44 @@ def test_single_rule_document_with_banded_thresholds_loads(tmp_path: Path) -> No
     assert list(rules) == ["ukraine-war"]
     decision = evaluate_topic(rules["ukraine-war"], _article("War in Ukraine"))
     assert decision.status == "accepted"
+
+
+def test_body_frequency_rejects_incidental_war_mention() -> None:
+    rule = _rule(
+        min_body_anchor_hits=2,
+        min_body_support_terms=2,
+        strong_body_anchor_hits=6,
+    )
+    decision = evaluate_topic(
+        rule,
+        _article("Local tax debate", body="The war in Ukraine affected the local economy."),
+    )
+
+    assert decision.status == "rejected"
+    assert "body_anchor_below_minimum" in decision.reasons
+
+
+def test_body_frequency_requires_support_unless_anchor_is_strong() -> None:
+    rule = _rule(
+        min_body_anchor_hits=2,
+        min_body_support_terms=2,
+        strong_body_anchor_hits=6,
+    )
+    weak = evaluate_topic(
+        rule,
+        _article("Energy bills", body="Russia's invasion of Ukraine raised prices."),
+    )
+    strong = evaluate_topic(
+        rule,
+        _article(
+            "Historic talks",
+            body=("Ukraine and Russia. " * 4) + "The leaders discussed war.",
+        ),
+    )
+
+    assert weak.status == "rejected"
+    assert "body_support_below_minimum" in weak.reasons
+    assert strong.status == "accepted"
 
 
 def test_rule_files_are_strict_and_decisions_are_replayable(tmp_path: Path) -> None:

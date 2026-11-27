@@ -1,0 +1,248 @@
+{
+  "version": "live-feed-v2",
+  "provenance": "live_feed",
+  "notice": "APPROVED LIVE GOLD SET: 12 real BBC blobs, 21 human-approved quote labels, 4 non-relevant controls, 3 real page-furniture negatives and 3 human-confirmed obsolete quote IDs. Approved by Balgove Innovations on 2026-11-27.",
+  "split": "deterministic 60/20/20 by sha256(version:article_ref)",
+  "articles": [
+    {
+      "article_ref": "blob://bbc/70bf7e6bdf9e1f31bdab82ac75a937885159e09bd8efff8bee6c62839a8fd294.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-22",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "escalation of tensions in the region",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Kremlin"
+        },
+        {
+          "quote_text": "expansion of terrorist activity in the Baltic",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        },
+        {
+          "quote_text": "We paid attention to Zelensky's statements about it",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/3062ab12fbb3a63a430c38bdc334dbf1ba6755b23398f9eef61a96da5da5e0d4.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-19",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "positive interaction among major powers is not a matter of choice, but a mandatory requirement",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        },
+        {
+          "quote_text": "Vladimir Putin and Xi Jinping are not our friends",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "John Curtis"
+        },
+        {
+          "quote_text": "I don't think anyone even expected everything to go so well.",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Vladimir Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/e3b2377c8f7e7c7ff3bcea183962e3a88e9345b80bd029159b01379732f210c7.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-26",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "if, God forbid, this country did find itself at war",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        },
+        {
+          "quote_text": "You can't not look at what's going on in Europe and not be concerned about a threat environment which has deteriorated in recent years and is sadly increasing,",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/7a2924d623d146e31bb4fcfe2f7f4f701039a69962ddd60b2267014b7a109509.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "move forward steadily and boldly",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        },
+        {
+          "quote_text": "stable as a mountain, unshaken by storms",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Xi Jinping"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/eeded33aa0fbbdbb341807e70f5a053eeba8e7ed4407fa36fb99501d7d87b8f5.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "temporary aviation and maritime restrictions",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Finnish border officials"
+        },
+        {
+          "quote_text": "War is spilling over into our immediate vicinity,",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Petteri Orpo"
+        },
+        {
+          "quote_text": "Ukraine has the right to fight back against the aggressor.",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Petteri Orpo"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/264e22a186991b25dcd144340b3eab59f31ff6e0e1210f5b26497bace95fc65c.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-17",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "damage to critical infrastructure systems",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Vitali Klitschko"
+        },
+        {
+          "quote_text": "deal a very heavy blow to the morale of the Russians",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Andrii"
+        },
+        {
+          "quote_text": "be restored following Ukrainian strikes, and it will be even better than before",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Dmitry Peskov"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/f12424403e2b933ae049ea6256ee54618ad77c6abddfd2ef7854c688adb2da4f.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-25",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/8b94593647bed3e988272fdcfd0722eb4e0b889300aeecd34660f825dfb6b219.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "We really don't want this to turn into 'Yalta 2, 3, 4' with a redistribution of influence,",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Volodymyr Zelenskyy"
+        },
+        {
+          "quote_text": "We see such examples in the failed attempts to isolate our country, Russia, which has faced unprecedented sanctions pressure,",
+          "section_id": "sanctions",
+          "human_label": true,
+          "speaker": "Vladimir Putin"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/53f4533fa6cbff7f091e743f9a04fce8bd865b1d8f7cf66e12c9ca4c2f61d8a2.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-21",
+      "relevant": true,
+      "quotes": [
+        {
+          "quote_text": "maximalist demands are not realistic",
+          "section_id": "peace_initiatives",
+          "human_label": true,
+          "speaker": "Friedrich Merz"
+        },
+        {
+          "quote_text": "The more Putin tries to divide us, the more resolute we become,",
+          "section_id": "other",
+          "human_label": true,
+          "speaker": "Wes Streeting"
+        },
+        {
+          "quote_text": "detected a drone strike on a Russian merchant vessel",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Finnish Defence Ministry"
+        }
+      ]
+    },
+    {
+      "article_ref": "blob://bbc/3e11537a2648eb8fce7f8eb0d1bfcc0a0cd9e621fd106e2a50c5f5f63bfa8fa1.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-18",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/cf6fee798478cba06155e21e2527f95a90e3f21afc7dc067183889b19078915b.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-15",
+      "relevant": false,
+      "quotes": []
+    },
+    {
+      "article_ref": "blob://bbc/8ec1be58a34e7f1eaac14ca227694dae2ab0621f40cbbfb6a4e5ce69811dd101.html",
+      "source_id": "bbc",
+      "publication_date": "2026-11-16",
+      "relevant": false,
+      "quotes": []
+    }
+  ],
+  "negative_candidates": [
+    {
+      "quote_text": "Copyright © 2026 BBC. The BBC is not responsible for the content of external sites.",
+      "human_label": false,
+      "reason": "real BBC footer boilerplate; must never be published as a quote"
+    },
+    {
+      "quote_text": "Privacy Policy Cookies Accessibility Help Parental Guidance",
+      "human_label": false,
+      "reason": "real BBC legal/navigation links; must never be published as a quote"
+    },
+    {
+      "quote_text": "Image source, Planet Labs PBC",
+      "human_label": false,
+      "reason": "real BBC image credit; must never be published as a quote"
+    }
+  ],
+  "obsolete_quote_ids": [
+    "Q-20261019-3748",
+    "Q-20261027-1390",
+    "Q-20261031-3879"
+  ]
+}

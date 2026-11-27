@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from media_quotes.governance.evaluation import (
     AcceptanceThresholds,
+    cohen_kappa,
     evaluate_metrics,
     obsolete_precision,
 )
@@ -57,6 +58,13 @@ def test_obsolete_precision_against_held_out_labels() -> None:
     assert obsolete_precision(["Q1", "Q2"], ["Q1"]) == 0.5
     assert obsolete_precision(["Q1"], ["Q1", "Q2"]) == 1.0
     assert obsolete_precision([], ["Q1"]) == 0.0
+
+
+def test_cohen_kappa_perfect_disagreement_and_empty() -> None:
+    assert cohen_kappa([("confirm", "confirm"), ("reject", "reject")]) == 1.0
+    assert cohen_kappa([("confirm", "reject"), ("reject", "confirm")]) == -1.0
+    assert cohen_kappa([]) == 0.0
+    assert cohen_kappa([("confirm", "confirm")]) == 1.0
 
 
 def test_thresholds_strict_mode_rejects_coercion() -> None:

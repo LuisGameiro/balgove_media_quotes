@@ -74,6 +74,33 @@ def test_execute_deletes_only_old_tombstoned_blob(tmp_path: Path) -> None:
     assert kept.is_file() and recent.is_file()
 
 
+def test_sidecar_failure_does_not_uncount_a_deleted_blob(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, _kept, _recent = _seeded_blobs(tmp_path)
+    sidecar = old.with_suffix(".meta")
+    sidecar.write_text("{}", encoding="utf-8")
+    real_unlink = Path.unlink
+
+    def flaky_unlink(path: Path) -> None:
+        if path.suffix == ".meta":
+            raise OSError("sidecar locked")
+        real_unlink(path)
+
+    monkeypatch.setattr(Path, "unlink", flaky_unlink)
+    report = prune_blobs(
+        _settings(tmp_path),
+        today=TODAY,
+        tombstones=frozenset({OLD_TOMBSTONED, RECENT_TOMBSTONED}),
+        dry_run=False,
+        referenced=frozenset(),
+    )
+    assert report["pruned"] == 1
+    assert report["kept"] == 2
+    assert not old.exists()
+    assert sidecar.is_file()
+
+
 def test_offline_execute_requires_acknowledgement(tmp_path: Path) -> None:
     from media_quotes.cli.maintenance import _do_blob_prune
 
@@ -129,8 +156,10 @@ def test_cli_prune_is_dry_run_until_execute(tmp_path: Path, monkeypatch: Any) ->
 
     assert app.main(["blob-prune", "--tombstones", str(manifest)]) == 0
     assert old.is_file()
-    assert app.main(["blob-prune", "--tombstones", str(manifest), "--execute", "--dry-run"]) == 0
-    assert old.is_file()  # the shared safety flag still wins
+    with pytest.raises(SystemExit) as exc:
+        app.main(["blob-prune", "--tombstones", str(manifest), "--execute", "--dry-run"])
+    assert exc.value.code == 2  # --execute and --dry-run are mutually exclusive
+    assert old.is_file()
     assert (
         app.main(["blob-prune", "--tombstones", str(manifest), "--execute", "--ack-no-references"])
         == 0
