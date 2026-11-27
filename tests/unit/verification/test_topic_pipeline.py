@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -15,6 +15,7 @@ from media_quotes.ai.judge import JudgeDecision
 from media_quotes.cli import maintenance, run
 from media_quotes.config import Settings
 from media_quotes.exceptions import ConfigError
+from media_quotes.ingestion.collect import TopicGate
 from media_quotes.pipeline import TopicAssessment, assess_topic
 from media_quotes.registry import SourceRegistryRow, load_sources_csv
 from media_quotes.risk_controls.models import ObsolescenceEvidence, ObsolescenceFlag
@@ -219,13 +220,16 @@ def test_topic_gate_absent_routing_config_returns_none(tmp_path: Path) -> None:
 def test_preferred_rule_never_falls_back_to_another_topic() -> None:
     from types import SimpleNamespace
 
-    gate = SimpleNamespace(
-        preferred_rule_id="ai-rule",
-        routes_by_source={
-            "reuters": [
-                {"approved": True, "topic_rule_id": "ukraine-rule"},
-            ]
-        },
+    gate = cast(
+        TopicGate,
+        SimpleNamespace(
+            preferred_rule_id="ai-rule",
+            routes_by_source={
+                "reuters": [
+                    {"approved": True, "topic_rule_id": "ukraine-rule"},
+                ]
+            },
+        ),
     )
     assert run._select_topic_route(gate, "reuters") is None
 
@@ -292,6 +296,9 @@ def test_off_topic_article_creates_no_records_and_a_coverage_gap(
     assert len(gate_events) == 1
     assert gate_events[0]["status"] == "rejected"
     assert gate_events[0]["reasons"] == ["fixture rejected"]
+    assert gate_events[0]["article_url"] == "https://example.invalid/topic-gate-test"
+    assert gate_events[0]["article_name"] == "Synthetic topic gate article"
+    assert gate_events[0]["publication_date"] == REPORT_DATE.isoformat()
     assert gate_events[0]["topic_rule_version"] == "v1"
     assert any(gap.get("topic_status") == "rejected" for gap in gaps)
     assert not any(event["step"] == "verify" and event["status"] == "verified" for event in events)

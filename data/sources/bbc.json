@@ -17,12 +17,22 @@
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
   "enabled": true,
-  "bing_discovery_enabled": true,
   "content_hosts": [
     "www.bbc.co.uk",
     "feeds.bbci.co.uk"
   ],
-  "notes": "Written licence accepted 2026-11-23 covering retrieval, storage, RAG grounding, verbatim quotes and backfill. Live RSS discovery approved; Bing discovery is discovery-only (article text still fetched from the original publisher under licence); translation rights not confirmed.",
+  "excluded_path_prefixes": [
+    "/sport/",
+    "/videos/",
+    "/news/videos/",
+    "/weather/",
+    "/newsround/",
+    "/cymrufyw/",
+    "/naidheachdan/",
+    "/learningenglish/"
+  ],
+  "skip_stale_sitemap_children": true,
+  "notes": "Written licence accepted 2026-11-23 covering retrieval, storage, RAG grounding, verbatim quotes and backfill. Live RSS discovery approved; translation rights not confirmed.",
   "routes": [
     {
       "route_id": "route-bbc-ukraine-default",
@@ -36,6 +46,19 @@
       "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
       "translation_rights_confirmed": false,
       "notes": "Written licence accepted 2026-11-23. Live RSS discovery approved; translation rights not confirmed."
+    },
+    {
+      "route_id": "route-bbc-ukraine-archive-sitemap",
+      "route_type": "sitemapindex",
+      "discovery_url": "https://www.bbc.co.uk/sitemaps/https-index-uk-archive.xml",
+      "topic_rule_id": "ukraine-war-v1",
+      "topic_id": "ukraine-war",
+      "priority": 100,
+      "fallback_route_id": "",
+      "approved": true,
+      "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
+      "translation_rights_confirmed": false,
+      "notes": "Historical archive sitemap index for backfill only; lower priority than the RSS route so daily discovery stays on RSS. Translation rights not confirmed."
     }
   ],
   "extractor_hints": {

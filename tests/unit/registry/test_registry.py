@@ -19,15 +19,15 @@ def test_load_registry():
     assert by_id["kyodo"].paywalled is None
     assert by_id["anadolu"].claim_only is True
     assert by_id["nyt_api"].paywalled is None
-    assert all(row.enabled for row in rows)
-    assert all(row.claim_only for row in rows if row.tier == 4)
+    assert sum(1 for row in rows if row.enabled) == 2  # mandatories (tier 1) only
+    assert all(row.claim_only for row in rows if row.source_type == "state-controlled")
     assert all(row.archive_start_date == date(2026, 10, 1) for row in rows)
 
 
 def test_usable_gate_blocks_every_non_cleared_row():
     rows = load_sources_csv(SOURCES_CSV)
-    # Every source is licensed and enabled; tier-4 material remains claim-only.
-    assert all(row.usable for row in rows)
+    # Only the two mandatories are enabled; state-controlled rows remain claim-only.
+    assert sum(1 for row in rows if row.usable) == 2
     bad = rows[0].model_copy(update={"rights_status": "blocked", "license_reference": ""})
     assert bad.usable is False
 

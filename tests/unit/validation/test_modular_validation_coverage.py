@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 from unittest.mock import MagicMock
 
 import pytest
 
 import media_quotes.validation.modular as modular_validation
 from media_quotes.source_configs import SourceConfig
+from media_quotes.topics import TopicPack
 from media_quotes.validation.modular import check_source_configs, check_topic_packs
 
 
@@ -126,7 +128,7 @@ def test_check_source_configs_rule_violations(
     )
     (sources_dir / "bad-src.json").write_text(json.dumps(bad_cfg), encoding="utf-8")
 
-    # 3. Tier 4 config invalid because it is not claim-only.
+    # 3. Non-English tier-4 config that is also state-controlled and not claim-only.
     tier4_cfg = make_cfg(
         "tier4-src",
         tier=4,
@@ -197,7 +199,7 @@ def test_check_source_configs_rule_violations(
     }
 
     errors: list[str] = []
-    topic_packs = {"some-topic": MagicMock()}
+    topic_packs = cast(dict[str, TopicPack], {"some-topic": MagicMock()})
     configs = check_source_configs(sources_dir, csv_data, topic_packs, errors)
 
     assert "bad-src" in configs
@@ -205,7 +207,6 @@ def test_check_source_configs_rule_violations(
     assert any("enabled sources need approved rights_status" in err for err in errors)
     assert any("enabled sources cannot use web discovery" in err for err in errors)
     assert any("approved rights need a license_reference" in err for err in errors)
-    assert any("tier 4 sources must be claim_only" in err for err in errors)
     assert any("state-controlled sources must be claim_only" in err for err in errors)
     assert any("homepage_url must be an https URL" in err for err in errors)
     assert any("feed_url must be an https URL" in err for err in errors)

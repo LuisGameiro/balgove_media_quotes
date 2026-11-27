@@ -119,19 +119,33 @@ def _fields(article: Mapping[str, Any]) -> tuple[dict[str, str], dict[str, str]]
     return normalised, folded
 
 
+def term_patterns(term: str) -> tuple[str, ...]:
+    """Word-boundary regex patterns for a term, with and without diacritics."""
+    candidates = dict.fromkeys((normalise_text(term).casefold(), _folded(term)))
+    return tuple(
+        r"(?<!\w)" + r"\s+".join(re.escape(part) for part in candidate.split()) + r"(?!\w)"
+        for candidate in candidates
+        if candidate
+    )
+
+
 def _matches(term: str, text: str, folded_text: str) -> bool:
     """Word-boundary phrase match, with and without diacritics."""
-    phrase = normalise_text(term).casefold()
-    folded_phrase = _folded(term)
-    for candidate in dict.fromkeys((phrase, folded_phrase)):
-        if not candidate:
-            continue
-        pattern = (
-            r"(?<!\w)" + r"\s+".join(re.escape(part) for part in candidate.split()) + r"(?!\w)"
-        )
+    for pattern in term_patterns(term):
         if re.search(pattern, text) or re.search(pattern, folded_text):
             return True
     return False
+
+
+def _match_count(term: str, text: str, folded_text: str) -> int:
+    """Count word-boundary occurrences without double-counting identical variants."""
+    patterns = tuple(dict.fromkeys(term_patterns(term)))
+    if text == folded_text:
+        return sum(len(re.findall(pattern, text)) for pattern in patterns)
+    return sum(
+        len(re.findall(pattern, text)) + len(re.findall(pattern, folded_text))
+        for pattern in patterns
+    )
 
 
 def _float(value: object, default: float) -> float:
@@ -189,8 +203,17 @@ def evaluate_topic(rule: Mapping[str, Any], article: Mapping[str, Any]) -> Topic
         _float(rule["accept_threshold"], 3.0) if "accept_threshold" in rule else band_threshold
     )
     uncertain_low = min(uncertain_low, accept_threshold)
+    min_body_anchor_hits = max(0, int(_float(rule.get("min_body_anchor_hits"), 0.0)))
+    min_body_support_terms = max(0, int(_float(rule.get("min_body_support_terms"), 0.0)))
+    strong_body_anchor_hits = max(0, int(_float(rule.get("strong_body_anchor_hits"), 0.0)))
 
     text_fields, folded_fields = _fields(article)
+    body_anchor_count = sum(
+        _match_count(term, text_fields["body"], folded_fields["body"]) for term in anchors
+    )
+    body_support_terms = sum(
+        _matches(term, text_fields["body"], folded_fields["body"]) for term in supporting
+    )
 
     # Hard exclusions veto before scoring, even when anchors are present.
     hard_matches: list[str] = []
@@ -252,6 +275,14 @@ def evaluate_topic(rule: Mapping[str, Any], article: Mapping[str, Any]) -> Topic
     elif anchor_hits == 0:
         status = "rejected"
         reasons.append("no_anchor")
+    elif body_anchor_count < min_body_anchor_hits:
+        status = "rejected"
+        reasons.append("body_anchor_below_minimum")
+    elif (
+        body_support_terms < min_body_support_terms and body_anchor_count < strong_body_anchor_hits
+    ):
+        status = "rejected"
+        reasons.append("body_support_below_minimum")
     elif support_hits == 0:
         status = "uncertain"
         reasons.append("no_supporting_term")

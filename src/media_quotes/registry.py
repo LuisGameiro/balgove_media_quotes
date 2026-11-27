@@ -58,7 +58,7 @@ class SourceRegistryRow(BaseModel):
     source_name: str
     homepage_url: str
     feed_url: str = ""
-    tier: int = Field(ge=1, le=4)
+    tier: int = Field(ge=1, le=5)
     cadence_hours: int = Field(ge=0)
     country_region: str
     source_type: SourceType

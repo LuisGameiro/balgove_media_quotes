@@ -13,11 +13,29 @@
         "offensive",
         "shelling",
         "fighting",
+        "fight",
         "front line",
-        "casualt",
+        "casualty",
         "strike",
+        "strikes",
         "drone",
-        "missile"
+        "drones",
+        "missile",
+        "missiles",
+        "attack",
+        "attacks",
+        "tension",
+        "tensions",
+        "terrorist activity",
+        "threat environment",
+        "restriction",
+        "restrictions",
+        "aggressor",
+        "aggression",
+        "morale",
+        "bridge",
+        "damage",
+        "infrastructure"
       ],
       "standin_summary": "The selected quotes describe pressure on the front line and expectations about how fighting may develop."
     },
@@ -43,11 +61,14 @@
       "keywords": [
         "ceasefire",
         "negotiation",
-        "talks",
+        "negotiations",
+        "negotiating",
         "peace",
         "halt in strikes",
         "diploma",
-        "summit"
+        "summit",
+        "demands",
+        "Yalta"
       ],
       "standin_summary": "The selected quotes frame peace efforts around conditions, guarantees and verification."
     },
@@ -57,7 +78,9 @@
       "description": "Quotes on sanctions regimes, enforcement, exemptions, and economic pressure on Russia.",
       "keywords": [
         "sanction",
+        "sanctions",
         "restriction",
+        "restrictions",
         "enforcement",
         "dual-use",
         "embargo",
@@ -76,7 +99,10 @@
         "supplies",
         "budget",
         "mobilisation",
-        "defense industry"
+        "defense industry",
+        "energy",
+        "gas",
+        "oil"
       ],
       "standin_summary": "The selected quotes point to manpower, equipment and industrial capacity on both sides."
     },
@@ -84,13 +110,17 @@
       "section_id": "other",
       "section_name": "Other / Cross-cutting",
       "description": "Material quotes that do not fit cleanly into the sections above, including accountability and long-term consequences.",
-      "keywords": [],
+      "keywords": [
+        "divide us",
+        "resolute",
+        "relationship"
+      ],
       "standin_summary": "The selected quotes raise cross-cutting consequences of the war."
     }
   ],
   "relevance": {
     "rule_id": "ukraine-war-v1",
-    "version": "1.1.0",
+    "version": "1.3.0",
     "locales": [
       "en",
       "uk",
@@ -143,7 +173,10 @@
         "sanctions",
         "ceasefire",
         "peace talks",
-        "international support"
+        "international support",
+        "war-risk",
+        "mass strike",
+        "talks"
       ],
       "uk": [
         "росія",
@@ -181,7 +214,10 @@
     "exclusions": {
       "en": [
         "gaza",
-        "israel hamas"
+        "israel hamas",
+        "north korea expels",
+        "ai",
+        "wildlife"
       ],
       "uk": [
         "газа",
@@ -237,7 +273,10 @@
     "uncertain_band": {
       "lower": 0.5,
       "upper": 1.9
-    }
+    },
+    "min_body_anchor_hits": 2,
+    "min_body_support_terms": 2,
+    "strong_body_anchor_hits": 6
   },
   "quick_keywords": [
     "ukraine",

@@ -122,8 +122,15 @@ def probe_source_admission(
         date_matches = re.findall(r"\b(\d{4}-\d{2}-\d{2})\b", feed_sample_content)
         if date_matches:
             earliest_date = min(date_matches)
+            try:
+                date.fromisoformat(earliest_date)
+            except ValueError:
+                earliest_date = None  # regex can match impossible dates; treat as undated
         entries_found = max(
-            feed_sample_content.count("<item>"), feed_sample_content.count("<entry>")
+            feed_sample_content.count("<item>"),
+            feed_sample_content.count("<entry>"),
+            feed_sample_content.count("<url>"),
+            feed_sample_content.count("<sitemap>"),
         )
     feed_depth_ok = entries_found >= 1 if feed_sample_content else True
     # archive depth: the feed must reach back at least as far as the declared archive start.
@@ -198,7 +205,19 @@ class SourceRouteConfig(BaseModel):
     approved: bool = False
     license_reference: str = ""
     translation_rights_confirmed: bool = False
+    # Brute sitemap routes keep only article paths starting with one of these; empty keeps all.
+    path_prefixes: list[str] = Field(default_factory=list)
+    # Brute sitemap routes stop after this many topic matches per day; 0 means no cap.
+    max_articles_per_day: int = Field(default=0, ge=0)
     notes: str = ""
+
+    @field_validator("path_prefixes")
+    @classmethod
+    def _validate_path_prefixes(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values]
+        if any(not value.startswith("/") for value in cleaned):
+            raise ValueError("route path prefixes must start with '/'")
+        return cleaned
 
     def to_source_topic_route(self, source_id: str) -> SourceTopicRoute:
         return SourceTopicRoute(
@@ -225,7 +244,7 @@ class SourceConfig(BaseModel):
     source_name: str = Field(min_length=1)
     homepage_url: str = Field(min_length=1)
     feed_url: str = ""
-    tier: int = Field(ge=1, le=4)
+    tier: int = Field(ge=1, le=5)
     cadence_hours: int = Field(ge=0)
     country_region: str = Field(min_length=1)
     source_type: SourceType
@@ -245,8 +264,10 @@ class SourceConfig(BaseModel):
     blocker_reason: str = ""
     availability_status: AvailabilityStatus = "live"
     redirect_hosts: list[str] = Field(default_factory=list)
-    bing_discovery_enabled: bool = False
     content_hosts: list[str] = Field(default_factory=list)
+    # Archive-only pre-fetch filters: skip irrelevant sections before downloading bodies.
+    excluded_path_prefixes: list[str] = Field(default_factory=list)
+    skip_stale_sitemap_children: bool = False
     notes: str = ""
     routes: list[SourceRouteConfig] = Field(default_factory=list)
     extractor_hints: ExtractorHints = Field(default_factory=ExtractorHints)
@@ -262,6 +283,14 @@ class SourceConfig(BaseModel):
         cleaned = [value.strip().lower() for value in values]
         if any(not re.fullmatch(r"[a-z0-9.-]+", value) for value in cleaned):
             raise ValueError("host lists must contain hostnames only")
+        return cleaned
+
+    @field_validator("excluded_path_prefixes")
+    @classmethod
+    def _validate_path_prefixes(cls, values: list[str]) -> list[str]:
+        cleaned = [value.strip() for value in values]
+        if any(not value.startswith("/") for value in cleaned):
+            raise ValueError("excluded path prefixes must start with '/'")
         return cleaned
 
     def to_registry_row(self) -> SourceRegistryRow:

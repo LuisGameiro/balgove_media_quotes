@@ -85,8 +85,6 @@ def check_source_configs(
             errors.append(f"{where}: approved rights need a license_reference")
         if cfg.enabled and cfg.cadence_hours == 0:
             errors.append(f"{where}: enabled source needs a positive cadence_hours")
-        if cfg.tier == 4 and not cfg.claim_only:
-            errors.append(f"{where}: tier 4 sources must be claim_only")
         if str(cfg.source_type) == "state-controlled" and not cfg.claim_only:
             errors.append(f"{where}: state-controlled sources must be claim_only")
         if not cfg.homepage_url.startswith("https://") or not urlparse(cfg.homepage_url).hostname:

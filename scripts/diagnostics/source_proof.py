@@ -4,8 +4,8 @@ The compatibility shim supports both ``python -m scripts.source_proof`` and dire
 execution by path (``python scripts/source_proof.py --help``).
 
 Usage:
+    python -m scripts.source_proof                       # fixtures only (plan)
     python -m scripts.source_proof --live --limit 1
-    python -m scripts.source_proof --offline
     python -m scripts.source_proof --source reuters --url reuters=<article-url>
     python -m scripts.source_proof --source reuters --sample reuters=<article.html>
 """
@@ -17,11 +17,9 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from media_quotes.adapters import BlobCache
 from media_quotes.config import get_settings
-from media_quotes.ingestion.bing_news import discover_bing_news
 from media_quotes.ingestion.fetch import fetch_bytes
 from media_quotes.processing.export import atomic_write_text
 from media_quotes.registry import SourceRegistryRow
@@ -313,111 +311,6 @@ def _discovery_entry(row: SourceRegistryRow) -> dict[str, Any]:
     return entry
 
 
-def _bing_entry(
-    row: SourceRegistryRow,
-    context: scraper.TopicContext,
-    cache: BlobCache,
-    *,
-    limit: int,
-    bing_enabled: bool = False,
-) -> dict[str, Any]:
-    entry = _base_entry(row, "bing_discovery")
-    if not bing_enabled:
-        entry.update(
-            {
-                "status": "blocked",
-                "collected": False,
-                "blocker": "bing_discovery_disabled",
-                "detail": "Bing discovery is not enabled for this source.",
-            }
-        )
-        return entry
-    domain = (urlparse(row.homepage_url).hostname or "").lower()
-    if not domain:
-        return _fixture_entry(
-            row,
-            context,
-            mode="fixture_fallback",
-            blocker="no_public_feed",
-            detail="No publisher domain is configured.",
-        )
-
-    candidates: list[dict[str, str]] = []
-    seen: set[str] = set()
-    discovery_errors: list[str] = []
-    queries = _DISCOVERY_QUERIES.get(
-        row.source_id,
-        ("Ukraine", 'Russia Ukraine "said"'),
-    )
-    for query in queries:
-        try:
-            discovered = scraper.asyncio.run(discover_bing_news(domain, query=query, limit=limit))
-        except Exception as exc:
-            discovery_errors.append(str(exc) or type(exc).__name__)
-            continue
-        for item in discovered:
-            url = item.get("url", "")
-            if url and url not in seen:
-                seen.add(url)
-                candidates.append(item)
-        if len(candidates) >= limit * 2:
-            break
-
-    reports: list[dict[str, Any]] = []
-    errors: list[str] = []
-    for candidate in candidates[: limit * 2]:
-        url = candidate["url"]
-        try:
-            raw, _ = scraper.asyncio.run(
-                fetch_bytes(
-                    url,
-                    row=row,
-                    policy=_proof_policy(),
-                    track_a_approved=row.usable,
-                    check_dns=True,
-                    allowed_hosts=_approved_redirect_hosts(row),
-                )
-            )
-            reports.append(_inspect_bytes(row, raw, url, context, cache))
-        except Exception as exc:
-            errors.append(str(exc) or type(exc).__name__)
-        if sum(int(item.get("quotes_verified_publishable", 0)) for item in reports) >= 3:
-            break
-
-    quotes = sum(int(item.get("quotes_verified_publishable", 0)) for item in reports)
-    entry.update(
-        {
-            "articles_discovered": len(candidates),
-            "articles_fetched": len(reports),
-            "quotes_verified": quotes,
-            "sections": _sections_from_articles(reports),
-            "metadata_complete": _metadata_complete_count(reports),
-            "max_text_length": _max_text_length(reports),
-            "urls": _article_urls(reports),
-        }
-    )
-    if quotes:
-        if row.availability_status == "partial_body":
-            entry.update({"status": "partial_body", "collected": True, "blocker": "partial_body"})
-        else:
-            entry.update({"status": "live_verified", "collected": True, "blocker": ""})
-    elif reports:
-        status = _no_quote_status(row, reports)
-        entry.update({"status": status, "collected": False, "blocker": status})
-    else:
-        blocker = _blocker_from_text(errors[0]) if errors else "no_bing_results"
-        if discovery_errors and not errors:
-            blocker = _blocker_from_text(discovery_errors[0])
-        entry.update({"status": "blocked", "collected": False, "blocker": blocker})
-    if errors:
-        entry["detail"] = errors[0]
-    elif discovery_errors:
-        entry["detail"] = discovery_errors[0]
-    else:
-        entry["detail"] = domain
-    return entry
-
-
 def _live_entry(
     row: SourceRegistryRow,
     context: scraper.TopicContext,
@@ -485,19 +378,6 @@ def _live_entry(
         )
         return entry
 
-    config = scraper._load_source_config_optional(row.source_id)
-    bing = _bing_entry(
-        row,
-        context,
-        cache,
-        limit=limit,
-        bing_enabled=config is not None and config.bing_discovery_enabled,
-    )
-    if bing["collected"]:
-        return bing
-    if bing["articles_fetched"] and bing["status"] in {"partial_body", "accessible_no_quotes"}:
-        return bing
-
     if quotes:
         entry.update(
             {
@@ -540,8 +420,8 @@ def _live_entry(
         )
         return entry
 
-    blocker = row.blocker_reason or bing["blocker"] or _blocker_from_text(feed_error)
-    detail = feed_error or bing["detail"]
+    blocker = row.blocker_reason or _blocker_from_text(feed_error)
+    detail = feed_error
     return _fixture_entry(
         row,
         context,
@@ -642,17 +522,22 @@ def main(argv: list[str] | None = None) -> int:
     settings = get_settings()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="attempt public live routes")
-    parser.add_argument("--offline", action="store_true", help="use fixtures only")
     parser.add_argument("--source", action="append", default=[], help="limit to SOURCE_ID")
     parser.add_argument("--sample", action="append", default=[], metavar="SOURCE_ID=PATH")
     parser.add_argument("--url", action="append", default=[], metavar="SOURCE_ID=URL")
     parser.add_argument("--topic", default=settings.active_topic)
-    parser.add_argument("--limit", type=int, default=1)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="articles per live source (requires --live; default: 1)",
+    )
     parser.add_argument("--out", type=Path, default=settings.output_dir / "proof")
     args = parser.parse_args(argv)
-    if args.live and args.offline:
-        parser.error("--live and --offline are mutually exclusive")
-    if args.limit < 1:
+    if args.limit is not None and not args.live:
+        parser.error("--limit requires --live")
+    limit = 1 if args.limit is None else args.limit
+    if limit < 1:
         parser.error("--limit must be positive")
 
     try:
@@ -686,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
                 context,
                 cache,
                 topic_id=args.topic,
-                limit=args.limit,
+                limit=limit,
             )
         else:
             entry = _fixture_entry(row, context)

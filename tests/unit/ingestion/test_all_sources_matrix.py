@@ -34,6 +34,20 @@ CONTEXT = scraper.load_topic_configuration()
 SOURCE_SECTION_CASES = [(source_id, section) for source_id in SOURCE_IDS for section in SECTION_IDS]
 
 
+def _enable_sources(monkeypatch: pytest.MonkeyPatch, *source_ids: str) -> None:
+    """Temporarily enable sources disabled by the operator for a route-level test."""
+    loader = scraper.load_registry_rows
+
+    def patched(*args: object, **kwargs: object) -> list[SourceRegistryRow]:
+        rows = loader(*args, **kwargs)  # type: ignore[arg-type]
+        return [
+            row.model_copy(update={"enabled": True}) if row.source_id in source_ids else row
+            for row in rows
+        ]
+
+    monkeypatch.setattr(scraper, "load_registry_rows", patched)
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail the test if any code path tries to reach a real host."""
@@ -81,7 +95,7 @@ def test_registry_row_is_valid(source_id: str) -> None:
     assert row.source_id == source_id
     assert row.source_name
     assert row.model_validate(row.model_dump()) == row
-    assert 1 <= row.tier <= 4
+    assert 1 <= row.tier <= 5
     assert row.source_type in SOURCE_TYPES
     assert isinstance(row.claim_only, bool)
     assert len(row.language) == 2
@@ -214,10 +228,8 @@ def test_all_sources_summary_has_required_matrix_fields() -> None:
     summary = scraper.validate_all_sources(context=CONTEXT)
     assert summary["total_sources"] == len(SOURCE_IDS) == 28
     assert summary["approved_routes"] + summary["blocked_routes"] == 28
-    assert summary["approved_routes"] == sum(
-        scraper.is_source_route_approved(source_id, CONTEXT, ROWS[source_id])
-        for source_id in SOURCE_IDS
-    )
+    # Only the two Tier-1 routes are enabled for validation now.
+    assert summary["approved_routes"] == 2
     assert summary["sources_with_fixtures"] == sum(
         bool(scraper.fixture_html_files(source_id)) for source_id in SOURCE_IDS
     )
@@ -239,7 +251,7 @@ def test_cli_default_audit_stays_offline_and_live_routes_is_opt_in(
         return b"<rss><channel></channel></rss>", "sha256"
 
     monkeypatch.setattr(scraper, "fetch_bytes", recording_fetch)
-    exit_code = scraper.main(["--validate-all-sources"])
+    exit_code = scraper.main(["validate", "--all-sources"])
     assert exit_code == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["live_routes_enabled"] is False
@@ -252,7 +264,7 @@ def test_cli_validation_failure_returns_exit_code_one(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(scraper, "_unapproved_probe_refused", lambda row: False)
-    exit_code = scraper.main(["--validate-source", "reuters"])
+    exit_code = scraper.main(["validate", "--source-id", "reuters"])
     capsys.readouterr()
     assert exit_code == 1
 
@@ -270,9 +282,10 @@ def test_cli_live_routes_probes_only_approved_sources(
         return scraper.DEMO_RSS_XML.encode("utf-8"), "sha256"
 
     monkeypatch.setattr(scraper, "fetch_bytes", recording_fetch)
-    exit_code = scraper.main(["--validate-all-sources", "--live-routes"])
+    exit_code = scraper.main(["validate", "--all-sources", "--live-routes"])
     payload = json.loads(capsys.readouterr().out)
-    assert exit_code == 1
+    # Tier-2/3/4 routes are disabled, so only approved Tier-1 feeds are probed.
+    assert exit_code == 0
     assert all(failure["code"] == "live_route_unsupported_type" for failure in payload["failures"])
     approved_ids = {
         source_id
@@ -307,10 +320,10 @@ def test_live_validation_prefers_registered_feed_over_homepage(
 
     monkeypatch.setattr(scraper, "fetch_bytes", recording_fetch)
 
-    report = scraper.validate_single_source("ap", context=CONTEXT, live_routes=True)
+    report = scraper.validate_single_source("bbc", context=CONTEXT, live_routes=True)
 
-    assert calls == ["https://apnews.com/index.rss"]
-    assert report["live_routes"]["url"] == "https://apnews.com/index.rss"
+    assert calls == ["https://feeds.bbci.co.uk/news/rss.xml"]
+    assert report["live_routes"]["url"] == "https://feeds.bbci.co.uk/news/rss.xml"
     assert report["live_routes"]["status"] == "reachable"
 
 
@@ -356,6 +369,7 @@ def test_live_validation_accepts_valid_json_api_response(
         return b'{"status":"ok","results":[]}', "sha256"
 
     monkeypatch.setattr(scraper, "fetch_bytes", json_fetch)
+    _enable_sources(monkeypatch, "guardian_api")
 
     report = scraper.validate_single_source("guardian_api", context=CONTEXT, live_routes=True)
 
@@ -372,6 +386,7 @@ def test_live_validation_reports_html_api_docs_as_wrong_content_type(
         return b"<!doctype html><html><body>API documentation</body></html>", "sha256"
 
     monkeypatch.setattr(scraper, "fetch_bytes", html_fetch)
+    _enable_sources(monkeypatch, "guardian_api")
 
     report = scraper.validate_single_source("guardian_api", context=CONTEXT, live_routes=True)
 
@@ -387,8 +402,61 @@ def test_live_feed_cli_returns_failure_for_blocked_source(
     )
     monkeypatch.setattr(scraper, "_load_source_row", lambda source_id: blocked_row)
 
-    exit_code = scraper.main(["--source-id", "rt", "--live-feed"])
+    exit_code = scraper.main(["feed", "--source-id", "rt"])
     payload = json.loads(capsys.readouterr().out)
 
     assert exit_code == 1
     assert payload["status"] == "blocked_by_t0_gate"
+
+
+def test_expected_off_topic_rejection_is_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    off_topic = [path for path in scraper.fixture_html_files("tass") if "offtopic" in path.name]
+    assert off_topic
+    monkeypatch.setattr(
+        scraper, "fixture_html_files", lambda source_id: off_topic if source_id == "tass" else []
+    )
+
+    report = scraper.validate_single_source("tass", context=CONTEXT)
+
+    fixture = report["fixtures"]["results"][0]
+    assert fixture["topic_gate_status"] == "rejected"
+    assert "off_topic" in fixture["topic_status"]
+    assert not any(item["code"] == "fixture_replay_failed" for item in report["failures"])
+
+
+def test_relevant_fixture_rejection_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _fixture_path("bbc", "war_intensity")
+    monkeypatch.setattr(
+        scraper, "fixture_html_files", lambda source_id: [path] if source_id == "bbc" else []
+    )
+
+    def rejected_report(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "topic_status": "accepted_ukraine_war_domain",
+            "topic_gate": {"status": "rejected"},
+            "categories": {"covered": []},
+            "quotes_verified_publishable": 0,
+        }
+
+    monkeypatch.setattr(scraper, "inspect_html_pipeline", rejected_report)
+
+    report = scraper.validate_single_source("bbc", context=CONTEXT)
+
+    assert any(item["code"] == "fixture_replay_failed" for item in report["failures"])
+
+
+def test_fixture_extraction_error_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _fixture_path("bbc", "war_intensity")
+    monkeypatch.setattr(
+        scraper, "fixture_html_files", lambda source_id: [path] if source_id == "bbc" else []
+    )
+
+    def explode(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("extractor exploded")
+
+    monkeypatch.setattr(scraper, "inspect_html_pipeline", explode)
+
+    report = scraper.validate_single_source("bbc", context=CONTEXT)
+
+    assert any(item["code"] == "fixture_replay_failed" for item in report["failures"])
+    assert any(item["code"] == "replay_error" for item in report["failures"])

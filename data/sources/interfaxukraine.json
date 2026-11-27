@@ -3,7 +3,7 @@
   "source_name": "Interfax-Ukraine",
   "homepage_url": "https://en.interfax.com.ua",
   "feed_url": "",
-  "tier": 3,
+  "tier": 2,
   "cadence_hours": 24,
   "country_region": "Ukraine",
   "source_type": "independent",
@@ -16,7 +16,7 @@
   "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
   "discovery_method": "sitemap",
   "archive_start_date": "2026-10-01",
-  "enabled": true,
+  "enabled": false,
   "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill.",
   "routes": [
     {

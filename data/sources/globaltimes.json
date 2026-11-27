@@ -3,7 +3,7 @@
   "source_name": "Global Times",
   "homepage_url": "https://www.globaltimes.cn",
   "feed_url": "https://www.globaltimes.cn/rss/outbrain.xml",
-  "tier": 4,
+  "tier": 3,
   "cadence_hours": 24,
   "country_region": "China",
   "source_type": "state-controlled",
@@ -16,7 +16,7 @@
   "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
-  "enabled": true,
+  "enabled": false,
   "notes": "Enabled by the owner for all-source validation on 2026-11-24. State-controlled material remains claim-only perspective and never establishes facts. The current web route is not a supported live discovery feed.",
   "routes": [
     {

@@ -75,6 +75,9 @@ class TopicRelevanceConfig(BaseModel):
     )
     accept_threshold: float = 2.0
     uncertain_band: dict[str, float] = Field(default_factory=lambda: {"lower": 0.5, "upper": 1.9})
+    min_body_anchor_hits: int = Field(default=0, ge=0)
+    min_body_support_terms: int = Field(default=0, ge=0)
+    strong_body_anchor_hits: int = Field(default=0, ge=0)
 
     @model_validator(mode="after")
     def _validate_anchors(self) -> TopicRelevanceConfig:
@@ -160,8 +163,6 @@ class TopicPack(BaseModel):
         best_section = self.default_section
         best_score = 0
         for section in self.sections:
-            if section.section_id == self.default_section:
-                continue
             score = sum(
                 len(keyword.split())
                 for keyword in section.keywords
@@ -171,6 +172,31 @@ class TopicPack(BaseModel):
                 best_score = score
                 best_section = section.section_id
         return best_section
+
+    def infer_section_with_context(self, quote_text: str, context: str) -> str:
+        """Prefer quote-local evidence; use context only when it is not merely incidental."""
+        quote_section = self.infer_section(quote_text)
+        if quote_section != self.default_section:
+            return quote_section
+        context_section = self.infer_section(context)
+        if context_section == self.default_section:
+            return self.default_section
+        section = next(item for item in self.sections if item.section_id == context_section)
+        lowered = normalise_text(context).casefold()
+        folded = _folded(context)
+        hits = [keyword for keyword in section.keywords if _matches(keyword, lowered, folded)]
+        weak_context_terms = {
+            "talks",
+            "tension",
+            "tensions",
+            "negotiation",
+            "negotiations",
+            "negotiating",
+            "demands",
+        }
+        if hits and all(keyword.casefold() in weak_context_terms for keyword in hits):
+            return self.default_section
+        return context_section
 
     def evaluate_article(self, article: Mapping[str, Any]) -> TopicDecision:
         """Run the deterministic relevance rule engine against an article payload."""

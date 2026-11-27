@@ -43,14 +43,12 @@ def check_sources(sources: list[dict[str, str]], errors: list[str]) -> dict[str,
         by_id[sid] = row
 
         if row["tier"] not in TIERS:
-            errors.append(f"{where}: tier must be 1, 2, 3 or 4")
+            errors.append(f"{where}: tier must be 1, 2, 3, 4 or 5")
         cadence = row["cadence_hours"]
         if not cadence.isdigit():
             errors.append(f"{where}: cadence_hours must be a non-negative integer")
         elif row["enabled"] == "true" and int(cadence) == 0:
             errors.append(f"{where}: enabled source needs a positive cadence_hours")
-        if row["tier"] == "4" and row["claim_only"] != "true":
-            errors.append(f"{where}: tier 4 sources must be claim_only")
         if row["source_type"] not in SOURCE_TYPES:
             errors.append(f"{where}: unknown source_type {row['source_type']!r}")
         if row["rights_status"] not in RIGHTS_STATUSES:

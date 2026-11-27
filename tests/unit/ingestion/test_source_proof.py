@@ -61,7 +61,7 @@ def test_build_report_excludes_fixture_quotes_from_collected_data() -> None:
     entries = [
         {
             "status": "live_verified",
-            "mode": "bing_discovery",
+            "mode": "official_feed",
             "collected": True,
             "quotes_verified": 2,
             "blocker": "",
@@ -206,117 +206,6 @@ def test_live_entry_marks_verified_quotes(monkeypatch: pytest.MonkeyPatch) -> No
     assert entry["blocker"] == ""
 
 
-def test_live_entry_uses_bing_fallback_when_feed_has_no_quotes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    row = _row("ap")
-    monkeypatch.setattr(source_proof.scraper, "_resolve_feed_url", lambda *a, **k: "https://feed")
-    monkeypatch.setattr(
-        source_proof.scraper,
-        "run_live_feed",
-        lambda *a, **k: {
-            "articles_discovered_in_feed": 1,
-            "articles": [{"quotes_verified_publishable": 0, "categories": {"covered": []}}],
-        },
-    )
-    monkeypatch.setattr(
-        source_proof,
-        "_bing_entry",
-        lambda *a, **k: {
-            "status": "live_verified",
-            "collected": True,
-            "articles_fetched": 1,
-            "quotes_verified": 2,
-            "blocker": "",
-        },
-    )
-
-    entry = source_proof._live_entry(
-        row,  # type: ignore[arg-type]
-        MagicMock(),
-        MagicMock(),
-        topic_id="ukraine-war",
-        limit=1,
-    )
-
-    assert entry["status"] == "live_verified"
-    assert entry["collected"] is True
-    assert entry["quotes_verified"] == 2
-
-
-@pytest.mark.parametrize(
-    "config",
-    [
-        SimpleNamespace(bing_discovery_enabled=False, redirect_hosts=[]),
-        None,
-    ],
-    ids=["disabled", "no-config"],
-)
-def test_live_entry_skips_bing_when_not_enabled(
-    monkeypatch: pytest.MonkeyPatch, config: SimpleNamespace | None
-) -> None:
-    calls: list[str] = []
-
-    async def fake_bing(domain: str, **kwargs: object) -> list[dict[str, str]]:
-        calls.append(domain)
-        return []
-
-    monkeypatch.setattr(source_proof.scraper, "_resolve_feed_url", lambda *a, **k: "")
-    monkeypatch.setattr(
-        source_proof.scraper, "_load_source_config_optional", lambda *a, **k: config
-    )
-    monkeypatch.setattr(source_proof, "discover_bing_news", fake_bing)
-
-    entry = source_proof._live_entry(
-        _row("ap"),  # type: ignore[arg-type]
-        MagicMock(),
-        MagicMock(),
-        topic_id="ukraine-war",
-        limit=1,
-    )
-
-    assert calls == []
-    assert entry["collected"] is False
-    assert entry["blocker"] == "bing_discovery_disabled"
-
-
-def test_live_entry_runs_bing_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[str] = []
-    config = SimpleNamespace(bing_discovery_enabled=True, redirect_hosts=[])
-
-    async def fake_bing(domain: str, **kwargs: object) -> list[dict[str, str]]:
-        calls.append(domain)
-        return [{"url": "https://ap.example/article", "title": "Story", "published": ""}]
-
-    async def fake_fetch(url: str, **kwargs: object) -> tuple[bytes, None]:
-        return b"<html></html>", None
-
-    monkeypatch.setattr(source_proof.scraper, "_resolve_feed_url", lambda *a, **k: "")
-    monkeypatch.setattr(
-        source_proof.scraper, "_load_source_config_optional", lambda *a, **k: config
-    )
-    monkeypatch.setattr(source_proof, "discover_bing_news", fake_bing)
-    monkeypatch.setattr(source_proof, "fetch_bytes", fake_fetch)
-    monkeypatch.setattr(
-        source_proof,
-        "_inspect_bytes",
-        lambda *a, **k: {"quotes_verified_publishable": 2, "metadata": {}},
-    )
-
-    entry = source_proof._live_entry(
-        _row("ap"),  # type: ignore[arg-type]
-        MagicMock(),
-        MagicMock(),
-        topic_id="ukraine-war",
-        limit=1,
-    )
-
-    assert calls and all(domain == "ap.example" for domain in calls)
-    assert entry["collected"] is True
-    assert entry["status"] == "live_verified"
-    assert entry["quotes_verified"] == 2
-
-
 def test_discovery_only_source_can_be_blocked_for_quote_acquisition() -> None:
     entry = source_proof._live_entry(
         _row(
@@ -334,3 +223,17 @@ def test_discovery_only_source_can_be_blocked_for_quote_acquisition() -> None:
     assert entry["status"] == "blocked"
     assert entry["collected"] is False
     assert entry["blocker"] == "Metadata only; no article text."
+
+
+def test_limit_requires_live(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        source_proof.main(["--limit", "3"])
+    assert exc.value.code == 2
+    assert "--limit requires --live" in capsys.readouterr().err
+
+
+def test_offline_flag_is_no_longer_accepted(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        source_proof.main(["--offline"])
+    assert exc.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err

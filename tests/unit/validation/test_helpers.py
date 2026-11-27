@@ -195,15 +195,13 @@ def test_check_sources_rejects_duplicate_ids() -> None:
     assert any("duplicate source_id" in message for message in errors)
 
 
-def test_check_sources_tier4_requires_claim_only() -> None:
+def test_check_sources_state_controlled_requires_claim_only() -> None:
     row = _source_row()
-    row["tier"] = "4"
-    row["cadence_hours"] = "24"
-    row["enabled"] = "true"
+    row["source_type"] = "state-controlled"
     row["claim_only"] = "false"
     errors: list[str] = []
     check_sources([row], errors)
-    assert any("tier 4 sources must be claim_only" in m for m in errors)
+    assert any("state-controlled sources must be claim_only" in m for m in errors)
 
 
 def test_check_sources_skips_rows_missing_columns() -> None:

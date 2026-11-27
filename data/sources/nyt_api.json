@@ -3,7 +3,7 @@
   "source_name": "New York Times APIs",
   "homepage_url": "https://www.nytimes.com/",
   "feed_url": "https://rss.nytimes.com/services/xml/rss/nyt/World.xml",
-  "tier": 2,
+  "tier": 5,
   "cadence_hours": 24,
   "country_region": "US",
   "source_type": "independent",
@@ -16,7 +16,7 @@
   "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
-  "enabled": true,
+  "enabled": false,
   "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Operator attested written rights on 2026-11-20; source-specific contract reference withheld from chat/repo by owner. T0 approved for engineering validation.",
   "routes": [
     {

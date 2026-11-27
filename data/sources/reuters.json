@@ -17,20 +17,22 @@
   "discovery_method": "sitemap",
   "archive_start_date": "2026-10-01",
   "enabled": true,
-  "notes": "Written licence accepted 2026-11-23 covering retrieval, storage, RAG grounding, verbatim quotes and backfill. Enabled for all-source validation on 2026-11-24; the public sitemap currently returns HTTP 401 and remains a runtime coverage gap. Translation rights not confirmed.",
+  "notes": "Written licence accepted 2026-11-23 covering retrieval, storage, RAG grounding, verbatim quotes and backfill. Enabled for all-source validation on 2026-11-24; archive backfill walks the dated HTML sitemap pages (route-reuters-ukraine-brute), which currently return HTTP 401 behind DataDome and remain a runtime coverage gap. Translation rights not confirmed.",
   "routes": [
     {
-      "route_id": "route-reuters-ukraine-default",
-      "route_type": "sitemap",
-      "discovery_url": "https://www.reuters.com/sitemap.xml",
+      "route_id": "route-reuters-ukraine-brute",
+      "route_type": "brute",
+      "discovery_url": "https://www.reuters.com/sitemap/{ym}/{dd}/{part}/",
       "topic_rule_id": "ukraine-war-v1",
       "topic_id": "ukraine-war",
-      "priority": 90,
+      "priority": 10,
       "fallback_route_id": "",
       "approved": true,
       "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
       "translation_rights_confirmed": false,
-      "notes": "Enabled for all-source validation on 2026-11-24. Public sitemap returned HTTP 401; route health is reported as a runtime gap. Translation rights not confirmed."
+      "path_prefixes": ["/world/", "/business/", "/markets/"],
+      "max_articles_per_day": 100,
+      "notes": "Brute-force dated HTML sitemap pages walked per day/part in archive backfill; links are filtered to the world/business/markets sections and the deterministic topic gate, capped at 100 matches per day. The day also ends when a page adds no new article URL. Retries the next part once after a blocked page. Translation rights not confirmed."
     }
   ],
   "extractor_hints": {
@@ -44,6 +46,6 @@
     "strip_selectors": []
   },
   "tier_block": true,
-  "blocker_reason": "Mandatory Reuters source; public sitemap and direct article pages return HTTP 401. Licensed Reuters text/API access or authorised article samples are required.",
+  "blocker_reason": "Mandatory Reuters source; dated sitemap pages and direct article pages return HTTP 401. Licensed Reuters text/API access or authorised article samples are required.",
   "availability_status": "blocked"
 }

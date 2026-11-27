@@ -1,8 +1,9 @@
-"""SourceConfig Bing discovery opt-in fields, validation and serialization."""
+"""SourceConfig validation and serialization."""
 
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -57,9 +58,49 @@ def _config(**overrides: object) -> SourceConfig:
     return SourceConfig.model_validate(payload)
 
 
-def test_bing_discovery_fields_default_off() -> None:
+def test_path_prefixes_keep_case_but_strip_whitespace() -> None:
+    config = _config(
+        excluded_path_prefixes=[" /World/ "],
+        routes=[
+            {
+                "route_id": "brute-main",
+                "route_type": "brute",
+                "topic_rule_id": "ukraine-v1",
+                "path_prefixes": [" /World/ "],
+            }
+        ],
+    )
+    assert config.excluded_path_prefixes == ["/World/"]
+    assert config.routes[0].path_prefixes == ["/World/"]
+
+
+def test_probe_treats_an_impossible_feed_date_as_undated() -> None:
+    from media_quotes.source_configs import probe_source_admission
+
+    result = probe_source_admission(
+        "https://example.com",
+        feed_sample_content="<rss><item><pubDate>2026-13-40</pubDate></item></rss>",
+        archive_start_date=date(2026, 10, 1),
+    )
+    assert result["earliest_feed_date"] is None
+    assert result["archive_depth_ok"] is True
+    assert result["admission_ready"] is True
+
+
+def test_probe_counts_sitemap_entries_as_feed_depth() -> None:
+    from media_quotes.source_configs import probe_source_admission
+
+    for sample in (
+        "<urlset><url><loc>https://example.com/a</loc></url></urlset>",
+        "<sitemapindex><sitemap><loc>https://example.com/a.xml</loc></sitemap></sitemapindex>",
+    ):
+        result = probe_source_admission("https://example.com", feed_sample_content=sample)
+        assert result["feed_entries_found"] == 1
+        assert result["feed_depth_ok"] is True
+
+
+def test_content_hosts_default_empty() -> None:
     config = _config()
-    assert config.bing_discovery_enabled is False
     assert config.content_hosts == []
 
 
@@ -71,15 +112,20 @@ def test_content_hosts_accepts_hostnames_only() -> None:
             _config(content_hosts=[invalid])
 
 
-def test_bbc_enables_bing_discovery_as_discovery_only() -> None:
+def test_bbc_content_hosts_are_registered() -> None:
     config = load_source_config("bbc")
-    assert config.bing_discovery_enabled is True
     assert config.content_hosts == ["www.bbc.co.uk", "feeds.bbci.co.uk"]
 
 
-def test_reuters_does_not_enable_bing_discovery() -> None:
+def test_bbc_daily_feed_stays_rss_despite_archive_sitemap_route() -> None:
+    config = load_source_config("bbc")
+    assert config.discovery_feed_url("ukraine-war") == "https://feeds.bbci.co.uk/news/rss.xml"
+    assert any(route.route_type == "sitemapindex" for route in config.routes)
+    assert "/naidheachdan/" in config.excluded_path_prefixes
+
+
+def test_reuters_has_no_extra_content_hosts() -> None:
     config = load_source_config("reuters")
-    assert config.bing_discovery_enabled is False
     assert config.content_hosts == []
 
 
@@ -102,7 +148,6 @@ def test_scaffold_serializes_new_fields(tmp_path: Path) -> None:
         out_dir=tmp_path,
     )
     payload = json.loads(path.read_text(encoding="utf-8"))
-    assert payload["bing_discovery_enabled"] is False
     assert payload["content_hosts"] == []
     # A scaffolded source is never assumed to be first-hand; rights review must opt in.
     assert payload["original_reporting_flag"] == "unknown"
