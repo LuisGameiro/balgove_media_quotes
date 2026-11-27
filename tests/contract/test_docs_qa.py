@@ -40,3 +40,31 @@ def test_all_docs_checks_run_on_current_tree(qa: ModuleType) -> None:
 def test_command_check_uses_current_split_marker(qa: ModuleType) -> None:
     docs = qa.Docs.load(ROOT)
     assert all(item.ok for item in qa.check_commands(docs))
+
+
+def test_scripts_readme_is_loaded(qa: ModuleType) -> None:
+    docs = qa.Docs.load(ROOT)
+    assert (ROOT / "scripts/README.md").as_posix() in docs.texts
+    assert "--root PATH" in docs.text("scripts/README.md")
+
+
+def test_flag_check_passes_on_current_tree(qa: ModuleType) -> None:
+    results = qa.check_flags(qa.Docs.load(ROOT))
+    assert len(results) == 2
+    assert all(item.ok for item in results), [item.detail for item in results if not item.ok]
+
+
+def test_flag_helpers_detect_both_mismatch_directions(qa: ModuleType) -> None:
+    missing, undocumented = qa.flag_mismatches(("--date", "--topic"), ("--date", "--ghost"))
+    assert missing == ["--ghost"]
+    assert undocumented == ["--topic"]
+    assert qa.flag_mismatches(("--date",), ("--date",)) == ([], [])
+
+
+def test_flag_helpers_are_pure(qa: ModuleType) -> None:
+    source = "p.add_argument('--date')\np.add_argument('--help')\np.add_argument('-h', '--tier')"
+    assert qa.actual_flags([source]) == {"--date", "--tier"}
+    assert qa.documented_flags(["Use --date or --tier; --help is implicit"]) == {
+        "--date",
+        "--tier",
+    }

@@ -9,6 +9,7 @@ helpers can also be used by tests/contract/test_docs_qa.py.
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ FILE_SPAN_PATH_RE = re.compile(
     r"`((?:src|tests|scripts|data|docs)/[\w./-]+\.(?:py|sql|json|csv|md|toml))`"
 )
 TRACE_RE = re.compile(r"\b(?:DEC|RSK|CHK)-\d{2}\b")
+FLAG_RE = re.compile(r"--[a-z][a-z0-9-]*")
 OLD_DOC_RE = re.compile(
     r"(?:01-requirements-analysis|02-stack-and-architecture|03-work-breakdown|"
     r"04-risks-and-open-questions|06-observations|07-sources|08-traceability|"
@@ -66,6 +68,7 @@ class Docs:
         files = (
             root / "README.md",
             root / "data/README.md",
+            root / "scripts/README.md",
             *(
                 path
                 for path in sorted((root / "docs").iterdir())
@@ -251,6 +254,60 @@ def check_commands(docs: Docs) -> list[CheckResult]:
     return [result("documented commands exist", not missing, details(missing))]
 
 
+def actual_flags(sources: Iterable[str]) -> set[str]:
+    """Long flags passed to add_argument("--...") in parser source text."""
+    flags: set[str] = set()
+    for source in sources:
+        for node in ast.walk(ast.parse(source)):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                continue
+            if node.func.attr != "add_argument":
+                continue
+            for arg in node.args:
+                if (
+                    isinstance(arg, ast.Constant)
+                    and isinstance(arg.value, str)
+                    and FLAG_RE.fullmatch(arg.value)
+                    and arg.value != "--help"
+                ):
+                    flags.add(arg.value)
+    return flags
+
+
+def documented_flags(texts: Iterable[str]) -> set[str]:
+    """Long flags mentioned in the command-reference table and the scripts guide."""
+    return {
+        match.group(0)
+        for text in texts
+        for match in FLAG_RE.finditer(text)
+        if match.group(0) != "--help"
+    }
+
+
+def flag_mismatches(
+    actual: Iterable[str], documented: Iterable[str]
+) -> tuple[list[str], list[str]]:
+    """Return (documented but missing, actually present but undocumented)."""
+    real, written = set(actual), set(documented)
+    return sorted(written - real), sorted(real - written)
+
+
+def check_flags(docs: Docs) -> list[CheckResult]:
+    """Keep CLI/script flags and the two flag-bearing docs in sync."""
+    app = (docs.root / "src/media_quotes/cli/app.py").read_text(encoding="utf-8")
+    scripts = sorted((docs.root / "scripts").rglob("*.py"))
+    actual = actual_flags([app, *(path.read_text(encoding="utf-8") for path in scripts)])
+    reference = between(
+        docs.text("docs/05-command-reference.md"), "## Commands", "## Basic data run"
+    )
+    documented = documented_flags((reference, docs.text("scripts/README.md")))
+    missing, undocumented = flag_mismatches(actual, documented)
+    return [
+        result("documented flags exist", not missing, details(missing)),
+        result("flags documented", not undocumented, details(undocumented)),
+    ]
+
+
 CHECKS: tuple[Callable[[Docs], list[CheckResult]], ...] = (
     check_required_docs,
     check_links,
@@ -262,6 +319,7 @@ CHECKS: tuple[Callable[[Docs], list[CheckResult]], ...] = (
     check_canonical_md_path,
     check_code_facts,
     check_commands,
+    check_flags,
 )
 
 
