@@ -91,23 +91,31 @@ def _add_missing_columns(connection: Connection) -> None:
             )
 
 
-def initialize_database(engine: Engine, schema_sql: Path | None = None) -> int:
-    """Apply the consolidated schema through a caller-owned engine."""
+def initialize_database(
+    engine: Engine, schema_sql: Path | None = None, *, allow_legacy_retag: bool = False
+) -> int:
+    """Apply the consolidated schema through a caller-owned engine.
+
+    The legacy live_bing retag is destructive, so it is opt-in and gated by a
+    transaction-local GUC that schema.sql checks before touching any row.
+    """
     path = schema_sql or _SCHEMA_SQL
     # SQLAlchemy uses pyformat placeholders; escape PostgreSQL format() specifiers.
     sql = path.read_text(encoding="utf-8").replace("%", "%%")
     with engine.begin() as connection:
+        if allow_legacy_retag:
+            connection.exec_driver_sql("SET LOCAL media_quotes.allow_legacy_retag = 'on'")
         connection.exec_driver_sql(sql)
         _add_missing_columns(connection)
     return 1
 
 
-def main() -> None:
+def main(*, allow_legacy_retag: bool = False) -> None:
     settings = get_settings()
     configure_logging(settings)
     engine = create_db_engine(settings)
     try:
-        scripts = initialize_database(engine)
+        scripts = initialize_database(engine, allow_legacy_retag=allow_legacy_retag)
         rows = load_registry_rows(settings.sources_dir, fallback_csv=settings.sources_csv)
 
         with make_session_factory(engine)() as session:

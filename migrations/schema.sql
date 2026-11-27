@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS sources (
     source_name          TEXT NOT NULL,
     homepage_url         TEXT NOT NULL,
     feed_url             TEXT NOT NULL DEFAULT '',
-    tier                 INTEGER NOT NULL CHECK (tier BETWEEN 1 AND 4),
+    tier                 INTEGER NOT NULL CHECK (tier BETWEEN 1 AND 5),
     cadence_hours        INTEGER NOT NULL CHECK (cadence_hours >= 0),
     country_region       TEXT NOT NULL,
     source_type          TEXT NOT NULL CHECK (source_type IN ('independent','publicly funded','state-affiliated','state-controlled','aggregator')),
@@ -45,13 +45,16 @@ CREATE TABLE IF NOT EXISTS sources (
     CONSTRAINT sources_state_controlled_claim_only CHECK (
         source_type <> 'state-controlled' OR claim_only
     ),
-    CONSTRAINT sources_tier4_claim_only CHECK (
-        tier <> 4 OR claim_only
-    ),
     CONSTRAINT sources_tier_block_reason CHECK (
         NOT tier_block OR blocker_reason <> ''
     )
 );
+
+-- Existing databases keep the pre-remap constraints; make this bootstrap idempotent.
+ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_tier4_claim_only;
+ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_tier_check;
+ALTER TABLE sources DROP CONSTRAINT IF EXISTS sources_tier_range;
+ALTER TABLE sources ADD CONSTRAINT sources_tier_range CHECK (tier BETWEEN 1 AND 5);
 
 CREATE TABLE IF NOT EXISTS pipeline_runs (
     run_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -82,7 +85,7 @@ CREATE TABLE IF NOT EXISTS articles (
                      CHECK (status IN ('discovered','fetched','extracted','verified','failed','skipped')),
     -- Acquisition provenance; fixture rows may be upgraded to live, never downgraded.
     provenance       TEXT NOT NULL DEFAULT 'fixture'
-                     CHECK (provenance IN ('live_feed','live_bing','manual_sample','fixture')),
+                     CHECK (provenance IN ('live_feed','manual_sample','fixture')),
     article_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     discovered_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     fetched_at       TIMESTAMPTZ,
@@ -106,6 +109,7 @@ CREATE TABLE IF NOT EXISTS quotes (
     char_end            INTEGER NOT NULL CHECK (char_end > char_start),
     dom_path            TEXT,
     speaker             TEXT,
+    speaker_resolved    BOOLEAN NOT NULL DEFAULT false,
     attribution_span    TEXT,
     extraction_method   TEXT NOT NULL,
     extractor_version   TEXT NOT NULL,
@@ -116,7 +120,7 @@ CREATE TABLE IF NOT EXISTS quotes (
     -- Acquisition provenance is stored per quote so an article upgrade cannot
     -- retroactively turn pre-existing fixture quote rows into live ones.
     provenance          TEXT NOT NULL DEFAULT 'fixture'
-                        CHECK (provenance IN ('live_feed','live_bing','manual_sample','fixture')),
+                        CHECK (provenance IN ('live_feed','manual_sample','fixture')),
     -- Topic/language/translation provenance (docs/16). Lists are stored as JSONB.
     topic_id            TEXT NOT NULL DEFAULT 'ukraine-war',
     topic_status        TEXT NOT NULL DEFAULT 'accepted'
@@ -176,7 +180,7 @@ CREATE TABLE IF NOT EXISTS digests (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     topic_id    TEXT NOT NULL DEFAULT 'ukraine-war',
     provenance  TEXT NOT NULL DEFAULT 'fixture'
-                CHECK (provenance IN ('live_feed','live_bing','manual_sample','fixture')),
+                CHECK (provenance IN ('live_feed','manual_sample','fixture')),
     CONSTRAINT digests_topic_date_unique UNIQUE (topic_id, digest_date, provenance)
 );
 
@@ -320,3 +324,35 @@ BEGIN
     END IF;
 END
 $schema$;
+
+-- Retiring legacy Bing provenance destroys rows, so it only runs when bootstrap explicitly
+-- opts in via the transaction-local GUC. Otherwise the tightened checks below fail closed.
+DO $retag$
+BEGIN
+    IF current_setting('media_quotes.allow_legacy_retag', true) = 'on' THEN
+        UPDATE articles SET provenance = 'live_feed' WHERE provenance = 'live_bing';
+        UPDATE quotes SET provenance = 'live_feed' WHERE provenance = 'live_bing';
+        -- A legacy live_bing twin of a live_feed digest would collide on the unique key below.
+        DELETE FROM digests AS b
+        USING digests AS f
+        WHERE b.provenance = 'live_bing'
+          AND f.provenance = 'live_feed'
+          AND b.topic_id = f.topic_id
+          AND b.digest_date = f.digest_date;
+        UPDATE digests SET provenance = 'live_feed' WHERE provenance = 'live_bing';
+    END IF;
+END
+$retag$;
+ALTER TABLE articles DROP CONSTRAINT IF EXISTS articles_provenance_check;
+ALTER TABLE articles ADD CONSTRAINT articles_provenance_check
+    CHECK (provenance IN ('live_feed','manual_sample','fixture'));
+ALTER TABLE quotes DROP CONSTRAINT IF EXISTS quotes_provenance_check;
+ALTER TABLE quotes ADD CONSTRAINT quotes_provenance_check
+    CHECK (provenance IN ('live_feed','manual_sample','fixture'));
+ALTER TABLE digests DROP CONSTRAINT IF EXISTS digests_provenance_check;
+ALTER TABLE digests ADD CONSTRAINT digests_provenance_check
+    CHECK (provenance IN ('live_feed','manual_sample','fixture'));
+
+-- Speaker resolution flag for databases created before the field existed.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS speaker_resolved BOOLEAN NOT NULL DEFAULT false;
+UPDATE quotes SET speaker_resolved = true WHERE coalesce(speaker, '') <> '';

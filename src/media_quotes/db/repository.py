@@ -233,6 +233,7 @@ def persist_articles_and_quotes(
     # spans out of articles that are already live in Postgres.
     fixture_quote_ids: set[UUID] = set()
     existing_provenance: dict[UUID, str] = {}
+    existing_hashes: dict[UUID, str] = {}
 
     for record in records:
         detail = offsets.get(record.quote_id)
@@ -292,6 +293,7 @@ def persist_articles_and_quotes(
                 "char_end": char_end,
                 "dom_path": detail.get("dom_path"),
                 "speaker": detail.get("speaker"),
+                "speaker_resolved": bool(detail.get("speaker")),
                 "attribution_span": detail.get("attribution_span"),
                 "extraction_method": "nfc_exact_span_v1",
                 "extractor_version": extractor_version,
@@ -326,23 +328,24 @@ def persist_articles_and_quotes(
     inserted_articles = 0
     if article_values:
         existing_rows = session.execute(
-            select(articles_table.c.article_id, articles_table.c.provenance).where(
-                articles_table.c.article_id.in_(list(article_values))
-            )
+            select(
+                articles_table.c.article_id,
+                articles_table.c.provenance,
+                articles_table.c.content_hash,
+            ).where(articles_table.c.article_id.in_(list(article_values)))
         ).all()
         existing_provenance = {row[0]: row[1] for row in existing_rows}
+        existing_hashes = {row[0]: str(row[2] or "") for row in existing_rows if len(row) > 2}
         inserted_articles = len(set(article_values) - set(existing_provenance))
         statement = pg_insert(articles_table).values(list(article_values.values()))
+        # Text, hash, blob ref and extraction method stay immutable on conflict so stored
+        # quote offsets keep pointing at the same bytes (quotes are append-only).
         statement = statement.on_conflict_do_update(
             index_elements=["article_id"],
             set_={
                 "title": statement.excluded.title,
                 "publication_date": statement.excluded.publication_date,
                 "language": statement.excluded.language,
-                "content_hash": statement.excluded.content_hash,
-                "extracted_text": statement.excluded.extracted_text,
-                "raw_blob_ref": statement.excluded.raw_blob_ref,
-                "extraction_method": statement.excluded.extraction_method,
                 "article_metadata": statement.excluded.article_metadata,
                 "provenance": statement.excluded.provenance,
             },
@@ -367,6 +370,19 @@ def persist_articles_and_quotes(
             item
             for item in quote_values
             if not (item["quote_id"] in fixture_quote_ids and item["article_id"] in live_articles)
+        ]
+    # The article upsert keeps its stored text/hash immutable, so an incoming hash that
+    # disagrees with the stored one would attach new offsets to the old bytes.
+    stale_hash_articles = {
+        article_id
+        for article_id, stored_hash in existing_hashes.items()
+        if stored_hash
+        and str(article_values[article_id].get("content_hash") or "")
+        and stored_hash != str(article_values[article_id]["content_hash"])
+    }
+    if stale_hash_articles:
+        quote_values = [
+            item for item in quote_values if item["article_id"] not in stale_hash_articles
         ]
 
     inserted_quotes = 0
@@ -407,6 +423,7 @@ def persist_quote_classifications(
         raise ValueError(f"invalid assigned_by: {assigned_by}")
 
     existing_quote_ids: set[UUID] = set()
+    expected_provenance: dict[UUID, AcquisitionProvenance] = {}
     rows: list[dict[str, Any]] = []
     seen_classifications: set[UUID] = set()
 
@@ -419,6 +436,7 @@ def persist_quote_classifications(
         char_end = int(detail["char_end"])
         quote_uuid = _run_uuid(f"quote:{article_id}:{char_start}:{char_end}")
         existing_quote_ids.add(quote_uuid)
+        expected_provenance[quote_uuid] = record.provenance
 
         classification_id = _run_uuid(
             f"classification:{quote_uuid}:{record.section_id}:{assigned_by}"
@@ -438,15 +456,21 @@ def persist_quote_classifications(
 
     if not rows:
         return 0
-    # Resolve which quote_ids exist; ON CONFLICT may have skipped duplicate spans.
-    db_quotes = set(
-        session.execute(
-            select(quotes_table.c.quote_id).where(quotes_table.c.quote_id.in_(existing_quote_ids))
-        )
-        .scalars()
-        .all()
-    )
-    rows = [row for row in rows if row["quote_id"] in db_quotes]
+    # Resolve which quote_ids exist; ON CONFLICT may have skipped duplicate spans. A
+    # fixture replay must not re-classify a live quote that shares the same span.
+    db_quotes = {
+        row[0]: row[1]
+        for row in session.execute(
+            select(quotes_table.c.quote_id, quotes_table.c.provenance).where(
+                quotes_table.c.quote_id.in_(existing_quote_ids)
+            )
+        ).all()
+    }
+    rows = [
+        row
+        for row in rows
+        if db_quotes.get(row["quote_id"]) == expected_provenance[row["quote_id"]]
+    ]
     if not rows:
         return 0
 
@@ -630,6 +654,15 @@ def _event_details(event: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in event.items() if key not in reserved}
 
 
+def delete_audit_events_for_run(session: Session, run_id: str, *, commit: bool = False) -> int:
+    """Drop a run's audit events so a retry re-appends them once, in the same transaction."""
+    statement = audit_events_table.delete().where(audit_events_table.c.run_id == _run_uuid(run_id))
+    result = session.execute(statement)
+    if commit:
+        session.commit()
+    return getattr(result, "rowcount", 0) or 0
+
+
 def append_audit_events(
     session: Session, events: list[dict[str, Any]], *, commit: bool = True
 ) -> int:
@@ -760,6 +793,8 @@ def read_export_records(
         select(
             quotes_table.c.canonical_quote_id.label("q_id"),
             quotes_table.c.quote_text_raw.label("q_text"),
+            quotes_table.c.speaker.label("q_speaker"),
+            quotes_table.c.speaker_resolved.label("q_speaker_resolved"),
             quotes_table.c.quote_text_en.label("q_text_en"),
             quotes_table.c.char_start.label("q_char_start"),
             quotes_table.c.quote_metadata.label("q_meta"),
@@ -852,6 +887,8 @@ def read_export_records(
                     "provenance": row.get("q_provenance") or row.get("a_provenance") or "fixture",
                     "quote_id": row["q_id"],
                     "quote_text_original": row["q_text"],
+                    "speaker": str(row.get("q_speaker") or ""),
+                    "speaker_resolved": bool(row.get("q_speaker_resolved") or False),
                     "quote_html": str(meta.get("quote_html") or ""),
                     "quote_text_en": row["q_text_en"] or "",
                     "source_id": row["s_id"],

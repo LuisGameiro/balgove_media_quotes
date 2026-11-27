@@ -29,7 +29,7 @@ AvailabilityStatus = Literal[
     "fixture_only",
 ]
 # How an article's text was acquired; fixture artifacts are isolated from live ones.
-AcquisitionProvenance = Literal["live_feed", "live_bing", "manual_sample", "fixture"]
+AcquisitionProvenance = Literal["live_feed", "manual_sample", "fixture"]
 SectionId = Literal[
     "war_intensity",
     "international_support",
@@ -46,7 +46,7 @@ PERMITTED_ACCESS: Final[frozenset[str]] = frozenset(
 ENUMERABLE_DISCOVERY: Final[frozenset[str]] = frozenset(
     {"sitemap", "rss", "web", "api", "gdelt", "licensed_database"}
 )
-TIERS: Final[frozenset[str]] = frozenset({"1", "2", "3", "4"})
+TIERS: Final[frozenset[str]] = frozenset({"1", "2", "3", "4", "5"})
 BOOLEANS: Final[frozenset[str]] = frozenset({"true", "false"})
 
 SOURCE_TYPES: Final[tuple[str, ...]] = (

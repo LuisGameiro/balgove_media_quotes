@@ -30,7 +30,7 @@
   "properties": {
     "provenance": {
       "type": "string",
-      "enum": ["live_feed", "live_bing", "manual_sample", "fixture"],
+      "enum": ["live_feed", "manual_sample", "fixture"],
       "default": "fixture",
       "description": "How the article text was acquired. Legacy exports default to fixture; fixture and live artifacts are stored separately."
     },
@@ -56,6 +56,11 @@
       "type": "string",
       "default": "",
       "description": "Attributed speaker of the quote as published; empty string when absent."
+    },
+    "speaker_resolved": {
+      "type": "boolean",
+      "default": false,
+      "description": "True when deterministic attribution resolved a named speaker; byline is not a speaker."
     },
     "topic_id": {
       "type": "string",
@@ -97,7 +102,7 @@
     },
     "source_tier": {
       "type": "integer",
-      "enum": [1, 2, 3, 4]
+      "enum": [1, 2, 3, 4, 5]
     },
     "source_country_region": {
       "type": "string"

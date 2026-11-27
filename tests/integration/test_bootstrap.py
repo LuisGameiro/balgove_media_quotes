@@ -50,7 +50,7 @@ def test_main_runs_full_bootstrap_pipeline(monkeypatch, capsys) -> None:
 
     configure_logging.assert_called_once_with(settings)
     create_db_engine.assert_called_once_with(settings)
-    initialize_database.assert_called_once_with(engine)
+    initialize_database.assert_called_once_with(engine, allow_legacy_retag=False)
     load_registry_rows.assert_called_once_with(
         settings.sources_dir, fallback_csv=settings.sources_csv
     )
@@ -72,6 +72,42 @@ def test_initialize_database_executes_schema_once(tmp_path: Path) -> None:
     assert bootstrap.initialize_database(engine, schema) == 1
 
     connection.exec_driver_sql.assert_called_once_with("SELECT format('%%L', 'x');")
+
+
+def test_main_passes_allow_legacy_retag_through(monkeypatch, capsys) -> None:
+    settings = Settings(_env_file=None, sources_csv=Path("data/sources.csv"))
+    monkeypatch.setattr(bootstrap, "get_settings", lambda: settings)
+    monkeypatch.setattr(bootstrap, "configure_logging", MagicMock())
+    engine = MagicMock()
+    monkeypatch.setattr(bootstrap, "create_db_engine", MagicMock(return_value=engine))
+    initialize_database = MagicMock(return_value=1)
+    monkeypatch.setattr(bootstrap, "initialize_database", initialize_database)
+    monkeypatch.setattr(bootstrap, "load_registry_rows", MagicMock(return_value=[]))
+    session = MagicMock()
+    monkeypatch.setattr(
+        bootstrap, "make_session_factory", MagicMock(return_value=MagicMock(return_value=session))
+    )
+    monkeypatch.setattr(bootstrap, "sync_sources", MagicMock(return_value=0))
+
+    bootstrap.main(allow_legacy_retag=True)
+
+    initialize_database.assert_called_once_with(engine, allow_legacy_retag=True)
+    capsys.readouterr()
+
+
+def test_initialize_database_sets_local_retag_guc_when_allowed(tmp_path: Path) -> None:
+    engine = MagicMock()
+    connection = engine.begin.return_value.__enter__.return_value
+    schema = tmp_path / "schema.sql"
+    schema.write_text("SELECT 1;", encoding="utf-8")
+
+    assert bootstrap.initialize_database(engine, schema, allow_legacy_retag=True) == 1
+
+    executed = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
+    assert executed == [
+        "SET LOCAL media_quotes.allow_legacy_retag = 'on'",
+        "SELECT 1;",
+    ]
 
 
 def _harness(monkeypatch, tmp_path, present_columns):

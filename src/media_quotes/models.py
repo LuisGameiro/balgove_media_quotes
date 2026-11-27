@@ -105,6 +105,7 @@ class ExportQuoteRecord(BaseModel):
     quote_html: str = ""
     quote_text_en: str = ""
     speaker: str = ""
+    speaker_resolved: bool = False
     source_id: str
     source_name: str
     publication_name: str = ""

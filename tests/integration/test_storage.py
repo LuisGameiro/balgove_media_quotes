@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import MagicMock
 from uuid import UUID
 
@@ -75,7 +76,7 @@ def test_schema_sql_has_t0_constraints() -> None:
     ddl = SCHEMA_SQL.read_text(encoding="utf-8")
     assert "CONSTRAINT sources_t0_gate CHECK" in ddl
     assert "CONSTRAINT sources_state_controlled_claim_only CHECK" in ddl
-    assert "CONSTRAINT sources_tier4_claim_only CHECK" in ddl
+    assert "sources_tier_range CHECK (tier BETWEEN 1 AND 5)" in ddl
     assert "rights_status IN ('license_held','api_permitted')" in ddl
 
 
@@ -333,7 +334,7 @@ def test_quote_insert_collision_retries_with_remapped_id() -> None:
             "content_hash": first.content_hash,
         }
     }
-    session = CollisionSession(first.quote_id)
+    session = cast(Any, CollisionSession(first.quote_id))
     articles, quotes = persist_articles_and_quotes(session, [first], offsets)
     assert (articles, quotes) == (1, 1)
     assert session.quote_attempts == 2
@@ -412,7 +413,7 @@ def test_persist_quote_classifications_and_digest_manifest_and_obsolescence_flag
         f"quote:{article_id}:{int(detail['char_start'])}:{int(detail['char_end'])}"
     )
 
-    session.execute.return_value.scalars.return_value.all.return_value = [quote_uuid]
+    session.execute.return_value.all.return_value = [(quote_uuid, first.provenance)]
     session.execute.return_value.rowcount = 1
     classifications_n = persist_quote_classifications(session, [first], offsets, assigned_by="rule")
     assert classifications_n == 1
@@ -609,12 +610,12 @@ def test_read_export_records_round_trips_and_filters_quote_provenance() -> None:
     # Quote provenance wins over article provenance; the fallback path is also covered.
     rows = [
         {**base, "q_id": "Q-20261119-0001", "q_provenance": "fixture", "a_provenance": "live_feed"},
-        {**base, "q_id": "Q-20261119-0002", "a_provenance": "live_bing"},
+        {**base, "q_id": "Q-20261119-0002", "a_provenance": "live_feed"},
     ]
     session = MagicMock()
     session.execute.return_value.mappings.return_value = rows
     records = read_export_records(session, report_date=date(2026, 11, 19), window_days=14)
-    assert [record.provenance for record in records] == ["fixture", "live_bing"]
+    assert [record.provenance for record in records] == ["fixture", "live_feed"]
 
     # A live-filtered read must add a quotes.provenance predicate and return only those rows.
     filtered_session = MagicMock()
@@ -622,11 +623,63 @@ def test_read_export_records_round_trips_and_filters_quote_provenance() -> None:
     live_records = read_export_records(
         filtered_session, report_date=date(2026, 11, 19), window_days=14, provenance="live_feed"
     )
-    assert [record.provenance for record in live_records] == ["live_bing"]
+    assert [record.provenance for record in live_records] == ["live_feed"]
     statement = filtered_session.execute.call_args.args[0]
     compiled = statement.compile(dialect=postgresql.dialect())
     assert "quotes.provenance = %(provenance_1)s" in str(compiled)
     assert compiled.params["provenance_1"] == "live_feed"
+
+
+def test_read_export_records_round_trips_stored_attribution() -> None:
+    """A DB-derived export must carry the speaker persisted with the quote."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    from media_quotes.db.tables import metadata, sources_table
+
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine, tables=[sources_table, articles_table, quotes_table])
+    # The shared obsolescence table uses Postgres ARRAY; the outerjoin only needs these
+    # columns, so create a SQLite-compatible stand-in.
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "CREATE TABLE obsolescence_flags ("
+                "flag_id VARCHAR, quote_id VARCHAR, is_obsolete BOOLEAN, "
+                "reason VARCHAR, created_at DATETIME)"
+            )
+        )
+    records = _collect(Settings(_env_file=None), run_id="test", report_date=date(2026, 11, 19))[0]
+    first = records[0]
+    source = next(row for row in load_sources_csv(SOURCES_CSV) if row.source_id == first.source_id)
+    offsets = {
+        first.quote_id: {
+            "char_start": 0,
+            "char_end": len(first.quote_text_original),
+            "content_hash": first.content_hash,
+            "speaker": "Defence Minister Andrii Kovalenko",
+        }
+    }
+    with Session(engine) as session:
+        session.execute(
+            sources_table.insert().values(
+                {
+                    key: value
+                    for key, value in source.model_dump(mode="python").items()
+                    if key in sources_table.c
+                }
+            )
+        )
+        persist_articles_and_quotes(session, [first], offsets)
+        exported = read_export_records(
+            session,
+            report_date=date(2026, 11, 19),
+            window_days=14,
+            topic_id=first.topic_id,
+        )
+        assert len(exported) == 1
+        assert exported[0].speaker == "Defence Minister Andrii Kovalenko"
+        assert exported[0].speaker_resolved is True
 
 
 def test_digest_manifests_coexist_across_provenance() -> None:
@@ -636,7 +689,7 @@ def test_digest_manifests_coexist_across_provenance() -> None:
     records = _collect(Settings(_env_file=None), run_id="test", report_date=date(2026, 11, 19))[0][
         :1
     ]
-    common = dict(
+    common: dict[str, Any] = dict(
         digest_date=date(2026, 11, 19),
         window_start=date(2026, 11, 13),
         window_end=date(2026, 11, 19),
@@ -772,8 +825,8 @@ def test_article_upsert_sql_guards_fixture_overwrite() -> None:
     ) in article_sql
 
 
-def test_article_reingest_refreshes_identity_fields() -> None:
-    """A re-ingest must refresh title/date/language/hash, not just extracted text."""
+def test_article_reingest_keeps_text_and_hash_immutable() -> None:
+    """A re-ingest refreshes identity fields, but never text/hash quote offsets point at."""
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
 
@@ -785,12 +838,14 @@ def test_article_reingest_refreshes_identity_fields() -> None:
     records = _collect(Settings(_env_file=None), run_id="test", report_date=date(2026, 11, 19))[0]
     first = records[0]
 
-    def offsets(content_hash: str) -> dict[str, dict[str, object]]:
+    def offsets(content_hash: str, blob_ref: str, method: str) -> dict[str, dict[str, object]]:
         return {
             first.quote_id: {
                 "char_start": 0,
                 "char_end": len(first.quote_text_original),
                 "content_hash": content_hash,
+                "raw_blob_ref": blob_ref,
+                "extraction_method": method,
             }
         }
 
@@ -803,8 +858,8 @@ def test_article_reingest_refreshes_identity_fields() -> None:
         }
     )
     with Session(engine) as session:
-        persist_articles_and_quotes(session, [first], offsets("a" * 64))
-        persist_articles_and_quotes(session, [updated], offsets("b" * 64))
+        persist_articles_and_quotes(session, [first], offsets("a" * 64, "fixture://a.html", "v1"))
+        persist_articles_and_quotes(session, [updated], offsets("b" * 64, "blob://b.html", "v2"))
         row = session.execute(
             select(
                 articles_table.c.title,
@@ -812,13 +867,63 @@ def test_article_reingest_refreshes_identity_fields() -> None:
                 articles_table.c.language,
                 articles_table.c.content_hash,
                 articles_table.c.provenance,
+                articles_table.c.raw_blob_ref,
+                articles_table.c.extraction_method,
             )
         ).one()
         assert row.title == "Updated headline"
         assert row.publication_date == date(2026, 11, 20)
         assert row.language == "fr"
-        assert row.content_hash == "b" * 64
+        assert row.content_hash == "a" * 64  # immutable: stored quote offsets point here
+        assert row.raw_blob_ref == "fixture://a.html"  # immutable: points at those bytes
+        assert row.extraction_method == "v1"  # immutable: describes those bytes
         assert row.provenance == "fixture"
+
+
+def test_changed_content_hash_skips_new_quote_offsets() -> None:
+    """A new span must not attach to article bytes whose stored hash disagrees."""
+    from sqlalchemy import create_engine, func, select
+    from sqlalchemy.orm import Session
+
+    from media_quotes.db.tables import metadata, sources_table
+
+    engine = create_engine("sqlite://")
+    metadata.create_all(engine, tables=[sources_table, articles_table, quotes_table])
+    records = _collect(Settings(_env_file=None), run_id="test", report_date=date(2026, 11, 19))[0]
+    first = records[0]
+    source = next(row for row in load_sources_csv(SOURCES_CSV) if row.source_id == first.source_id)
+    article_id = _run_uuid(f"article:{first.article_url}")
+
+    def offsets(quote_id: str, content_hash: str, start: int) -> dict[str, dict[str, object]]:
+        return {
+            quote_id: {
+                "char_start": start,
+                "char_end": start + len(first.quote_text_original),
+                "content_hash": content_hash,
+            }
+        }
+
+    with Session(engine) as session:
+        session.execute(
+            sources_table.insert().values(
+                {
+                    key: value
+                    for key, value in source.model_dump(mode="python").items()
+                    if key in sources_table.c
+                }
+            )
+        )
+        persist_articles_and_quotes(session, [first], offsets(first.quote_id, "a" * 64, 0))
+        changed = first.model_copy(update={"quote_id": "Q-20261119-0099"})
+        persist_articles_and_quotes(session, [changed], offsets(changed.quote_id, "b" * 64, 5))
+        assert (
+            session.execute(
+                select(func.count())
+                .select_from(quotes_table)
+                .where(quotes_table.c.article_id == article_id)
+            ).scalar()
+            == 1
+        )
 
 
 def test_fixture_quote_spans_are_skipped_for_live_articles() -> None:
@@ -872,14 +977,14 @@ def test_fixture_quote_spans_are_skipped_for_live_articles() -> None:
         }
     }
 
-    live_session = ReplaySession({article_id: "live_feed"})
+    live_session = cast(Any, ReplaySession({article_id: "live_feed"}))
     _, quotes = persist_articles_and_quotes(live_session, [fixture], offsets)
     assert [stmt.table.name for stmt in live_session.executed if isinstance(stmt, Insert)] == [
         "articles"
     ]
     assert quotes == 0
 
-    fixture_session = ReplaySession({article_id: "fixture"})
+    fixture_session = cast(Any, ReplaySession({article_id: "fixture"}))
     _, quotes = persist_articles_and_quotes(fixture_session, [fixture], offsets)
     assert [stmt.table.name for stmt in fixture_session.executed if isinstance(stmt, Insert)] == [
         "articles",
@@ -914,19 +1019,22 @@ def test_article_provenance_upgrade_is_one_way() -> None:
         with engine.begin() as conn:
             conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
             conn.execute(text(f"CREATE SCHEMA {schema}"))
-            conn.execute(text(f"SET search_path TO {schema}, public"))
+            # Only the scratch schema is visible here, so create_all cannot mistake a
+            # public table for one already present in the test schema.
+            conn.execute(text(f"SET search_path TO {schema}"))
             metadata.create_all(
                 conn, tables=[sources_table, articles_table, quotes_table, digests_table]
             )
             conn.execute(
                 text(
-                    "INSERT INTO sources (source_id, source_name, homepage_url, tier, "
+                    "INSERT INTO sources (source_id, source_name, homepage_url, feed_url, tier, "
                     "cadence_hours, country_region, source_type, claim_only, language, "
-                    "requires_translation, rights_status, access_mode, discovery_method, "
-                    "archive_start_date) VALUES "
-                    "('guardian','Guardian','https://example.invalid',1,24,'UK',"
-                    "'publicly funded',false,'en',false,'license_held','licensed_database',"
-                    "'licensed_database',DATE '2026-01-01')"
+                    "requires_translation, rights_status, access_mode, license_reference, "
+                    "discovery_method, archive_start_date, enabled, tier_block, blocker_reason, "
+                    "availability_status, notes) VALUES "
+                    "('guardian','Guardian','https://example.invalid','',1,24,'UK',"
+                    "'publicly funded',false,'en',false,'license_held','licensed_database','',"
+                    "'licensed_database',DATE '2026-01-01',true,false,'','live','')"
                 )
             )
 
@@ -956,7 +1064,7 @@ def test_article_provenance_upgrade_is_one_way() -> None:
                 {"url": fixture.article_url},
             ).one()
             assert row.provenance == "live_feed"
-            assert row.extracted_text == "LIVE TEXT"
+            assert row.extracted_text == "fixture text"  # text is immutable once stored
 
             persist_articles_and_quotes(session, [fixture], _offsets("fixture text"))
             row = session.execute(
@@ -964,7 +1072,7 @@ def test_article_provenance_upgrade_is_one_way() -> None:
                 {"url": fixture.article_url},
             ).one()
             assert row.provenance == "live_feed"
-            assert row.extracted_text == "LIVE TEXT"
+            assert row.extracted_text == "fixture text"
 
             # A fixture span that would otherwise be new must not land on the live article.
             live_article_id = _run_uuid(f"article:{fixture.article_url}")
@@ -1005,7 +1113,7 @@ def test_article_provenance_upgrade_is_one_way() -> None:
             ] == ["fixture"]
 
             # Fixture and live digests for the same topic/date coexist.
-            digest_common = dict(
+            digest_common: dict[str, Any] = dict(
                 digest_date=date(2026, 11, 19),
                 window_start=date(2026, 11, 13),
                 window_end=date(2026, 11, 19),
@@ -1071,7 +1179,7 @@ def test_observed_audit_months_and_sync_storage_partitions() -> None:
             self.commits += 1
 
     months = [datetime(2026, 10, 1, 9, 0), datetime(2026, 11, 1, 9, 0)]
-    session = _PartitionSession(months)
+    session = cast(Any, _PartitionSession(months))
     assert observed_audit_months(session) == [date(2026, 10, 1), date(2026, 11, 1)]
 
     assert sync_storage_partitions(session) == 2
@@ -1080,7 +1188,7 @@ def test_observed_audit_months_and_sync_storage_partitions() -> None:
     assert inserts[0].table.name == "storage_partitions"
     assert session.commits == 1
 
-    empty = _PartitionSession([])
+    empty = cast(Any, _PartitionSession([]))
     assert observed_audit_months(empty) == []
     assert sync_storage_partitions(empty) == 0
     assert empty.commits == 0

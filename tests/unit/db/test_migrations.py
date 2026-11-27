@@ -29,10 +29,22 @@ def test_schema_declares_final_constraints_once() -> None:
     sql = _sql()
     assert sql.count("digests_topic_date_unique") == 1
     assert "UNIQUE (topic_id, digest_date, provenance)" in sql
-    assert "sources_tier4_claim_only" in sql
+    assert "tier <> 4 OR claim_only" not in sql
+    assert "sources_tier_range CHECK (tier BETWEEN 1 AND 5)" in sql
     assert "availability_status IN ('live','partial_body','accessible_no_quotes'," in sql
-    assert sql.count("provenance IN ('live_feed','live_bing','manual_sample','fixture')") == 3
+    assert sql.count("provenance IN ('live_feed','manual_sample','fixture')") == 6
+    assert "WHERE provenance = 'live_bing'" in sql
     assert "digests_digest_date_key" not in sql
+
+
+def test_schema_dedupes_live_digests_before_retagging_provenance() -> None:
+    sql = _sql()
+    delete = sql.index("DELETE FROM digests AS b")
+    update = sql.index("UPDATE digests SET provenance = 'live_feed' WHERE")
+    assert delete < update
+    assert "USING digests AS f" in sql
+    assert "b.topic_id = f.topic_id" in sql
+    assert "b.digest_date = f.digest_date" in sql
 
 
 def test_schema_converts_audit_events_partitioning_idempotently() -> None:

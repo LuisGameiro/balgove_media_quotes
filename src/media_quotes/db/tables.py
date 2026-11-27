@@ -19,6 +19,7 @@ from sqlalchemy import (
     Table,
     UniqueConstraint,
     Uuid,
+    text,
 )
 
 metadata = MetaData()
@@ -84,6 +85,7 @@ quotes_table = Table(
     Column("char_end", Integer, nullable=False),
     Column("dom_path", String, nullable=True),
     Column("speaker", String, nullable=True),
+    Column("speaker_resolved", Boolean, nullable=False, default=False),
     Column("attribution_span", String, nullable=True),
     Column("extraction_method", String, nullable=False),
     Column("extractor_version", String, nullable=False),
@@ -187,7 +189,13 @@ audit_events_table = Table(
     Column("entity_id", String, nullable=True),
     Column("status", String, nullable=False),
     Column("details", JSON, nullable=False, default=dict),
-    Column("created_at", DateTime(timezone=True), primary_key=True, nullable=False),
+    Column(
+        "created_at",
+        DateTime(timezone=True),
+        primary_key=True,
+        nullable=False,
+        server_default=text("now()"),
+    ),
 )
 
 decision_cache_table = Table(
