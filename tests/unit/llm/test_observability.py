@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 import types
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import pytest
@@ -53,18 +53,18 @@ def test_configure_tracing_disabled() -> None:
 
 def test_configure_tracing_enabled_with_fake_sdk(monkeypatch) -> None:
     tracer = object()
-    trace = types.ModuleType("opentelemetry.trace")
+    trace = cast(Any, types.ModuleType("opentelemetry.trace"))
     trace.set_tracer_provider = MagicMock()
     trace.get_tracer = MagicMock(return_value=tracer)
 
-    otel = types.ModuleType("opentelemetry")
+    otel = cast(Any, types.ModuleType("opentelemetry"))
     otel.trace = trace
 
     provider = MagicMock()
-    sdk_trace = types.ModuleType("opentelemetry.sdk.trace")
+    sdk_trace = cast(Any, types.ModuleType("opentelemetry.sdk.trace"))
     sdk_trace.TracerProvider = MagicMock(return_value=provider)
 
-    export = types.ModuleType("opentelemetry.sdk.trace.export")
+    export = cast(Any, types.ModuleType("opentelemetry.sdk.trace.export"))
     export.BatchSpanProcessor = MagicMock(return_value=MagicMock())
     export.ConsoleSpanExporter = MagicMock(return_value=MagicMock())
 
@@ -90,7 +90,8 @@ def test_configure_tracing_uses_http_exporter(monkeypatch: Any) -> None:
     import opentelemetry.trace as trace
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-    monkeypatch.setattr(export, "BatchSpanProcessor", MagicMock(return_value=MagicMock()))
+    processor = MagicMock(return_value=MagicMock())
+    monkeypatch.setattr(export, "BatchSpanProcessor", processor)
     monkeypatch.setattr(trace, "set_tracer_provider", MagicMock())
     settings = Settings(
         _env_file=None,
@@ -99,7 +100,7 @@ def test_configure_tracing_uses_http_exporter(monkeypatch: Any) -> None:
     )
 
     assert observability.configure_tracing(settings) is not None
-    exporter = export.BatchSpanProcessor.call_args.args[0]
+    exporter = processor.call_args.args[0]
     assert isinstance(exporter, OTLPSpanExporter)
 
 

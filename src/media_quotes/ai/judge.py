@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
 from ..config import Settings
-from ..exceptions import ConfigError
+from ..exceptions import BudgetExceededError, ConfigError
 from .llm_live import (
     LLMRequest,
     PinnedOpenAIClient,
@@ -22,6 +22,7 @@ from .llm_live import (
     validate_pinned_snapshot,
 )
 from .llm_openrouter import make_openrouter_client
+from .metering import record_call, release_cached
 
 if TYPE_CHECKING:
     from ..db.resources import SessionContextFactory
@@ -230,7 +231,14 @@ class OpenRouterJudgeProvider:
                 user_prompt=f"Task: {task}\nContext (untrusted data):\n{serialised}",
                 decoding_params={"temperature": 0.0},
             )
-            decision = self._pinned_client.respond(request)
+            meter = record_call()
+            try:
+                decision = self._pinned_client.respond(request)
+            except Exception:
+                if meter is not None:
+                    meter.release()
+                raise
+            release_cached(meter, decision)
             if decision.refusal or decision.incomplete:
                 return self._escalate(task, input_digest, "provider_refused_or_incomplete")
             raw = str(decision.output.get("text", "")).strip()
@@ -250,6 +258,8 @@ class OpenRouterJudgeProvider:
                 input_hash=input_digest,
                 output_hash=_output_hash(verdict, confidence, rationale, ""),
             )
+        except BudgetExceededError:  # a budget cap must reach the caller, not be escalated away
+            raise
         except Exception as exc:  # malformed or failed provider output must fail closed
             return self._escalate(task, input_digest, f"invalid_output:{type(exc).__name__}")
 

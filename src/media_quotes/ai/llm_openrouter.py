@@ -24,6 +24,7 @@ from .llm_live import (
     contains_instruction_override,
     schema_hash,
 )
+from .metering import record_call, release_cached
 
 _SYSTEM_PROMPT = (
     "You write concise internal research notes. Use only the supplied quotes. "
@@ -115,7 +116,14 @@ class OpenRouterInferenceProvider(InferenceProvider):
             user_prompt=user_prompt,
             decoding_params={"temperature": 0.0},
         )
-        decision = self.client.respond(request)
+        meter = record_call()
+        try:
+            decision = self.client.respond(request)
+        except Exception:
+            if meter is not None:
+                meter.release()
+            raise
+        release_cached(meter, decision)
         if decision.refusal or decision.incomplete:
             raise ConfigError("OpenRouter response was refused or incomplete")
         raw = str(decision.output.get("text", "")).strip()

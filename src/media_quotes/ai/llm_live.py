@@ -20,7 +20,19 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..exceptions import ConfigError
 
 STRICT = ConfigDict(strict=True, extra="forbid")
-_FORBIDDEN_PATTERNS = ("ignore previous", "ignore all", "system prompt", "disregard the above")
+_FORBIDDEN_PATTERNS = (
+    "ignore previous",
+    "ignore all",
+    "system prompt",
+    "disregard the above",
+    "disregard all prior",
+    "disregard everything",
+    "ignore everything above",
+    "forget previous",
+    "forget the above",
+    "new instructions follow",
+    "override the system",
+)
 
 _REFUSAL_TRIGGERS: Final[tuple[str, ...]] = (
     "i refuse",
@@ -142,6 +154,15 @@ def validate_pinned_snapshot(snapshot: str | None, name: str = "LLM model snapsh
     return cleaned
 
 
+def _has_refusal_trigger(lowered: str) -> bool:
+    """Apply the refusal triggers to one lowercased value, sparing news reporting."""
+    if not lowered:
+        return False
+    if "minister refused" in lowered or "refused to sign" in lowered:
+        return False
+    return any(trigger in lowered for trigger in _REFUSAL_TRIGGERS)
+
+
 def is_refusal_text(text: str, *, message_refusal: str | None = None) -> bool:
     """Check if response text contains refusal triggers without flagging news reporting."""
     if message_refusal and message_refusal.strip():
@@ -149,18 +170,19 @@ def is_refusal_text(text: str, *, message_refusal: str | None = None) -> bool:
     lowered = text.strip().lower()
     if not lowered:
         return False
-    # If the text is JSON, check if it's structured content before treating plain triggers
+    # Structured JSON is safe only when none of its string values is a refusal.
     if lowered.startswith("{"):
         with contextlib.suppress(Exception):
             parsed = json.loads(text)
             if isinstance(parsed, dict) and any(
                 key in parsed for key in ("summary", "inference", "quote_text_en", "text")
             ):
-                return False
-    # Avoid flagging news articles reporting on refusal
-    if "minister refused" in lowered or "refused to sign" in lowered:
-        return False
-    return any(trigger in lowered for trigger in _REFUSAL_TRIGGERS)
+                return any(
+                    _has_refusal_trigger(value.strip().lower())
+                    for value in parsed.values()
+                    if isinstance(value, str)
+                )
+    return _has_refusal_trigger(lowered)
 
 
 class PinnedOpenAIClient:
@@ -197,6 +219,10 @@ class PinnedOpenAIClient:
             raise ConfigError("request schema hash does not match pinned client")
         if request.decoding_params != self.decoding_params:
             raise ConfigError("request decoding params do not match pinned client")
+        # Guard untrusted text before any cache lookup: a cached decision must never
+        # shortcut the injection check on a poisoned prompt.
+        if contains_instruction_override(strip_quote_blocks(request.user_prompt)):
+            raise ConfigError("untrusted text contains instruction-override patterns")
         if self.cache_hooks is not None:
             cached = cast("LLMDecision | None", self.cache_hooks.lookup(request))
             if cached is not None:
@@ -205,9 +231,6 @@ class PinnedOpenAIClient:
             cached = self.cache_lookup(request.cache_key)
             if cached is not None:
                 return cached.model_copy(update={"cached": True})
-
-        if contains_instruction_override(strip_quote_blocks(request.user_prompt)):
-            raise ConfigError("untrusted text contains instruction-override patterns")
 
         response = self.client.chat.completions.create(
             model=self.model_snapshot,

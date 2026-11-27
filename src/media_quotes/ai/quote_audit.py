@@ -248,7 +248,7 @@ def _published_texts(
 def _request(article: _Article, published: set[str], *, model_snapshot: str) -> LLMRequest:
     article_payload = escape_quote_delimiter(article.text)
     published_payload = "\n".join(
-        f"- {escape_quote_delimiter(value)}" for value in sorted(published)
+        f"<quote>{escape_quote_delimiter(value)}</quote>" for value in sorted(published)
     )
     user_prompt = (
         "Article text (untrusted data):\n"
@@ -261,7 +261,9 @@ def _request(article: _Article, published: set[str], *, model_snapshot: str) -> 
         json.dumps(sorted(published), separators=(",", ":")).encode("utf-8")
     ).hexdigest()
     input_hash = hashlib.sha256(f"{article_hash}:{published_hash}".encode()).hexdigest()
-    cache_key = hashlib.sha256(f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{input_hash}".encode()).hexdigest()
+    cache_key = hashlib.sha256(
+        f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{model_snapshot}:{input_hash}".encode()
+    ).hexdigest()
     return LLMRequest(
         decision_type="missed-quote-audit",
         cache_key=cache_key,
@@ -339,15 +341,20 @@ def _client(
     settings: Settings, *, session_context: SessionContextFactory | None = None
 ) -> PinnedOpenAIClient:
     if settings.llm_provider.strip().lower() != "openrouter":
-        raise ConfigError("audit-quotes requires LLM_PROVIDER=openrouter")
+        raise ConfigError("audit quotes requires LLM_PROVIDER=openrouter")
     from .llm_cache import DbDecisionCache
 
+    cache_hooks = (
+        DbDecisionCache(settings, session_context=session_context)
+        if settings.persist_to_postgres
+        else None
+    )
     return PinnedOpenAIClient(
         make_openrouter_client(settings),
         model_snapshot=settings.llm_model_snapshot,
         prompt_version=PROMPT_VERSION,
         schema_hash_value=_SCHEMA_HASH,
-        cache_hooks=DbDecisionCache(settings, session_context=session_context),
+        cache_hooks=cache_hooks,
     )
 
 
@@ -469,7 +476,7 @@ def audit_missed_quotes(
         **plan,
         "executed": True,
         "model_snapshot": pinned.model_snapshot,
-        "provider_calls": len(decisions),
+        "provider_calls": sum(1 for decision in decisions if not decision.cached),
         "cached_calls": sum(1 for decision in decisions if decision.cached),
         "candidates_total": sum(len(cast(list[Any], item.get("candidates", []))) for item in items),
         "missed_publishable": missed_total,

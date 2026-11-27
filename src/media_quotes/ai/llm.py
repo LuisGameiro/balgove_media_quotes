@@ -2,7 +2,7 @@
 
 Provider selection comes from the environment only. Blocked/degraded mode uses a
 deterministic local stand-in by default; ``LLM_PROVIDER=openrouter`` selects the
-OpenAI-compatible OpenRouter client. No CLI flag changes the provider.
+OpenAI-compatible OpenRouter client. `--inference offline` overrides it for one run.
 """
 
 from __future__ import annotations
