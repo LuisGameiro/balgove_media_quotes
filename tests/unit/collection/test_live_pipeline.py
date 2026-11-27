@@ -19,6 +19,7 @@ from media_quotes.adapters import BlobCache, FixtureSource
 from media_quotes.cli.common import EXIT_FAILURE, _load_registry, _run_id, _window, run_scope
 from media_quotes.cli.run import _do_run, _process_source
 from media_quotes.config import Settings
+from media_quotes.enums import AcquisitionProvenance
 from media_quotes.exceptions import ConfigError
 from media_quotes.ingestion.fetch import FetchPolicy
 from media_quotes.ingestion.live import FetchedArticle, LiveSourceResult
@@ -27,6 +28,13 @@ from media_quotes.pipeline import run_daily_pipeline
 from media_quotes.risk_controls.obsolescence import ObsolescenceProposal
 
 REPORT_DATE = date(2026, 11, 23)
+
+
+@pytest.fixture(autouse=True)
+def _enable_legacy_sources(enabled_sources_for_tests: None) -> None:
+    return None
+
+
 _SOURCES = ("guardian", "bbc", "reuters")
 
 _DEFAULT_QUOTE = (
@@ -40,7 +48,8 @@ _QUOTES = {
         "President Volodymyr Zelensky said in Kyiv."
     ),
     "reuters": (
-        '"NATO allies agreed on further support for Ukraine," a senior official said in Brussels.'
+        '"NATO allies agreed on further support for Ukraine," '
+        "NATO envoy Mark Rutte said in Brussels."
     ),
 }
 
@@ -79,7 +88,7 @@ def _success(
     cache: BlobCache,
     source_id: str,
     *,
-    provenance: str = "live_feed",
+    provenance: AcquisitionProvenance = "live_feed",
     route: str = "official_feed",
 ) -> LiveSourceResult:
     url = f"https://www.example.com/{source_id}/article"
@@ -101,12 +110,12 @@ def _success(
         raw=html,
         sha256=digest,
         blob_path=str(path),
-        provenance=provenance,  # type: ignore[arg-type]
+        provenance=provenance,
         discovered_via=route,
     )
     return LiveSourceResult(
         [article], [{"url": url, "title": article.title}], provenance, route, []
-    )  # type: ignore[arg-type]
+    )
 
 
 def _failure() -> LiveSourceResult:
@@ -167,7 +176,7 @@ def test_live_run_uses_collector_refs_and_stamps_provenance(
     cache = BlobCache(settings.blob_dir)
     outcomes = {
         "guardian": _success(cache, "guardian"),
-        "bbc": _success(cache, "bbc", provenance="live_bing", route="bing_news"),
+        "bbc": _success(cache, "bbc", provenance="live_feed", route="official_feed"),
         "reuters": _success(cache, "reuters"),
     }
     calls, kwargs_seen = _install_collector(monkeypatch, outcomes)
@@ -184,7 +193,7 @@ def test_live_run_uses_collector_refs_and_stamps_provenance(
     assert result.status != "failed"
     by_source = {record.source_id: record for record in result.records}
     assert by_source["guardian"].provenance == "live_feed"
-    assert by_source["bbc"].provenance == "live_bing"
+    assert by_source["bbc"].provenance == "live_feed"
     assert by_source["reuters"].provenance == "live_feed"
     # Mixed collector routes keep the conservative run-level provenance.
     assert result.provenance == "live_feed"
@@ -196,10 +205,10 @@ def test_live_run_uses_collector_refs_and_stamps_provenance(
     assert audit_payload["version_manifest"]["source_mode"] == "live"
 
     cov = {item["source_id"]: item for item in result.coverage}
-    assert cov["bbc"]["provenance"] == "live_bing"
-    assert cov["bbc"]["discovery_route"] == "bing_news"
+    assert cov["bbc"]["provenance"] == "live_feed"
+    assert cov["bbc"]["discovery_route"] == "official_feed"
     assert any(
-        event.get("step") == "discover" and event.get("provenance") == "live_bing"
+        event.get("step") == "discover" and event.get("provenance") == "live_feed"
         for event in result.events
     )
 
@@ -207,7 +216,6 @@ def test_live_run_uses_collector_refs_and_stamps_provenance(
     first = kwargs_seen[0]
     assert isinstance(first["policy"], FetchPolicy)
     assert isinstance(first["cache"], BlobCache)
-    assert first["limit"] == settings.live_article_limit
     all_hosts = set().union(*(kwargs["extra_hosts"] for kwargs in kwargs_seen))
     assert "www.bbc.co.uk" in all_hosts  # configured content host passed to the collector
 
@@ -648,14 +656,14 @@ def test_archive_failed_mandatory_sources_publish_no_digest(
     assert report["artifacts"]["digest"] == ""
 
 
-def test_run_scope_is_canonical_only_for_complete_live_feed() -> None:
+def test_run_scope_is_canonical_for_complete_live_or_archive() -> None:
     assert run_scope("fixtures") is None
     assert run_scope("live") == "live-p-fixture"  # fixture provenance is never canonical
     assert run_scope("live", provenance="live_feed") is None
     assert run_scope("live", provenance="live_feed", tier=None, source_ids=set()) is None
-    assert run_scope("live", provenance="live_bing") == "live-p-live_bing"
+    assert run_scope("live", provenance="manual_sample") == "live-p-manual_sample"
     assert run_scope("blobs", provenance="live_feed") == "blobs"
-    assert run_scope("archive", provenance="live_feed") == "archive"
+    assert run_scope("archive", provenance="live_feed") is None
     assert run_scope("live", provenance="live_feed", tier=2) == "live-t2"
     first = run_scope("archive", provenance="live_feed", source_ids={"reuters", "bbc"})
     second = run_scope("archive", provenance="live_feed", source_ids={"bbc", "reuters"})
@@ -670,7 +678,7 @@ def test_run_id_changes_with_scope_but_fixture_id_is_stable(tmp_path: Path) -> N
     assert baseline == _run_id(REPORT_DATE, settings, scope=None)
     scoped = {
         _run_id(REPORT_DATE, settings, scope=scope)
-        for scope in ("archive", "live-t2", "live-p-live_bing", "live-s-abcdef12")
+        for scope in ("archive", "live-t2", "live-p-live_feed", "live-s-abcdef12")
     }
     assert baseline not in scoped
     assert len(scoped) == 4
@@ -686,7 +694,7 @@ def _canonical_paths(settings: Settings) -> dict[str, Path]:
     }
 
 
-def test_scoped_runs_never_touch_canonical_artifacts(
+def test_scoped_live_runs_never_touch_canonical_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     settings = _settings(tmp_path)
@@ -713,9 +721,11 @@ def test_scoped_runs_never_touch_canonical_artifacts(
         assert (settings.audit_dir / "runs" / expected_scope / f"audit-{day}.json").is_file()
         assert {name: path.read_bytes() for name, path in paths.items()} == baseline
 
+    source_scope = run_scope("live", source_ids={"guardian"})
+    assert source_scope is not None
     cases: list[tuple[dict[str, Any], str]] = [
-        ({"tier": 2}, "live-t2"),
-        ({"source_ids": {"guardian"}}, "live-s-" + run_scope("live", source_ids={"guardian"})[-8:]),
+        ({"tier": 1}, "live-t1"),  # Tier 1 is the mandatory baseline
+        ({"source_ids": {"guardian"}}, "live-s-" + source_scope[-8:]),
     ]
     for kwargs, expected_scope in cases:
         check_scoped(
@@ -723,29 +733,28 @@ def test_scoped_runs_never_touch_canonical_artifacts(
             expected_scope,
         )
 
-    bing_cache = BlobCache(settings.blob_dir)
+    sample_cache = BlobCache(settings.blob_dir)
     _install_collector(
         monkeypatch,
-        {src: _success(bing_cache, src, provenance="live_bing") for src in _SOURCES},
+        {src: _success(sample_cache, src, provenance="manual_sample") for src in _SOURCES},
     )
     check_scoped(
         run_daily_pipeline(
-            settings, report_date=REPORT_DATE, source_mode="live", provenance="live_bing"
+            settings, report_date=REPORT_DATE, source_mode="live", provenance="manual_sample"
         ),
-        "live-p-live_bing",
+        "live-p-manual_sample",
     )
 
     _forbid_discovery(monkeypatch)
-    archive_scope = "archive"
     archived = run_daily_pipeline(
         settings,
         report_date=REPORT_DATE,
         source_mode="archive",
         prefetched_refs={src: _archive_refs(cache, src) for src in _SOURCES},
     )
-    assert archived.artifact_scope == archive_scope
-    assert (settings.export_dir / "runs" / archive_scope / f"quotes-{day}.jsonl").is_file()
-    assert {name: path.read_bytes() for name, path in paths.items()} == baseline
+    # An unfiltered archive backfill is canonical and may replace canonical artifacts.
+    assert archived.artifact_scope is None
+    assert all(path.is_file() for path in paths.values())
 
 
 def test_complete_live_run_missing_mandatory_coverage_fails(
@@ -754,7 +763,7 @@ def test_complete_live_run_missing_mandatory_coverage_fails(
     settings = _settings(tmp_path)
     coverage = [{"source_id": "guardian", "quotes": 1, "status": "degraded"}]
 
-    def collect(*args: object, **kwargs: object) -> tuple[list[Any], ...]:
+    def collect(*args: object, **kwargs: object) -> tuple[Any, ...]:
         return [], coverage, [], [], 0, {}
 
     monkeypatch.setattr("media_quotes.ingestion.collect._collect", collect)
@@ -810,7 +819,7 @@ def test_scoped_persistence_skips_digest_manifest(
     assert len(digest_calls) == 1
 
 
-def test_all_bing_live_run_is_scoped_and_rewrites_event_run_ids(
+def test_all_manual_sample_live_run_is_scoped_and_rewrites_event_run_ids(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import media_quotes.cli.run as cli_run
@@ -833,10 +842,10 @@ def test_all_bing_live_run_is_scoped_and_rewrites_event_run_ids(
     )
     assert canonical.run_id == live_default_id
 
-    bing_cache = BlobCache(settings.blob_dir)
+    sample_cache = BlobCache(settings.blob_dir)
     _install_collector(
         monkeypatch,
-        {src: _success(bing_cache, src, provenance="live_bing") for src in _SOURCES},
+        {src: _success(sample_cache, src, provenance="manual_sample") for src in _SOURCES},
     )
     collected: dict[str, list[str]] = {"run_ids": [], "trace_ids": []}
     real_collect = cli_run._collect
@@ -851,10 +860,12 @@ def test_all_bing_live_run_is_scoped_and_rewrites_event_run_ids(
 
     monkeypatch.setattr("media_quotes.ingestion.collect._collect", spy_collect)
 
-    result = run_daily_pipeline(settings, report_date=REPORT_DATE, source_mode="live")
+    result = run_daily_pipeline(
+        settings, report_date=REPORT_DATE, source_mode="live", provenance="manual_sample"
+    )
 
-    assert result.provenance == "live_bing"
-    assert result.artifact_scope == "live-p-live_bing"
+    assert result.provenance == "manual_sample"
+    assert result.artifact_scope == "live-p-manual_sample"
     assert result.run_id != live_default_id
     assert result.status != "failed"
     day = REPORT_DATE.isoformat()
@@ -863,9 +874,7 @@ def test_all_bing_live_run_is_scoped_and_rewrites_event_run_ids(
     assert (settings.audit_dir / "runs" / result.artifact_scope / f"audit-{day}.json").is_file()
     assert {name: path.read_bytes() for name, path in paths.items()} == baseline
 
-    assert collected["run_ids"] and set(collected["run_ids"]) == {collected["run_ids"][0]}
-    assert collected["run_ids"][0] == live_default_id  # provisional id used only by _collect
-    assert collected["run_ids"][0] != result.run_id
+    assert collected["run_ids"] and set(collected["run_ids"]) == {result.run_id}
     assert {event["run_id"] for event in result.events} == {result.run_id}
     assert collected["trace_ids"]
     assert [
@@ -873,6 +882,87 @@ def test_all_bing_live_run_is_scoped_and_rewrites_event_run_ids(
         for event in result.events
         if event.get("trace_id") in collected["trace_ids"]
     ] == collected["trace_ids"]
+
+
+def test_blob_run_settling_to_live_feed_rewrites_coverage_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that settles its provenance must not persist coverage with the provisional id."""
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+
+    settings = _settings(tmp_path, persist_to_postgres=True)
+    provisional = _run_id(REPORT_DATE, settings, provenance="fixture")
+    actual = _run_id(REPORT_DATE, settings, provenance="live_feed")
+    assert provisional != actual
+
+    live_record = _fixture_stamped_record().model_copy(update={"provenance": "live_feed"})
+    coverage = [
+        {
+            "source_id": "guardian",
+            "step": "coverage",
+            "run_id": provisional,
+            "trace_id": provisional,
+        }
+    ]
+    events = [{"step": "coverage", "run_id": provisional, "trace_id": provisional}]
+    monkeypatch.setattr(
+        "media_quotes.ingestion.collect._collect",
+        lambda *args, **kwargs: ([live_record], coverage, [], events, 0, {}),
+    )
+
+    persisted: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        "media_quotes.db.repository.append_audit_events",
+        lambda _session, rows, **_kwargs: persisted.extend(rows),
+    )
+
+    def constant(value: object):
+        return lambda *args, **kwargs: value
+
+    for name, value in (
+        ("persist_articles_and_quotes", (0, 0)),
+        ("persist_quote_classifications", 0),
+        ("persist_obsolescence_flags", 0),
+        ("persist_digest_manifest", "digest-id"),
+        ("start_pipeline_run", None),
+        ("delete_audit_events_for_run", 0),
+        ("finish_pipeline_run", None),
+    ):
+        monkeypatch.setattr(f"media_quotes.db.repository.{name}", constant(value))
+
+    @contextmanager
+    def fake_context(_settings: Settings):
+        yield MagicMock()
+
+    monkeypatch.setattr("media_quotes.pipeline.default_session_context", fake_context)
+
+    result = run_daily_pipeline(settings, report_date=REPORT_DATE, source_mode="fixtures")
+
+    assert result.run_id == actual
+    assert all(item["run_id"] == actual and item["trace_id"] == actual for item in result.coverage)
+    persisted_coverage = [event for event in persisted if event.get("step") == "coverage"]
+    assert persisted_coverage
+    assert all(
+        event["run_id"] == actual and event["trace_id"] == actual for event in persisted_coverage
+    )
+
+
+def test_live_collection_forwards_configured_article_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert Settings(_env_file=None).live_article_limit == 5
+    settings = _settings(tmp_path, live_article_limit=7)
+    _only_sources(monkeypatch, settings)
+    cache = BlobCache(settings.blob_dir)
+    _calls, kwargs_seen = _install_collector(
+        monkeypatch, {src: _success(cache, src) for src in _SOURCES}
+    )
+
+    run_daily_pipeline(settings, report_date=REPORT_DATE, source_mode="live")
+
+    assert len(kwargs_seen) == len(_SOURCES)
+    assert all(kwargs["limit"] == 7 for kwargs in kwargs_seen)
 
 
 def test_empty_explicit_source_selection_is_rejected_before_writes(

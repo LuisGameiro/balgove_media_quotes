@@ -310,14 +310,11 @@ async def fetch_bytes(
     if not token_bucket.allow(now):
         if clock is not None:
             raise RateLimitExceededError("rate limit exceeded")
-        # Real fetches wait for a token; injected clocks stay deterministic.
-        deadline = time.monotonic() + max(1.0, 2.0 / token_bucket.rate_per_second)
-        while time.monotonic() < deadline:
-            await asyncio.sleep(min(0.05, 1.0 / token_bucket.rate_per_second))
-            if token_bucket.allow(time.monotonic()):
-                break
-        else:
-            raise RateLimitExceededError("rate limit exceeded")
+        # Real fetches wait for the shared bucket to grant a token; injected clocks stay
+        # deterministic. Sleeping the exact deficit avoids polling contention under concurrency.
+        while not token_bucket.allow(time.monotonic()):
+            deficit = max(0.0, 1.0 - token_bucket.tokens) / token_bucket.rate_per_second
+            await asyncio.sleep(max(deficit, 0.001))
 
     # Pin whenever a real network client is used; injected transports (offline tests) are exempt.
     pin_dns = check_dns and transport is None

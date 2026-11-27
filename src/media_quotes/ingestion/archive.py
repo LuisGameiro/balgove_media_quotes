@@ -8,26 +8,35 @@ same HTTPS host allowlist used by live collection.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import TYPE_CHECKING
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError, fromstring
 
 from ..adapters import parse_rss_feed, parse_sitemap_xml
+from ..adapters.rss import _parse_feed_date
 from ..exceptions import SourceNotPermitted
 from ..text_utils import local_xml_tag
+from .brute import build_topic_screen, format_sitemap_url, page_is_empty, parse_article_links
 from .fetch import TokenBucket, allowed_hosts_for, assert_url_permitted_async, fetch_bytes
 
 if TYPE_CHECKING:
     from ..registry import SourceRegistryRow
     from ..source_configs import SourceConfig, SourceRouteConfig
+    from ..topics import TopicPack
     from .fetch import FetchPolicy
 
 _PARSE_ERRORS = (ParseError, DefusedXmlException, ValueError)
+
+# shortcut: Reuters part numbers are not dense, so scan up to 20 parts per day.
+_BRUTE_MAX_PART = 20
+# shortcut: allow one failed/empty part before giving up on a day (Reuters has ≥2 pages/day).
+_BRUTE_MAX_MISSES = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +61,9 @@ class ArchiveDiscoveryResult:
 
 def _route_supported(route: SourceRouteConfig) -> bool:
     """Only feed/sitemap routes are machine-readable archive discovery routes."""
-    return any(marker in route.route_type.lower() for marker in ("rss", "sitemap", "feed", "atom"))
+    return any(
+        marker in route.route_type.lower() for marker in ("rss", "sitemap", "feed", "atom", "brute")
+    )
 
 
 def _payload_kind(text: str) -> str:
@@ -66,16 +77,22 @@ def _payload_kind(text: str) -> str:
     return "unsupported"
 
 
-def _sitemap_index_locs(raw: bytes) -> list[str]:
-    """Extract child <loc> values from <sitemap> entries of a sitemap index."""
-    locs: list[str] = []
+def _sitemap_index_locs(raw: bytes) -> list[tuple[str, str]]:
+    """Extract child (loc, lastmod) pairs from <sitemap> entries of a sitemap index."""
+    locs: list[tuple[str, str]] = []
     for elem in fromstring(raw).iter():
         if local_xml_tag(str(elem.tag)).lower() != "sitemap":
             continue
+        loc = ""
+        lastmod = ""
         for child in elem:
-            if local_xml_tag(str(child.tag)).lower() == "loc" and (child.text or "").strip():
-                locs.append((child.text or "").strip())
-                break
+            tag = local_xml_tag(str(child.tag)).lower()
+            if tag == "loc" and not loc:
+                loc = (child.text or "").strip()
+            elif tag == "lastmod" and not lastmod:
+                lastmod = (child.text or "").strip()
+        if loc:
+            locs.append((loc, lastmod))
     return locs
 
 
@@ -88,8 +105,10 @@ def discover_historical_articles(
     topic_id: str,
     policy: FetchPolicy,
     limit: int = 1000,
-    max_sitemaps: int = 25,
+    max_sitemaps: int = 100,
     transport: httpx.AsyncBaseTransport | None = None,
+    topic_pack: TopicPack | None = None,
+    page_fetcher: Callable[[str], bytes] | None = None,
 ) -> ArchiveDiscoveryResult:
     """Discover historical article URLs from approved RSS/sitemap routes for ``topic_id``."""
     if not row.usable:
@@ -107,13 +126,38 @@ def discover_historical_articles(
     errors: list[str] = []
     candidates: list[HistoricalArticle] = []
     seen: set[str] = set()
+    visited: set[str] = set()  # sitemap-index recursion can contain cycles
     sitemaps_fetched = 0
+    excluded = tuple(config.excluded_path_prefixes)
+    screen = build_topic_screen(topic_pack)
+    if any("brute" in route.route_type.lower() for route in routes):
+        # A day can cost up to _BRUTE_MAX_PART pages; never truncate a long window.
+        max_sitemaps = max(max_sitemaps, (end - start).days * _BRUTE_MAX_PART + 10)
 
-    def add_entries(entries: list[dict[str, str]], discovery_url: str) -> None:
+    def child_sitemaps(raw: bytes) -> list[str]:
+        """Optionally drop index children that were last modified before the window."""
+        locs: list[str] = []
+        for loc, lastmod in _sitemap_index_locs(raw):
+            modified = _parse_feed_date(lastmod) if lastmod else None
+            if config.skip_stale_sitemap_children and modified is not None and modified < start:
+                continue
+            locs.append(loc)
+        return locs
+
+    def add_entries(
+        entries: list[dict[str, str]],
+        discovery_url: str,
+        *,
+        day_start: int | None = None,
+        day_cap: int = 0,
+    ) -> None:
         for entry in entries:
             url = urljoin(discovery_url, entry.get("url", ""))
             if not url or url in seen:
                 continue
+            if excluded and urlparse(url).path.startswith(excluded):
+                continue
+            title = entry.get("title", "")
             published = entry.get("publication_date") or ""
             if published:
                 try:
@@ -125,12 +169,14 @@ def discover_historical_articles(
             # Ceiling bounds discovery work; raise via archive_article_limit for larger archives.
             if limit > 0 and len(candidates) >= limit:
                 return
+            if day_start is not None and day_cap and len(candidates) - day_start >= day_cap:
+                return
             seen.add(url)
             candidates.append(
                 HistoricalArticle(
                     source_id=row.source_id,
                     url=url,
-                    title=entry.get("title", ""),
+                    title=title,
                     published=published,
                     discovery_url=discovery_url,
                 )
@@ -157,6 +203,8 @@ def discover_historical_articles(
 
         async def fetch(url: str) -> bytes | None:
             try:
+                if page_fetcher is not None:
+                    return await asyncio.to_thread(page_fetcher, url)
                 raw, _ = await fetch_bytes(
                     url,
                     row=row,
@@ -175,6 +223,9 @@ def discover_historical_articles(
 
         async def walk_sitemap(url: str) -> None:
             nonlocal sitemaps_fetched
+            if url in visited:
+                return
+            visited.add(url)
             if limit > 0 and len(candidates) >= limit:
                 return
             if not await permitted(url, child=True):
@@ -188,7 +239,7 @@ def discover_historical_articles(
             sitemaps_fetched += 1
             if _payload_kind(raw.decode("utf-8", errors="replace")) == "sitemapindex":
                 try:
-                    for child in _sitemap_index_locs(raw):
+                    for child in child_sitemaps(raw):
                         await walk_sitemap(child)
                 except _PARSE_ERRORS as exc:
                     errors.append(f"invalid sitemap index at {url!r}: {exc}")
@@ -197,6 +248,72 @@ def discover_historical_articles(
                     add_entries(parse_sitemap_xml(raw, start=start, end=end), url)
                 except _PARSE_ERRORS as exc:
                     errors.append(f"invalid sitemap at {url!r}: {exc}")
+
+        async def walk_brute_sitemap(route: SourceRouteConfig) -> None:
+            """Walk dated HTML sitemap pages (e.g. Reuters ``/sitemap/{ym}/{dd}/{part}/``)."""
+            nonlocal sitemaps_fetched
+            prefixes = tuple(route.path_prefixes)
+            day_cap = route.max_articles_per_day
+            day = start
+            while day <= end:
+                if limit > 0 and len(candidates) >= limit:
+                    return
+                day_start = len(candidates)
+                misses = 0
+                for part in range(1, _BRUTE_MAX_PART + 1):
+                    if limit > 0 and len(candidates) >= limit:
+                        return
+                    if day_cap and len(candidates) - day_start >= day_cap:
+                        break
+                    if sitemaps_fetched >= max_sitemaps:
+                        errors.append(
+                            f"sitemap limit ({max_sitemaps}) reached; stopping route "
+                            f"{route.route_id!r}"
+                        )
+                        return
+                    page_url = format_sitemap_url(route.discovery_url, day, part)
+                    if not await permitted(page_url, child=True):
+                        return  # the template host is not registered; later days repeat it
+                    raw = await fetch(page_url)
+                    if raw is None:
+                        misses += 1
+                        if misses >= _BRUTE_MAX_MISSES:
+                            break
+                        continue  # a later part of the same day may still be reachable
+                    sitemaps_fetched += 1
+                    if page_is_empty(raw):
+                        misses += 1
+                        if misses >= _BRUTE_MAX_MISSES:
+                            break
+                        continue  # part numbers are not dense; a later part may hold articles
+                    page_text = raw.decode("utf-8", errors="replace")
+                    if screen is not None and not screen(page_text):
+                        misses += 1
+                        if misses >= _BRUTE_MAX_MISSES:
+                            break
+                        continue  # skip HTML parsing for a page with no topic terms at all
+                    links = parse_article_links(raw, page_url, allowed_hosts, path_prefix="")
+                    if not links:
+                        misses += 1
+                        if misses >= _BRUTE_MAX_MISSES:
+                            break
+                        continue
+                    misses = 0
+                    entries: list[dict[str, str]] = []
+                    for link in links:
+                        url, title = link["url"], link["title"]
+                        if prefixes and not urlparse(url).path.startswith(prefixes):
+                            continue
+                        if screen is not None and not screen(f"{url} {title}"):
+                            continue
+                        entries.append(
+                            {"url": url, "title": title, "publication_date": day.isoformat()}
+                        )
+                    before = len(candidates)
+                    add_entries(entries, page_url, day_start=day_start, day_cap=day_cap)
+                    if entries and len(candidates) == before:
+                        break  # every link was a duplicate or was rejected: day is exhausted
+                day += timedelta(days=1)
 
         async with client:
             for route in routes:
@@ -210,11 +327,15 @@ def discover_historical_articles(
                         f"unsupported route type {route.route_type!r} for route {route.route_id!r}"
                     )
                     continue
+                if "brute" in route.route_type.lower():
+                    await walk_brute_sitemap(route)
+                    continue
                 if not await permitted(route.discovery_url, child=False):
                     continue
                 raw = await fetch(route.discovery_url)
                 if raw is None:
                     continue
+                visited.add(route.discovery_url)
                 kind = _payload_kind(raw.decode("utf-8", errors="replace"))
                 if kind in {"sitemapindex", "urlset"} and sitemaps_fetched >= max_sitemaps:
                     errors.append(
@@ -224,7 +345,7 @@ def discover_historical_articles(
                 if kind == "sitemapindex":
                     sitemaps_fetched += 1
                     try:
-                        for child in _sitemap_index_locs(raw):
+                        for child in child_sitemaps(raw):
                             await walk_sitemap(child)
                     except _PARSE_ERRORS as exc:
                         errors.append(f"invalid sitemap index at {route.discovery_url!r}: {exc}")

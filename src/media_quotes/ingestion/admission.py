@@ -19,7 +19,7 @@ import httpx
 from ..adapters import parse_rss_feed, parse_sitemap_xml
 from ..processing.export import atomic_write_text
 from ..source_configs import probe_source_admission, robots_allows
-from .fetch import _url_with_host, assert_url_permitted_async, fetch_policy_from
+from .fetch import _read_response, _url_with_host, assert_url_permitted_async, fetch_policy_from
 
 if TYPE_CHECKING:
     from ..config import Settings
@@ -52,12 +52,13 @@ def probe_source_live(
     topic_id: str,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> dict[str, Any]:
-    """Probe an unapproved source over the network and persist an admission report.
+    """Probe a source over the network and persist an admission report.
 
-    The source is never granted rights or enabled: the report records ``rights_approved=False``
-    and a reminder that human T0 review is still required.
+    The probe never grants rights. ``rights_approved`` reports the registry state, while
+    ``probe_granted_rights`` is always false.
     """
     policy = fetch_policy_from(settings)
+    registry_row = config.to_registry_row()
     feed_url = _configured_feed_url(config, topic_id)
     allowed_hosts = {
         _host(config.homepage_url),
@@ -97,7 +98,7 @@ def probe_source_live(
             try:
                 pinned_ip = await assert_url_permitted_async(
                     url,
-                    config.to_registry_row(),
+                    registry_row,
                     extra_hosts=frozenset(allowed_hosts),
                     check_dns=True,
                 )
@@ -122,18 +123,7 @@ def probe_source_live(
                         raise ValueError(
                             f"unexpected redirect (HTTP {response.status_code}) from {url}"
                         )
-                    response.raise_for_status()
-                    declared = response.headers.get("content-length")
-                    if declared and int(declared) > policy.max_bytes:
-                        raise ValueError(f"response too large: {declared}")
-                    chunks: list[bytes] = []
-                    total = 0
-                    async for chunk in response.aiter_bytes():
-                        total += len(chunk)
-                        if total > policy.max_bytes:
-                            raise ValueError(f"response too large: {total} > {policy.max_bytes}")
-                        chunks.append(chunk)
-                    return b"".join(chunks)
+                    return await _read_response(response, policy.max_bytes)
             except Exception as exc:  # one failed document must not abort the probe
                 errors.append(f"{url}: {exc}")
                 return None
@@ -212,10 +202,17 @@ def probe_source_live(
         "checked_at": datetime.now(UTC).isoformat(),
         "network_calls": network_calls,
         "sample_url": sample_url,
-        "rights_approved": False,
+        "rights_approved": registry_row.usable,
+        "registry_enabled": bool(config.enabled),
+        "registry_rights_status": str(config.rights_status),
+        "probe_granted_rights": False,
         "notes": (
             "Admission probe only; no rights are granted. "
-            "Human T0 rights review is still required before this source can be enabled."
+            + (
+                "This source is already T0-approved in the registry."
+                if registry_row.usable
+                else "Human T0 rights review is still required before this source can be enabled."
+            )
         ),
         "errors": errors,
         "report_path": str(report_path),

@@ -166,7 +166,11 @@ def test_sitemap_index_loc_is_not_an_article() -> None:
 
 def test_rss_and_sitemap_adapters_enforce_t0_gate_before_xml_discovery() -> None:
     rss_row = ROWS["guardian"].model_copy(
-        update={"discovery_method": "rss", "access_mode": "public_rss_permitted"}
+        update={
+            "enabled": True,
+            "discovery_method": "rss",
+            "access_mode": "public_rss_permitted",
+        }
     )
     rss_adapter = build_adapter(rss_row)
     assert isinstance(rss_adapter, RssAdapter)
@@ -175,7 +179,7 @@ def test_rss_and_sitemap_adapters_enforce_t0_gate_before_xml_discovery() -> None
     )
     assert len(discovered) == 1
 
-    sitemap_row = ROWS["ap"].model_copy(update={"discovery_method": "sitemap"})
+    sitemap_row = ROWS["ap"].model_copy(update={"enabled": True, "discovery_method": "sitemap"})
     sitemap_adapter = build_adapter(sitemap_row)
     assert isinstance(sitemap_adapter, SitemapAdapter)
     sitemap_discovered = sitemap_adapter.discover_from_xml(
@@ -251,7 +255,7 @@ def test_parse_newspaper_html_uses_configured_fallback_byline() -> None:
 
 
 def test_scraped_newspaper_quotes_pass_two_stage_deterministic_verifier() -> None:
-    guardian_row = ROWS["guardian"]
+    guardian_row = ROWS["guardian"].model_copy(update={"enabled": True})
     adapter = build_adapter(guardian_row)
     metadata = adapter.parse_metadata(
         REALISTIC_NEWSPAPER_HTML.encode("utf-8"),
@@ -310,18 +314,18 @@ def test_validate_single_source_and_t0_safety() -> None:
     assert reuters_card["fixtures"]["count"] >= 1
     assert "ok" in reuters_card["fixtures"]["replay_status"]
 
-    # 2. Permitted source Guardian
-    guardian_card = validate_single_source("guardian")
-    assert guardian_card["tier"] == 2
-    assert guardian_card["t0_permitted"] is True
-    assert guardian_card["feed"]["live_supported"] is True
+    # 2. Permitted source BBC (Tier 2 Guardian is disabled by operator choice)
+    bbc_card = validate_single_source("bbc")
+    assert bbc_card["tier"] == 1
+    assert bbc_card["t0_permitted"] is True
+    assert bbc_card["feed"]["live_supported"] is True
 
 
 def test_validate_all_sources_summary() -> None:
     summary = validate_all_sources()
     assert summary["total_sources"] == 28
-    assert summary["t0_blocked_sources"] == 0
-    assert summary["t0_permitted_sources"] == 28
+    assert summary["t0_blocked_sources"] == 26
+    assert summary["t0_permitted_sources"] == 2
     assert len(summary["sources"]) == 28
 
 
@@ -334,8 +338,10 @@ def test_format_live_fetch_error_404_is_actionable() -> None:
     )
     assert "Live fetch failed: 404 Not Found" in message
     assert "placeholder or stale" in message.lower()
-    assert "--live-feed" in message
-    assert "--html-file" in message
+    assert "validate --source-id guardian" in message
+    assert "feed --source-id guardian --limit 2" in message
+    assert "live --source-id guardian --url" in message
+    assert "html --source-id guardian --html-file my_article.html" in message
 
 
 def test_format_live_fetch_error_other_status_keeps_status() -> None:

@@ -4,42 +4,17 @@ Trafilatura + JSON-LD extraction, quote/speaker attribution, and 2-stage determi
 The compatibility shim at ``scripts/test_scraper.py`` supports both direct execution
 (``python scripts/diagnostics/test_scraper.py --help``) and ``python -m scripts.test_scraper``.
 
-Usage examples (PowerShell):
-  1. Built-in end-to-end demo (RSS + Sitemap + realistic newspaper HTML + 2-stage verifier):
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py
-
-  2. Get news of the day live from The Guardian (fetches live RSS + top articles + quotes):
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --source-id guardian --live-feed --limit 2
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --source-id guardian --topic ai-policy --live-feed --limit 2
-
-  3. Validate data getting for a single source (T0 gate, fixtures, and feed connectivity):
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py --validate-source guardian
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --validate-source guardian --live-routes
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py --validate-source reuters
-
-  4. Audit data getting readiness across all 28 sources in the registry:
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py --validate-all-sources
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --validate-all-sources --live-routes
-
-  5. Test a single real article page (ONLY use a URL discovered by --live-feed):
-     .venv/Scripts/python.exe scripts/diagnostics/test_scraper.py `
-       --source-id guardian --live --url <real-article-url>
-
-  6. Test scraping on local sample HTML (my_article.html) or fixture HTML:
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --source-id guardian --html-file my_article.html
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --source-id reuters --html-file data/fixtures/reuters/synthetic-reuters-2026-11-18.html
-
-  7. Test RSS or Sitemap discovery on sample XML files:
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --rss-file data/samples/sample_feed.xml
-     .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py `
-       --sitemap-file data/samples/sample_sitemap.xml
+Usage (PowerShell), with P = .\.venv\Scripts\python.exe scripts/diagnostics/test_scraper.py:
+  P                                             # built-in end-to-end demo
+  P demo [--source-id ID] [--topic ID | --all-topics]
+  P validate (--source-id ID | --all-sources) [--live-routes] [--topic ID]
+             [--source-topics-csv PATH] [--topic-rules PATH]
+  P feed --source-id ID [--feed-url URL] [--limit N] [--topic ID | --all-topics]
+  P html --source-id ID --html-file PATH [--url URL] [--topic ID | --all-topics]
+  P rss --rss-file PATH [--topic ID | --all-topics]
+  P sitemap --sitemap-file PATH [--topic ID | --all-topics]
+  P live --source-id ID --url URL [--topic ID | --all-topics]
+  P sample --write-sample PATH [--source-id ID]
 """
 
 from __future__ import annotations
@@ -765,13 +740,13 @@ def format_live_fetch_error(url: str, status: int, reason: str, source_id: str) 
             [
                 "This looks like a placeholder or stale article URL. Do not invent slugs.",
                 "Discover a real article URL first:",
-                f"  {script} --source-id {source_id} --validate-source",
-                f"  {script} --source-id {source_id} --live-feed --limit 2",
+                f"  {script} validate --source-id {source_id}",
+                f"  {script} feed --source-id {source_id} --limit 2",
                 "Then pass an exact discovered URL (articles[].url):",
-                f"  {script} --source-id {source_id} --live --url <real-article-url>",
+                f"  {script} live --source-id {source_id} --url <real-article-url>",
                 "",
                 "To test extraction from saved HTML instead:",
-                f"  {script} --source-id {source_id} --html-file my_article.html",
+                f"  {script} html --source-id {source_id} --html-file my_article.html",
             ]
         )
     else:
@@ -786,9 +761,10 @@ def _read_required_file(path: Path, flag_name: str) -> str:
             "--sitemap-file": "data/samples/sample_sitemap.xml",
         }.get(flag_name)
         if sample_xml:
+            subcommand = "rss" if flag_name == "--rss-file" else "sitemap"
             cmd = (
                 f".\\.venv\\Scripts\\python.exe scripts/diagnostics/test_scraper.py "
-                f"{flag_name} {sample_xml}"
+                f"{subcommand} {flag_name} {sample_xml}"
             )
             hint_lines = [
                 f"ERROR: File not found for {flag_name}: '{path}'",
@@ -800,7 +776,7 @@ def _read_required_file(path: Path, flag_name: str) -> str:
             available = _list_available_fixture_html()
             cmd = (
                 ".\\.venv\\Scripts\\python.exe scripts/diagnostics/test_scraper.py "
-                f"--write-sample {path} --html-file {path}"
+                f"sample --write-sample {path}"
             )
             hint_lines = [
                 f"ERROR: File not found for {flag_name}: '{path}'",
@@ -1195,6 +1171,7 @@ def _unapproved_probe_refused(row: SourceRegistryRow) -> bool:
 
 _FEED_ROUTE_TYPES = frozenset({"rss", "sitemap", "topic_rss", "topic_sitemap"})
 _API_ROUTE_TYPES = frozenset({"api", "gdelt"})
+_ARCHIVE_ROUTE_TYPES = frozenset({"brute"})
 
 
 def _probe_approved_route(
@@ -1439,6 +1416,14 @@ def _validate_single_source_with_context(
             probe_url = known_feed
         elif route_type in _FEED_ROUTE_TYPES | _API_ROUTE_TYPES:
             probe_url = route_url
+        elif route_type in _ARCHIVE_ROUTE_TYPES:
+            probe_url = ""
+            live_report = {
+                "status": "not_probed",
+                "url": "",
+                "route_type": route_type,
+                "message": "Archive-only route; not a live discovery feed.",
+            }
         else:
             probe_url = ""
             live_report = {
@@ -1491,7 +1476,10 @@ def _validate_single_source_with_context(
         gate_status = item.get("topic_gate_status")
         if gate_status == "uncertain":
             warnings.append(f"topic_gate_uncertain:{item['file']}")
-        if item.get("status") == "error" or gate_status == "rejected":
+        # A deliberately off-topic fixture rejected by the gate is a passing negative test.
+        topic_status = str(item.get("topic_status") or "")
+        expected_off_topic = "off_topic" in topic_status and gate_status == "rejected"
+        if item.get("status") == "error" or (gate_status == "rejected" and not expected_off_topic):
             detail = item.get("error") or gate_status
             failures.append(
                 {
@@ -1674,26 +1662,14 @@ def validate_all_sources(
     }
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Test newspaper discovery, Trafilatura scraping & 2-stage verification."
-    )
-    parser.add_argument(
-        "--source-id",
-        default="guardian",
-        help="Source ID from data/sources/<source_id>.json (default: guardian)",
-    )
-    parser.add_argument(
+def _add_topic_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
         "--topic",
         default=None,
         help="Topic pack ID from data/topics/<topic_id>.json (default: ACTIVE_TOPIC / ukraine-war)",
     )
-    parser.add_argument(
-        "--live-feed",
-        action="store_true",
-        help="Fetch live RSS feed for --source-id, discover today's articles, and scrape quotes",
-    )
-    parser.add_argument(
+    group.add_argument(
         "--all-topics",
         action="store_true",
         help=(
@@ -1701,128 +1677,119 @@ def main(argv: list[str] | None = None) -> int:
             "to inspect arbitrary non-war articles"
         ),
     )
-    parser.add_argument(
-        "--feed-url",
-        default="",
-        help="Override default RSS/Sitemap feed URL for --live-feed",
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Test newspaper discovery, Trafilatura scraping & 2-stage verification."
     )
-    parser.add_argument(
-        "--limit",
-        type=int,
-        default=2,
-        help="Maximum number of live articles to scrape and verify from the feed (default: 2)",
+    subparsers = parser.add_subparsers(dest="command")
+
+    demo = subparsers.add_parser("demo", help="built-in end-to-end demo (the default)")
+    demo.add_argument("--source-id", default="guardian", help="Source ID (default: guardian)")
+    _add_topic_flags(demo)
+
+    validate_parser = subparsers.add_parser("validate", help="audit ingestion readiness")
+    source_group = validate_parser.add_mutually_exclusive_group(required=True)
+    source_group.add_argument("--source-id", metavar="ID", help="single source to audit")
+    source_group.add_argument(
+        "--all-sources", action="store_true", help="audit every registered source"
     )
-    parser.add_argument(
-        "--validate-source",
-        metavar="SOURCE_ID",
-        default="",
-        help="Run an end-to-end data ingestion health-check for a single source",
-    )
-    parser.add_argument(
-        "--validate-all-sources",
+    validate_parser.add_argument(
+        "--live-routes",
         action="store_true",
-        help="Run a registry, T0 gate, and fixture/live readiness audit across all 28 sources",
+        help=(
+            "Opt in to live route health checks; only approved sources are probed and "
+            "blocked sources are reported as blocked_not_probed"
+        ),
     )
-    parser.add_argument(
+    validate_parser.add_argument(
         "--source-topics-csv",
         type=Path,
         default=None,
         help="Override Settings.source_topics_csv for topic route validation",
     )
-    parser.add_argument(
+    validate_parser.add_argument(
         "--topic-rules",
         type=Path,
         default=None,
         help="Override Settings.topic_rules_path for topic gate validation",
     )
-    parser.add_argument(
-        "--live-routes",
-        action="store_true",
-        help=(
-            "Opt in to live route health checks during validation; only approved sources are "
-            "probed and blocked sources are reported as blocked_not_probed"
-        ),
-    )
-    parser.add_argument(
-        "--write-sample",
-        type=Path,
-        default=None,
-        help="Write a realistic sample newspaper HTML file (JSON-LD + EN/UK quotes) to this path",
-    )
-    parser.add_argument(
-        "--html-file",
-        type=Path,
-        default=None,
-        help="Optional path to a local HTML file to scrape and verify",
-    )
-    parser.add_argument(
-        "--rss-file",
-        type=Path,
-        default=None,
-        help="Optional path to a local RSS/Atom XML file to test feed discovery",
-    )
-    parser.add_argument(
-        "--sitemap-file",
-        type=Path,
-        default=None,
-        help="Optional path to a local Sitemap XML file to test sitemap discovery",
-    )
-    parser.add_argument(
-        "--live",
-        action="store_true",
-        help="Fetch a live URL over HTTP (enforces T0 gate + FetchPolicy 1 req/s rate limit)",
-    )
-    parser.add_argument(
-        "--url",
-        default="",
-        help="Article or feed URL when using --live (or override canonical_url for local HTML)",
-    )
+    validate_parser.add_argument("--topic", default=None, help="Topic pack ID")
+
+    feed = subparsers.add_parser("feed", help="fetch a live feed and scrape top articles")
+    feed.add_argument("--source-id", required=True, help="Source ID")
+    feed.add_argument("--feed-url", default="", help="Override the registered feed URL")
+    feed.add_argument("--limit", type=int, default=2, help="Maximum articles (default: 2)")
+    _add_topic_flags(feed)
+
+    html = subparsers.add_parser("html", help="scrape a local HTML file")
+    html.add_argument("--source-id", required=True, help="Source ID")
+    html.add_argument("--html-file", type=Path, required=True, help="Local HTML file to scrape")
+    html.add_argument("--url", default="", help="Override canonical_url for local HTML")
+    _add_topic_flags(html)
+
+    rss = subparsers.add_parser("rss", help="discover articles in a local RSS/Atom file")
+    rss.add_argument("--rss-file", type=Path, required=True, help="Local RSS/Atom XML file")
+    _add_topic_flags(rss)
+
+    sitemap = subparsers.add_parser("sitemap", help="discover articles in a local sitemap")
+    sitemap.add_argument("--sitemap-file", type=Path, required=True, help="Local Sitemap XML file")
+    _add_topic_flags(sitemap)
+
+    live = subparsers.add_parser("live", help="fetch and scrape one live article URL")
+    live.add_argument("--source-id", required=True, help="Source ID")
+    live.add_argument("--url", required=True, help="Absolute https article URL")
+    _add_topic_flags(live)
+
+    sample = subparsers.add_parser("sample", help="write a realistic sample HTML file")
+    sample.add_argument("--write-sample", type=Path, required=True, help="Destination path")
+    sample.add_argument("--source-id", default="guardian", help="Source ID for the next command")
+
     args = parser.parse_args(argv)
+    command = args.command or "demo"
+    topic_id = getattr(args, "topic", None)
+    all_topics = getattr(args, "all_topics", False)
     context = load_topic_configuration(
-        args.source_topics_csv, args.topic_rules, topic_id=args.topic
+        getattr(args, "source_topics_csv", None),
+        getattr(args, "topic_rules", None),
+        topic_id=topic_id,
     )
+    require_topic = not all_topics
 
-    if args.validate_all_sources:
-        report = validate_all_sources(context=context, live_routes=args.live_routes)
-        print(json.dumps(report, indent=2, ensure_ascii=True))
-        return 1 if report["failures"] else 0
-
-    if args.validate_source:
-        res = validate_single_source(
-            args.validate_source, context=context, live_routes=args.live_routes
-        )
+    if command == "validate":
+        if args.all_sources:
+            report = validate_all_sources(context=context, live_routes=args.live_routes)
+            print(json.dumps(report, indent=2, ensure_ascii=True))
+            return 1 if report["failures"] else 0
+        res = validate_single_source(args.source_id, context=context, live_routes=args.live_routes)
         print(json.dumps(res, indent=2, ensure_ascii=True))
         return 1 if res["failures"] else 0
 
-    if args.write_sample is not None:
+    if command == "sample":
         args.write_sample.parent.mkdir(parents=True, exist_ok=True)
         args.write_sample.write_text(DEMO_NEWSPAPER_HTML, encoding="utf-8")
-        if args.html_file is None:
-            print(
-                json.dumps(
-                    {
-                        "sample_written": str(args.write_sample),
-                        "next_command": (
-                            f".\\.venv\\Scripts\\python.exe scripts/diagnostics/test_scraper.py "
-                            f"--source-id {args.source_id} --html-file {args.write_sample}"
-                        ),
-                    },
-                    indent=2,
-                )
+        print(
+            json.dumps(
+                {
+                    "sample_written": str(args.write_sample),
+                    "next_command": (
+                        f".\\.venv\\Scripts\\python.exe scripts/diagnostics/test_scraper.py "
+                        f"html --source-id {args.source_id} --html-file {args.write_sample}"
+                    ),
+                },
+                indent=2,
             )
-            return 0
+        )
+        return 0
 
-    row = _load_source_row(args.source_id)
-
-    require_topic = not args.all_topics
-
-    if args.live_feed:
+    if command == "feed":
         feed_report = run_live_feed(
-            row,
+            _load_source_row(args.source_id),
             feed_url_override=args.feed_url,
             limit=args.limit,
             require_topic=require_topic,
-            topic_id=args.topic,
+            topic_id=topic_id,
         )
         print(json.dumps(feed_report, indent=2, ensure_ascii=True))
         if feed_report.get("t0_gate_permitted") is False or feed_report.get("status") in {
@@ -1840,13 +1807,13 @@ def main(argv: list[str] | None = None) -> int:
     window_start = date(2026, 11, 13)
     window_end = date(2026, 11, 19)
 
-    if args.rss_file:
+    if command == "rss":
         raw_xml = _read_required_file(args.rss_file, "--rss-file")
         items = parse_rss_feed(raw_xml, topic_pack=context.topic_pack, require_topic=require_topic)
         print(json.dumps({"mode": "rss_file", "discovered": items}, indent=2, ensure_ascii=True))
         return 0
 
-    if args.sitemap_file:
+    if command == "sitemap":
         raw_xml = _read_required_file(args.sitemap_file, "--sitemap-file")
         items = parse_sitemap_xml(
             raw_xml, topic_pack=context.topic_pack, require_topic=require_topic
@@ -1856,9 +1823,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.live:
-        if not args.url:
-            raise SystemExit("--live requires --url <https://...>")
+    if command == "live":
+        row = _load_source_row(args.source_id)
         try:
             raw_bytes, sha256 = asyncio.run(
                 fetch_bytes(
@@ -1897,11 +1863,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, ensure_ascii=True))
         return 0
 
-    if args.html_file:
+    if command == "html":
         raw_html = _read_required_file(args.html_file, "--html-file")
         report = inspect_html_pipeline(
             raw_html,
-            source_row=row,
+            source_row=_load_source_row(args.source_id),
             source_url=args.url or "https://example.invalid/local-html",
             window_start=date(2020, 1, 1),
             window_end=date(2030, 12, 31),
@@ -1912,6 +1878,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     # Default: Built-in end-to-end diagnostic demo (RSS + Sitemap + HTML + 2-Stage Verifier)
+    # No subparser ran, so demo falls back to the documented default source.
+    row = _load_source_row(getattr(args, "source_id", "guardian"))
     rss_found = parse_rss_feed(DEMO_RSS_XML, start=window_start, end=window_end)
     sitemap_found = parse_sitemap_xml(DEMO_SITEMAP_XML, start=window_start, end=window_end)
     scrape_report = inspect_html_pipeline(

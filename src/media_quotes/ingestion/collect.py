@@ -302,10 +302,20 @@ def _gate_article(
     return TopicGateOutcome(assessment=assess_topic(rule, article, judge=judge), route=route)
 
 
-def _topic_event_fields(outcome: TopicGateOutcome, row: SourceRegistryRow) -> dict[str, Any]:
+def _topic_event_fields(
+    outcome: TopicGateOutcome,
+    row: SourceRegistryRow,
+    *,
+    article_url: str = "",
+    article_name: str = "",
+    publication_date: str = "",
+) -> dict[str, Any]:
     assessment = outcome.assessment
     fields: dict[str, Any] = {
         "topic_status": assessment.status,
+        "article_url": article_url,
+        "article_name": article_name,
+        "publication_date": publication_date,
         "topic_rule_id": assessment.rule_id,
         "topic_rule_version": assessment.rule_version,
         "topic_score": assessment.score,
@@ -634,7 +644,13 @@ def _process_source(  # pragma: no cover
             else:
                 current_route = outcome.route
                 assessment = outcome.assessment
-                event_fields = _topic_event_fields(outcome, row)
+                event_fields = _topic_event_fields(
+                    outcome,
+                    row,
+                    article_url=canonical_url,
+                    article_name=article_ref_name,
+                    publication_date=str(metadata.get("publication_date") or ""),
+                )
                 events.append(
                     _event(
                         run_id=run_id,
@@ -782,6 +798,7 @@ def _process_source(  # pragma: no cover
                     "dom_path": candidate.dom_path,
                     "speaker": candidate.speaker,
                     "attribution_span": candidate.attribution_span,
+                    "quote_html": str(span.get("quote_html") or ""),
                     "content_hash": raw_hash,
                     "raw_blob_ref": ref,
                     "extracted_text": text,
@@ -834,6 +851,7 @@ def _process_source(  # pragma: no cover
                     quote_record(
                         quote_id=quote_id,
                         quote_text_original=candidate.quote_text,
+                        quote_html=str(offsets[quote_id].get("quote_html") or ""),
                         source_id=row.source_id,
                         source_name=row.source_name,
                         source_tier=row.tier,
@@ -849,6 +867,8 @@ def _process_source(  # pragma: no cover
                         publication_date=publication_date,
                         article_name=article_ref_name,
                         article_author=str(metadata.get("byline") or ""),
+                        speaker=candidate.speaker or "",
+                        speaker_resolved=bool(candidate.speaker),
                         article_url=canonical_url,
                         extraction_date=verified_at.isoformat(),
                         section_id=section_id,
@@ -886,6 +906,8 @@ def _process_source(  # pragma: no cover
                         step="verify",
                         status="verified",
                         quote_id=quote_id,
+                        speaker=candidate.speaker or "",
+                        speaker_resolved=bool(candidate.speaker),
                         fixture_replay=replay,
                         provenance=provenance,
                         discovery_route=route,
@@ -925,6 +947,11 @@ def _process_source(  # pragma: no cover
             gap.update({"provenance": provenance, "discovery_route": discovery_route})
         gaps.append(gap)
     coverage = {
+        "run_id": run_id,
+        "trace_id": run_id,
+        "step": "coverage",
+        "entity_type": "source",
+        "entity_id": row.source_id,
         "source_id": row.source_id,
         "expected_articles": len(article_refs),
         "discovered": len(article_refs),

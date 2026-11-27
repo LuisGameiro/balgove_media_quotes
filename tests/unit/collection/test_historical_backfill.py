@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ import media_quotes.ingestion.backfill as backfill
 from conftest import settings_for
 from media_quotes.adapters import BlobCache
 from media_quotes.config import Settings
-from media_quotes.exceptions import ConfigError
+from media_quotes.exceptions import BudgetExceededError, ConfigError
 from media_quotes.ingestion.archive import ArchiveDiscoveryResult, HistoricalArticle
 from media_quotes.ingestion.backfill import run_historical_backfill
 from media_quotes.ingestion.live import FetchedArticle
@@ -64,14 +65,20 @@ def _install(
     monkeypatch: pytest.MonkeyPatch,
     settings: Settings,
     *,
-    candidates: list[tuple[str, str]],
+    candidates: list[tuple[str, str, str]],
     statuses: list[str],
     fetch_errors: dict[str, str] | None = None,
     sources: list[SourceConfig] | None = None,
     failing_sources: frozenset[str] = frozenset(),
 ) -> dict[str, list[Any]]:
     """Wire mocked boundaries; return the recorded calls for each boundary."""
-    calls: dict[str, list[Any]] = {"discover": [], "fetch": [], "pipeline": [], "writes": []}
+    calls: dict[str, list[Any]] = {
+        "discover": [],
+        "fetch": [],
+        "fetch_items": [],
+        "pipeline": [],
+        "writes": [],
+    }
     fetch_errors = fetch_errors or {}
     configs = sources if sources is not None else [_config()]
     rows = [config.to_registry_row() for config in configs]
@@ -111,6 +118,7 @@ def _install(
         row_arg: Any, items: list[dict[str, str]], **kwargs: Any
     ) -> list[FetchedArticle]:
         calls["fetch"].append(kwargs)
+        calls["fetch_items"].append(items)
         cache = BlobCache(settings.blob_dir)
         results: list[FetchedArticle] = []
         for item in items:
@@ -176,6 +184,16 @@ def _manifest_path(settings: Settings, end: date) -> Path:
     return backfill._manifest_path(settings, START, end, TOPIC)
 
 
+def test_manifest_path_is_scoped_to_the_source_set(tmp_path: Path) -> None:
+    settings = _settings(tmp_path)
+    end = date(2026, 10, 2)
+    bbc = backfill._manifest_path(settings, START, end, TOPIC, {"bbc"})
+    guardian = backfill._manifest_path(settings, START, end, TOPIC, {"guardian"})
+    all_sources = backfill._manifest_path(settings, START, end, TOPIC)
+    assert bbc != guardian != all_sources
+    assert len({bbc.name, guardian.name, all_sources.name}) == 3
+
+
 def test_groups_refs_by_parsed_publication_date(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -196,7 +214,7 @@ def test_groups_refs_by_parsed_publication_date(
         assert call["provenance"] == "live_feed"
         assert call["pipeline"] == "mq-backfill-archive"
         assert call["topic_id"] == TOPIC
-        assert call["source_ids"] == {SOURCE_ID}
+        assert call["source_ids"] is None
     first_refs = calls["pipeline"][0]["prefetched_refs"][SOURCE_ID]
     second_refs = calls["pipeline"][1]["prefetched_refs"][SOURCE_ID]
     assert all(ref.startswith(f"fixture://{SOURCE_ID}/") for ref in first_refs + second_refs)
@@ -207,6 +225,7 @@ def test_groups_refs_by_parsed_publication_date(
     assert calls["fetch"][0]["provenance"] == "live_feed"
     assert calls["fetch"][0]["discovered_via"] == "archive"
     assert calls["fetch"][0]["extra_hosts"] == frozenset({"www.example.com"})
+    assert all(call["source_ids"] is None for call in calls["pipeline"])
     assert summary["discovered"] == 3
     assert summary["fetched"] == 3
     assert summary["statuses"] == {"succeeded": 2}
@@ -244,6 +263,29 @@ def test_out_of_window_undated_and_failed_articles_are_recorded_not_assigned(
     assert "fetch failed" in issues and "timeout" in issues
     manifest = json.loads(_manifest_path(settings, START).read_text(encoding="utf-8"))
     assert summary["issues"] == manifest["issues"]
+
+
+def test_verified_dates_and_archive_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings(tmp_path)
+    old = "https://www.example.com/old"
+    inside = "https://www.example.com/in"
+    BlobCache(settings.blob_dir).write_url_dates(SOURCE_ID, {old: "2026-09-30"})
+    candidates = [(old, "Old", "2026-09-30"), (inside, "In", "2026-10-01")]
+    calls = _install(monkeypatch, settings, candidates=candidates, statuses=["succeeded"])
+
+    summary = run_historical_backfill(settings, start=START, end=START, max_cost=10)
+
+    assert [item["url"] for item in calls["fetch_items"][0]] == [inside]
+    assert summary["fetched"] == 1
+    discover_policy = calls["discover"][0]["policy"]
+    assert discover_policy.requests_per_second == settings.archive_requests_per_second
+    fetch_call = calls["fetch"][0]
+    assert fetch_call["policy"].requests_per_second == settings.archive_requests_per_second
+    assert fetch_call["concurrency"] == settings.archive_fetch_concurrency
+    assert fetch_call["max_retries"] == 2
+    dates = BlobCache(settings.blob_dir).read_url_dates(SOURCE_ID)
+    assert dates[old] == "2026-09-30"
+    assert dates[inside] == "2026-10-01"
 
 
 def test_resume_skips_completed_days_without_network_calls(
@@ -435,11 +477,24 @@ def test_paid_modes_fail_closed(
         statuses=["succeeded"],
     )
 
-    with pytest.raises(ConfigError, match="paid historical inference"):
+    with pytest.raises(ConfigError, match="requires local inference by default"):
         run_historical_backfill(settings, start=START, end=START, max_cost=10)
 
     assert calls["discover"] == []
     assert calls["pipeline"] == []
+
+
+def test_allow_paid_requires_an_active_call_meter(tmp_path: Path) -> None:
+    from pydantic import SecretStr
+
+    settings = settings_for(
+        tmp_path,
+        llm_provider="openrouter",
+        llm_model_snapshot="openai/gpt-4o-mini-2024-07-18",
+        openrouter_api_key=SecretStr("placeholder"),
+    )
+    with pytest.raises(ConfigError, match="metered run"):
+        run_historical_backfill(settings, start=START, end=START, max_cost=10, allow_paid=True)
 
 
 @pytest.mark.parametrize("max_cost", [None, 0, -1])
@@ -495,6 +550,79 @@ def test_manifest_is_atomically_updated_after_each_day(
     assert not list(path.parent.glob(".*.tmp"))
 
 
+def test_budget_exceeded_persists_skipped_days(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    end = START + timedelta(days=2)
+    candidates = [
+        (f"https://www.example.com/{day}", f"Article {day}", f"2026-10-0{day}") for day in (1, 2, 3)
+    ]
+    _install(monkeypatch, settings, candidates=candidates, statuses=["succeeded"] * 3)
+    real_pipeline = backfill.run_daily_pipeline
+
+    def budget_limited(settings_arg: Any, **kwargs: Any) -> Any:
+        if kwargs["report_date"] == START + timedelta(days=1):
+            raise BudgetExceededError("budget exhausted")
+        return real_pipeline(settings_arg, **kwargs)
+
+    monkeypatch.setattr(backfill, "run_daily_pipeline", budget_limited)
+
+    summary = run_historical_backfill(settings, start=START, end=end, max_cost=10)
+
+    completed = json.loads(_manifest_path(settings, end).read_text(encoding="utf-8"))["completed"]
+    assert completed[START.isoformat()] == {
+        "status": "succeeded",
+        "quotes": 0,
+        "gaps": 0,
+        "run_id": f"run-{START.isoformat()}",
+    }
+    for day in (START + timedelta(days=1), end):
+        assert completed[day.isoformat()] == {
+            "status": "skipped",
+            "quotes": 0,
+            "gaps": 0,
+            "run_id": "",
+        }
+    assert summary["statuses"] == {"succeeded": 1, "skipped": 2}
+    assert any("budget exhausted" in issue for issue in summary["issues"])
+
+
+def test_concurrent_backfill_verified_dates_survive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import media_quotes.adapters.blob_cache as blob_cache_module
+
+    settings = _settings(tmp_path)
+    inside = "https://www.example.com/in"
+    other = "https://www.example.com/other"
+    _install(
+        monkeypatch,
+        settings,
+        candidates=[(inside, "In", "2026-10-01")],
+        statuses=["succeeded"],
+    )
+    real_read = blob_cache_module.BlobCache.read_url_dates
+    reads = 0
+
+    def read_with_competitor(cache: BlobCache, source_id: str) -> dict[str, str]:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            # Another backfill lands a verified date after our discovery read.
+            BlobCache(cache.root).write_url_dates(source_id, {other: "2026-09-30"})
+        return real_read(cache, source_id)
+
+    monkeypatch.setattr(blob_cache_module.BlobCache, "read_url_dates", read_with_competitor)
+
+    run_historical_backfill(settings, start=START, end=START, max_cost=10)
+
+    assert real_read(BlobCache(settings.blob_dir), SOURCE_ID) == {
+        inside: "2026-10-01",
+        other: "2026-09-30",
+    }
+
+
 def test_concurrent_writer_completed_days_survive_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -541,6 +669,46 @@ def test_concurrent_writer_completed_days_survive_save(
     assert saved["completed"][START.isoformat()]["status"] == "succeeded"
     assert saved["completed"][end.isoformat()]["status"] == "empty"
     assert not list(path.parent.glob("*.lock"))
+
+
+def test_concurrent_writer_issues_survive_and_dedupe_on_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    local_issue = "archive-news: fetch failed for https://www.example.com/in: timeout"
+    _install(
+        monkeypatch,
+        settings,
+        candidates=[("https://www.example.com/in", "In", "2026-10-01")],
+        statuses=["succeeded"],
+        fetch_errors={"https://www.example.com/in": "timeout"},
+    )
+    path = _manifest_path(settings, START)
+    real_load = backfill._load_manifest
+    real_atomic = backfill.atomic_write_text
+    injected = False
+
+    def load_with_competitor(p: Path) -> dict[str, Any]:
+        nonlocal injected
+        result = real_load(p)
+        if not injected:
+            injected = True
+            other = {
+                "issues": ["other-writer: disk issue", local_issue],
+                "completed": {},
+            }
+            real_atomic(p, json.dumps(other, ensure_ascii=False, sort_keys=True, indent=2) + "\n")
+        return result
+
+    monkeypatch.setattr(backfill, "_load_manifest", load_with_competitor)
+
+    summary = run_historical_backfill(settings, start=START, end=START, max_cost=10)
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "other-writer: disk issue" in saved["issues"]
+    assert saved["issues"].count(local_issue) == 1  # deduped, not duplicated
+    assert local_issue in saved["issues"]
+    assert summary["issues"] == saved["issues"]
 
 
 def test_competing_succeeded_day_is_not_downgraded_to_empty(
@@ -770,7 +938,7 @@ def test_resume_ignores_fetched_articles_for_completed_middle_day(
     )
 
 
-def test_archive_backfill_days_are_scoped_away_from_live_daily_output(
+def test_archive_backfill_days_are_canonical_without_a_source_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from media_quotes.cli.common import run_scope
@@ -795,10 +963,40 @@ def test_archive_backfill_days_are_scoped_away_from_live_daily_output(
         scope = run_scope(
             call["source_mode"], source_ids=call["source_ids"], provenance=call["provenance"]
         )
-        assert scope is not None and scope.startswith("archive-")
-        assert scope != run_scope("live")  # a complete live run stays canonical
+        assert scope is None  # unfiltered archive backfill writes canonical paths
         scopes.add(scope)
-    assert len(scopes) == 1  # same source filter yields a deterministic scope
+    assert scopes == {None}
+
+
+def test_cli_backfill_without_source_filter_stays_canonical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.cli import ops
+
+    settings = _settings(tmp_path)
+    monkeypatch.setattr(ops, "_load_registry", lambda _settings: [_config().to_registry_row()])
+    captured: dict[str, Any] = {}
+
+    def fake_backfill(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"manifest": "manifest.json", "gaps": 0}
+
+    monkeypatch.setattr(backfill, "run_historical_backfill", fake_backfill)
+
+    assert (
+        ops._do_backfill(
+            settings,
+            start=START,
+            end=START,
+            dry_run=False,
+            max_cost=10.0,
+            execute=True,
+            source_mode="live",
+            provenance="live_feed",
+        )
+        == 0
+    )
+    assert captured["source_ids"] is None
 
 
 def test_source_ids_filter_limits_discovery_to_requested_sources(
@@ -821,8 +1019,38 @@ def test_source_ids_filter_limits_discovery_to_requested_sources(
     assert len(calls["discover"]) == 1
     assert len(calls["fetch"]) == 1
     assert all(set(call["prefetched_refs"]) == {SOURCE_ID} for call in calls["pipeline"])
+    assert all(call["source_ids"] == {SOURCE_ID} for call in calls["pipeline"])
     assert summary["discovered"] == 1
     assert summary["fetched"] == 1
+
+
+def test_source_discovery_overlaps_across_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    first = _config()
+    second = _config().model_copy(update={"source_id": "other-news"})
+    calls = _install(
+        monkeypatch,
+        settings,
+        candidates=[],
+        statuses=["empty"],
+        sources=[first, second],
+    )
+    real_discover = backfill.discover_historical_articles
+    entered = {config.source_id: threading.Event() for config in (first, second)}
+
+    def overlapping_discover(row: Any, config: Any, **kwargs: Any) -> Any:
+        entered[row.source_id].set()
+        for event in entered.values():
+            assert event.wait(timeout=5), "source discovery did not overlap"
+        return real_discover(row, config, **kwargs)
+
+    monkeypatch.setattr(backfill, "discover_historical_articles", overlapping_discover)
+
+    run_historical_backfill(settings, start=START, end=START, max_cost=10)
+
+    assert len(calls["discover"]) == 2
 
 
 def test_one_article_parse_failure_does_not_skip_later_articles(

@@ -7,6 +7,7 @@ and supports direct execution by path as well as ``python -m scripts.test_scrape
 
 import sys
 from pathlib import Path
+from typing import Any
 
 if __package__:
     from .diagnostics import test_scraper as _impl
@@ -20,6 +21,12 @@ setattr(  # noqa: B010  # keep the old import path working
     "test_scraper",
     _impl,
 )
+
+
+def __getattr__(name: str) -> Any:
+    """Expose implementation attributes to static checkers as well as at runtime."""
+    return getattr(_impl, name)
+
 
 if __name__ == "__main__":
     raise SystemExit(_impl.main())

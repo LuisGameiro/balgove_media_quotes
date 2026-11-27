@@ -234,6 +234,28 @@ def test_disabled_source_is_unchanged(tmp_path: Path) -> None:
     assert report["rights_approved"] is False
 
 
+def test_approved_source_report_shows_registry_state(tmp_path: Path) -> None:
+    config = _config().model_copy(
+        update={
+            "rights_status": "license_held",
+            "access_mode": "licensed_database",
+            "license_reference": "LIC-TEST",
+            "discovery_method": "rss",
+            "enabled": True,
+        }
+    )
+    report = probe_source_live(
+        config, settings=_settings(tmp_path), topic_id=TOPIC, transport=_transport()
+    )
+
+    assert report["rights_approved"] is True
+    assert report["registry_enabled"] is True
+    assert report["registry_rights_status"] == "license_held"
+    assert report["probe_granted_rights"] is False
+    assert "already T0-approved" in report["notes"]
+    assert "still required" not in report["notes"]
+
+
 def test_offline_probe_keeps_behavior_without_dates() -> None:
     result: dict[str, Any] = probe_source_admission(HOME)
 

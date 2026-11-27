@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import socket
 from pathlib import Path
+from typing import cast
 
 import httpx
 import pytest
 from pydantic import ValidationError
 
 from media_quotes.exceptions import SourceNotPermitted
+from media_quotes.ingestion.backfill import _SharedTokenBucket
 from media_quotes.ingestion.fetch import (
     FetchPolicy,
     TokenBucket,
@@ -58,7 +60,7 @@ def test_policy_is_strict_and_generates_client_kwargs() -> None:
     assert kwargs["headers"]["User-Agent"].startswith("MediaQuotesBot/")
     assert kwargs["follow_redirects"] is False
     with pytest.raises(ValidationError):
-        FetchPolicy(timeout_seconds="10")
+        FetchPolicy(timeout_seconds=cast(float, "10"))
 
 
 def test_token_bucket_refills_and_limits() -> None:
@@ -361,6 +363,33 @@ def test_shared_bucket_waits_for_next_token() -> None:
             )
         )
     assert [content for content, _ in results] == [b"ok", b"ok"]
+
+
+def test_shared_bucket_serves_sixteen_concurrent_fetches_without_deadline() -> None:
+    """A full batch must wait as long as the bucket needs; no fixed 2s cutoff."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"ok")
+
+    transport = httpx.MockTransport(handler)
+    bucket = _SharedTokenBucket(5.0)
+
+    async def run() -> list[bytes]:
+        async def fetch(index: int) -> bytes:
+            content, _digest = await fetch_bytes(
+                f"https://example.invalid/{index}",
+                row=APPROVED,
+                policy=FetchPolicy(requests_per_second=5.0),
+                track_a_approved=True,
+                bucket=bucket,
+                transport=transport,
+                allowed_hosts=frozenset({"example.invalid"}),
+            )
+            return content
+
+        return await asyncio.gather(*(fetch(index) for index in range(16)))
+
+    assert asyncio.run(run()) == [b"ok"] * 16
 
 
 def test_fetch_refuses_oversized_and_relative_urls() -> None:

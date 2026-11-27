@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -25,7 +25,8 @@ def test_async_collector_can_be_awaited_from_running_loop(monkeypatch: pytest.Mo
 
     async def caller() -> _Result:
         # No asyncio.run here: this already runs inside an event loop.
-        return await live.collect_live_source_async()
+        # The real signature needs collection inputs, but the fake ignores them.
+        return await cast(Any, live.collect_live_source_async)()
 
     result = asyncio.run(caller())
     assert isinstance(result, _Result)

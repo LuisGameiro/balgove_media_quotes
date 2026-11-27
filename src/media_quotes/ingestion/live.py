@@ -8,6 +8,8 @@ callers decide what to do with the downloaded bytes.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
@@ -19,14 +21,27 @@ from defusedxml.ElementTree import ParseError
 from ..adapters import BlobCache, parse_rss_feed, parse_sitemap_xml
 from ..enums import AcquisitionProvenance
 from ..exceptions import SourceNotPermitted
-from .bing_news import discover_bing_news
-from .fetch import TokenBucket, allowed_hosts_for, fetch_bytes
+from .fetch import (
+    TokenBucket,
+    allowed_hosts_for,
+    assert_fetch_permitted,
+    fetch_bytes,
+)
 
 if TYPE_CHECKING:
     from ..registry import SourceRegistryRow
     from ..source_configs import SourceConfig
     from ..topics import TopicPack
     from .fetch import FetchPolicy
+
+
+def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    """Bounded backoff for 429/503; prefer the server's Retry-After when numeric."""
+    raw = response.headers.get("retry-after", "").strip()
+    try:
+        return min(5.0, max(0.0, float(raw)))
+    except ValueError:
+        return min(5.0, 0.5 * float(2**attempt))
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,14 +76,14 @@ async def fetch_feed_documents_async(
     policy: FetchPolicy,
     topic_pack: TopicPack | None,
     require_topic: bool,
-    limit: int,
+    limit: int | None = None,
     extra_hosts: frozenset[str] = frozenset(),
     cache: BlobCache | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     bucket: TokenBucket | None = None,
     redirect_hosts: frozenset[str] = frozenset(),
 ) -> tuple[list[dict[str, str]], list[FetchedArticle]]:
-    """Fetch a feed and the first N articles; return discovered entries and downloaded bytes."""
+    """Fetch a feed and its articles; ``limit`` is optional and only for diagnostics."""
     if not row.usable:
         raise SourceNotPermitted(f"source '{row.source_id}' is not permitted for live fetch")
     if row.access_mode not in {"public_rss_permitted", "official_api", "licensed_database"}:
@@ -120,7 +135,7 @@ async def fetch_feed_documents_async(
                 raise ValueError(f"invalid feed XML from {feed_url}: {exc}") from exc
 
             results: list[FetchedArticle] = []
-            target_items = items[:limit] if limit > 0 else []
+            target_items = items if limit is None else items[:limit]
             for item in target_items:
                 url = urljoin(feed_url, item["url"])
                 try:
@@ -182,15 +197,19 @@ async def fetch_url_documents_async(
     cache: BlobCache | None = None,
     extra_hosts: frozenset[str] = frozenset(),
     transport: httpx.AsyncBaseTransport | None = None,
-    provenance: AcquisitionProvenance = "live_bing",
-    discovered_via: str = "bing_news",
+    provenance: AcquisitionProvenance = "live_feed",
+    discovered_via: str = "official_feed",
     bucket: TokenBucket | None = None,
     redirect_hosts: frozenset[str] = frozenset(),
+    concurrency: int = 1,
+    max_retries: int = 0,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    page_fetcher: Callable[[str], bytes] | None = None,
 ) -> list[FetchedArticle]:
     """Fetch original publisher URLs through the rights gate, one error per article.
 
-    ``provenance``/``discovered_via`` label the acquisition path; archive discovery stamps
-    them as ``live_feed``/``archive`` while Bing fallback keeps the defaults.
+    ``concurrency`` and ``max_retries`` are opt-in so callers can keep sequential
+    behaviour. A shared token bucket enforces the rate for every worker.
     """
     if not row.usable:
         raise SourceNotPermitted(f"source '{row.source_id}' is not permitted for live fetch")
@@ -199,64 +218,80 @@ async def fetch_url_documents_async(
     async def run() -> list[FetchedArticle]:
         permitted_hosts = allowed_hosts_for(row) | extra_hosts
         track_a_approved = bool(row.usable and row.license_reference)
+        if page_fetcher is not None:
+            assert_fetch_permitted(row, track_a_approved=track_a_approved)
         effective_bucket = bucket or TokenBucket(policy.requests_per_second)
         client_kwargs = policy.client_kwargs()
         if transport is not None:
             client_kwargs["transport"] = transport
-        results: list[FetchedArticle] = []
-        async with httpx.AsyncClient(**client_kwargs) as client:
-            for item in items:
-                url = item.get("url", "")
-                try:
-                    raw, digest = await fetch_bytes(
-                        url,
-                        row=row,
-                        policy=policy,
-                        track_a_approved=track_a_approved,
-                        check_dns=True,
-                        bucket=effective_bucket,
-                        allowed_hosts=permitted_hosts,
-                        client=client,
-                        redirect_hosts=redirect_hosts,
-                    )
-                    stored_digest, blob_path = cache.store(row.source_id, raw)
-                    cache.store_meta(
-                        row.source_id,
-                        stored_digest,
-                        {
-                            "url": url,
-                            "title": item.get("title", ""),
-                            "published": item.get("published", ""),
-                            "source_id": row.source_id,
-                            "provenance": provenance,
-                            "discovered_via": discovered_via,
-                        },
-                    )
-                    results.append(
-                        FetchedArticle(
+        semaphore = asyncio.Semaphore(max(1, concurrency))
+
+        def failed(url: str, title: str, exc: Exception) -> FetchedArticle:
+            return FetchedArticle(
+                url=url,
+                title=title,
+                raw=b"",
+                sha256="",
+                blob_path="",
+                error=str(exc),
+                provenance=provenance,
+                discovered_via=discovered_via,
+            )
+
+        async def fetch_one(item: dict[str, str]) -> FetchedArticle:
+            url = item.get("url", "")
+            title = item.get("title", "")
+            async with semaphore:
+                for attempt in range(max_retries + 1):
+                    try:
+                        if page_fetcher is not None:
+                            raw = await asyncio.to_thread(page_fetcher, url)
+                            digest = hashlib.sha256(raw).hexdigest()
+                        else:
+                            raw, digest = await fetch_bytes(
+                                url,
+                                row=row,
+                                policy=policy,
+                                track_a_approved=track_a_approved,
+                                check_dns=True,
+                                bucket=effective_bucket,
+                                allowed_hosts=permitted_hosts,
+                                client=client,
+                                redirect_hosts=redirect_hosts,
+                            )
+                        stored_digest, blob_path = cache.store(row.source_id, raw)
+                        cache.store_meta(
+                            row.source_id,
+                            stored_digest,
+                            {
+                                "url": url,
+                                "title": title,
+                                "published": item.get("published", ""),
+                                "source_id": row.source_id,
+                                "provenance": provenance,
+                                "discovered_via": discovered_via,
+                            },
+                        )
+                        return FetchedArticle(
                             url=url,
-                            title=item.get("title", ""),
+                            title=title,
                             raw=raw,
                             sha256=digest,
                             blob_path=str(blob_path),
                             provenance=provenance,
                             discovered_via=discovered_via,
                         )
-                    )
-                except Exception as exc:  # one bad article must not abort the rest
-                    results.append(
-                        FetchedArticle(
-                            url=url,
-                            title=item.get("title", ""),
-                            raw=b"",
-                            sha256="",
-                            blob_path="",
-                            error=str(exc),
-                            provenance=provenance,
-                            discovered_via=discovered_via,
-                        )
-                    )
-        return results
+                    except httpx.HTTPStatusError as exc:
+                        if attempt < max_retries and exc.response.status_code in {429, 503}:
+                            await sleep(_retry_delay(exc.response, attempt))
+                            continue
+                        return failed(url, title, exc)
+                    except Exception as exc:  # one bad article must not abort the rest
+                        return failed(url, title, exc)
+            return failed(url, title, RuntimeError("unreachable"))
+
+        async with httpx.AsyncClient(**client_kwargs) as client:
+            return list(await asyncio.gather(*(fetch_one(item) for item in items)))
 
     return await run()
 
@@ -266,14 +301,14 @@ async def collect_live_source_async(
     *,
     feed_url: str,
     policy: FetchPolicy,
-    limit: int,
     topic_pack: TopicPack | None = None,
     cache: BlobCache | None = None,
     source_config: SourceConfig | None = None,
     extra_hosts: frozenset[str] = frozenset(),
     transport: httpx.AsyncBaseTransport | None = None,
+    limit: int | None = None,
 ) -> LiveSourceResult:
-    """Collect from the official feed, falling back to opt-in Bing discovery only on failure."""
+    """Collect every article from the official feed; no articles is a disclosed gap."""
     if not row.usable:
         raise SourceNotPermitted(f"source '{row.source_id}' is not permitted for live fetch")
     if row.access_mode not in {"public_rss_permitted", "official_api", "licensed_database"}:
@@ -305,7 +340,7 @@ async def collect_live_source_async(
             redirect_hosts=redirect_hosts,
         )
         errors.extend(article.error for article in articles if article.error)
-    except Exception as exc:  # a failed feed still qualifies for the configured fallback
+    except Exception as exc:  # a failed feed becomes a disclosed per-source gap
         discovered, articles, errors = [], [], [str(exc)]
 
     official_feed = LiveSourceResult(
@@ -315,70 +350,7 @@ async def collect_live_source_async(
         route="official_feed",
         errors=errors,
     )
-    if any(not article.error for article in articles):
-        return official_feed
-    if source_config is None or not source_config.bing_discovery_enabled:
-        return official_feed
-
-    domain = (urlparse(row.homepage_url).hostname or "").lower()
-    query = "Ukraine"
-    if topic_pack is not None:
-        keywords = topic_pack.all_quick_keywords()[:3]
-        if keywords:
-            query = " ".join(keywords)
-    bing_errors: list[str] = []
-    if not domain:
-        bing_errors.append(f"source '{row.source_id}' has no homepage domain for Bing discovery")
-        candidates: list[dict[str, str]] = []
-    else:
-        try:
-            candidates = await discover_bing_news(
-                domain, query=query, limit=limit, transport=transport, bucket=bucket
-            )
-        except Exception as exc:
-            bing_errors.append(f"Bing discovery failed: {exc}")
-            candidates = []
-
-    # Never auto-add a host learned from Bing: only explicitly configured hosts are eligible.
-    allowed = hosts | allowed_hosts_for(row)
-    kept: list[dict[str, str]] = []
-    for candidate in candidates:
-        host = (urlparse(candidate.get("url", "")).hostname or "").lower()
-        if host not in allowed:
-            bing_errors.append(
-                f"bing candidate host {host!r} is not configured for source '{row.source_id}'"
-            )
-            continue
-        kept.append(candidate)
-
-    if not kept:
-        return LiveSourceResult(
-            articles=articles,
-            discovered=discovered,
-            provenance="live_feed",
-            route="official_feed",
-            errors=errors + bing_errors,
-        )
-
-    bing_articles = await fetch_url_documents_async(
-        row,
-        kept,
-        policy=policy,
-        cache=cache,
-        extra_hosts=hosts,
-        transport=transport,
-        bucket=bucket,
-        redirect_hosts=redirect_hosts,
-    )
-    errors.extend(bing_errors)
-    errors.extend(article.error for article in bing_articles if article.error)
-    return LiveSourceResult(
-        articles=bing_articles,
-        discovered=kept,
-        provenance="live_bing",
-        route="bing_news",
-        errors=errors,
-    )
+    return official_feed
 
 
 def fetch_feed_documents(
