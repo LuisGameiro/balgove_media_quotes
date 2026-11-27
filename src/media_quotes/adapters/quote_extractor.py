@@ -17,6 +17,7 @@ __all__ = [
     "infer_section",
     "is_topic_relevant",
     "is_ukraine_war_relevant",
+    "valid_speaker_name",
 ]
 
 
@@ -44,20 +45,52 @@ _QUOTE_RE = re.compile(
 )
 
 _ATTRIBUTION_VERBS = (
-    r"said|says|added|told|stated|noted|warned|announced|stressed|explained|declared"
-    r"|according to|reported|заявив|заявила|сказав|сказала|зазначив|зазначила|повідомив|наголосив"
+    r"said|says|has said|have said|had said|told|tells|has told|saying"
+    r"|added|adds|claimed|claims|argued|argues|insisted|emphasised|emphasized"
+    r"|stated|notes|noted|warned|announced|stressed|explained|declared|reported|replied"
+    r"|according to|заявив|заявила|сказав|сказала|зазначив|зазначила|повідомив|наголосив"
 )
 _NAME_TOKEN = (
     r"[A-Z\u0410-\u042f\u0404\u0406\u0407\u0490]"  # noqa: S105 - name regex
     r"[A-Za-z\u0410-\u044f\u0404\u0454\u0406\u0456\u0407\u0457\u0490\u0491'-]+"
 )
 _SPEAKER_NAME = rf"({_NAME_TOKEN}(?:\s+{_NAME_TOKEN}){{0,3}})"
+_SPEAKER_ROLE_PREFIXES = (
+    "Republican Senator",
+    "Democratic Senator",
+    "Finnish Prime Minister",
+    "German Chancellor",
+    "Defence Minister",
+    "Defence Secretary",
+    "Energy Secretary",
+    "Foreign Minister",
+    "Kremlin spokesman",
+    "Prime Minister",
+    "Chancellor",
+    "Senator",
+    "Minister",
+    "President",
+    "Dame",
+)
+_ROLE_PREFIX_WORDS = frozenset(prefix.casefold() for prefix in _SPEAKER_ROLE_PREFIXES)
 
-# 1) Verb-first: "said Volodymyr Zelenskyy", "according to Denys Shmyhal", "— Spokesperson".
-_ATTRIBUTION_VERB_FIRST_RE = re.compile(rf"(?:{_ATTRIBUTION_VERBS}|—|-)\s+{_SPEAKER_NAME}")
+# 1) Verb-first: "said Volodymyr Zelenskyy", "according to Denys Shmyhal".
+# Bare dashes are deliberately excluded: page furniture such as "- Published" was being
+# captured as a speaker. Dashed role attributions are reported as unknowns instead.
+_ATTRIBUTION_VERB_FIRST_RE = re.compile(rf"(?:{_ATTRIBUTION_VERBS})\s+{_SPEAKER_NAME}")
 
 # 2) Speaker-first: "Volodymyr Zelenskyy said", "President Biden told", "Dmytro Kuleba stated"
 _ATTRIBUTION_SPEAKER_FIRST_RE = re.compile(rf"{_SPEAKER_NAME}\s+(?:{_ATTRIBUTION_VERBS})\b")
+
+# Explicit organisation attributions may contain lowercase descriptors, e.g.
+# "Finnish border officials said". Proper-noun organisations such as "Police" still
+# pass through valid_speaker_name's non-person veto.
+_ATTRIBUTION_ORG_RE = re.compile(
+    rf"({_NAME_TOKEN}(?:\s+[a-z][A-Za-z'-]+){{0,3}}\s+"
+    rf"(?:officials|authority|ministry|department|agency|force|forces|service|council|"
+    rf"court|company|group|union|party|commission|bank|office|police))\s+"
+    rf"(?:{_ATTRIBUTION_VERBS})\b"
+)
 
 # Fallback section keywords for default ukraine-war topic when no TopicPack is passed.
 _SECTION_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -235,6 +268,88 @@ def _match_quote_group(match: re.Match[str]) -> tuple[str, int, int]:
 
 _NON_PERSON_TOKENS = frozenset(
     {
+        # Pronouns and determiners are never speakers.
+        "he",
+        "she",
+        "it",
+        "they",
+        "we",
+        "you",
+        "i",
+        "him",
+        "her",
+        "them",
+        "us",
+        "his",
+        "hers",
+        "its",
+        "their",
+        "this",
+        "that",
+        "these",
+        "those",
+        # Page furniture mistaken for names near a quote.
+        "published",
+        "updated",
+        "posted",
+        "reading",
+        "advertisement",
+        "sponsored",
+        "caption",
+        "photo",
+        "image",
+        "video",
+        "newsletter",
+        "subscribe",
+        "live",
+        "analysis",
+        "opinion",
+        "editorial",
+        "report",
+        # Organisations, places and state actors are not the quoted individual.
+        "police",
+        "council",
+        "department",
+        "agency",
+        "company",
+        "companies",
+        "ltd",
+        "inc",
+        "corp",
+        "group",
+        "union",
+        "party",
+        "ministry",
+        "government",
+        "army",
+        "navy",
+        "force",
+        "forces",
+        "service",
+        "services",
+        "authority",
+        "commission",
+        "bank",
+        "court",
+        "office",
+        "russia",
+        "russian",
+        "ukraine",
+        "ukrainian",
+        "belarus",
+        "china",
+        "chinese",
+        "america",
+        "american",
+        "britain",
+        "british",
+        "nato",
+        "europe",
+        "european",
+        "world",
+        "reuters",
+        "bbc",
+        "guardian",
         "monday",
         "tuesday",
         "wednesday",
@@ -254,24 +369,134 @@ _NON_PERSON_TOKENS = frozenset(
         "october",
         "november",
         "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+    }
+)
+# Capitalised verbs/headline furniture must not be expanded into a personal name.
+_EXPANSION_STOPWORDS = _NON_PERSON_TOKENS | frozenset(
+    {
+        "said",
+        "says",
+        "saying",
+        "told",
+        "tells",
+        "added",
+        "adds",
+        "claimed",
+        "claims",
+        "argued",
+        "argues",
+        "insisted",
+        "insists",
+        "emphasised",
+        "emphasized",
+        "emphasises",
+        "emphasizes",
+        "stated",
+        "notes",
+        "noted",
+        "warned",
+        "warns",
+        "announced",
+        "stressed",
+        "explained",
+        "explains",
+        "declared",
+        "declares",
+        "reported",
+        "reports",
+        "replied",
+        "replies",
     }
 )
 
 
+def valid_speaker_name(name: str) -> bool:
+    """Reject pronouns, page furniture, organisations and acronym-only captures."""
+    cleaned = name.strip()
+    tokens = cleaned.casefold().split()
+    if not tokens or any(token in _NON_PERSON_TOKENS for token in tokens):
+        return False
+    if any(token.endswith("'s") for token in tokens):
+        return False
+    return not re.fullmatch(r"[A-Z]{2,}", cleaned)
+
+
+def normalise_speaker_name(name: str, article_text: str = "") -> str:
+    """Strip explicit roles and expand unambiguous short names from the article."""
+    cleaned = " ".join(name.split())
+    for prefix in _SPEAKER_ROLE_PREFIXES:
+        if cleaned.casefold().startswith(prefix.casefold() + " "):
+            cleaned = cleaned[len(prefix) :].strip()
+    tokens = cleaned.split()
+    if len(tokens) > 1 and any(token.islower() for token in tokens[1:]):
+        return cleaned  # explicit organisation attribution
+    if article_text and len(tokens) == 1 and tokens[0].casefold() not in _EXPANSION_STOPWORDS:
+        short_token = tokens[0]
+        short = re.escape(short_token)
+        first_name = re.search(rf"\b{short}\s+([A-Z][a-z]+(?:-[A-Z][a-z]+)?)\b", article_text)
+        if first_name and first_name.group(1).casefold() not in _EXPANSION_STOPWORDS:
+            cleaned = f"{short_token} {first_name.group(1)}"
+        else:
+            for match in re.finditer(
+                rf"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){{0,2}})\s+{short}\b", article_text
+            ):
+                candidate = match.group(1)
+                for prefix in _SPEAKER_ROLE_PREFIXES:
+                    if candidate.casefold().startswith(prefix.casefold() + " "):
+                        candidate = candidate[len(prefix) :].strip()
+                if (
+                    candidate
+                    and candidate.casefold() not in _ROLE_PREFIX_WORDS
+                    and candidate.casefold() != short_token.casefold()
+                    and not any(
+                        token.casefold() in _EXPANSION_STOPWORDS for token in candidate.split()
+                    )
+                ):
+                    cleaned = f"{candidate} {short_token}"
+                    break
+    if cleaned.casefold() in {
+        "volodymyr zelensky",
+        "volodymyr zelenskyy",
+        "volodymyr zelenskiy",
+    }:
+        return "Volodymyr Zelenskyy"
+    if cleaned.casefold() == "finland" and re.search(
+        r"\bFinnish defence ministry\b", article_text, re.I
+    ):
+        return "Finnish Defence Ministry"
+    return cleaned
+
+
 def _valid_speaker(match: re.Match[str]) -> bool:
-    return match.group(1).strip().casefold() not in _NON_PERSON_TOKENS
+    return valid_speaker_name(match.group(1))
 
 
 def _find_attribution(prefix: str, suffix: str) -> tuple[str | None, str]:
     """Search suffix then prefix for verb-first or speaker-first attribution."""
-    suffix_matches: list[re.Match[str]] = list(_ATTRIBUTION_VERB_FIRST_RE.finditer(suffix)) + list(
-        _ATTRIBUTION_SPEAKER_FIRST_RE.finditer(suffix)
+    suffix_matches: list[re.Match[str]] = (
+        list(_ATTRIBUTION_SPEAKER_FIRST_RE.finditer(suffix))
+        + list(_ATTRIBUTION_ORG_RE.finditer(suffix))
+        + list(_ATTRIBUTION_VERB_FIRST_RE.finditer(suffix))
     )
     for match in suffix_matches:
         if _valid_speaker(match):
             return match.group(1), match.group(0)
-    prefix_matches: list[re.Match[str]] = list(_ATTRIBUTION_VERB_FIRST_RE.finditer(prefix)) + list(
-        _ATTRIBUTION_SPEAKER_FIRST_RE.finditer(prefix)
+    prefix_matches: list[re.Match[str]] = (
+        list(_ATTRIBUTION_VERB_FIRST_RE.finditer(prefix))
+        + list(_ATTRIBUTION_SPEAKER_FIRST_RE.finditer(prefix))
+        + list(_ATTRIBUTION_ORG_RE.finditer(prefix))
     )
     valid_prefix = [match for match in prefix_matches if _valid_speaker(match)]
     if valid_prefix:
@@ -291,7 +516,8 @@ def _extract_quotes(
     enforce_topic = require_topic or require_ukraine_topic
     default_section = topic_pack.default_section if topic_pack is not None else "other"
     found: list[dict[str, Any]] = []
-    for index, match in enumerate(_QUOTE_RE.finditer(text), start=1):
+    matches = list(_QUOTE_RE.finditer(text))
+    for index, match in enumerate(matches, start=1):
         quote_text, q_start, q_end = _match_quote_group(match)
         if not normalise_text(quote_text):
             continue
@@ -302,9 +528,20 @@ def _extract_quotes(
             and not is_topic_relevant(quote_text, topic_pack=topic_pack)
         ):
             continue
-        suffix = text[match.end() : match.end() + 160]
-        prefix = text[max(0, match.start() - 160) : match.start()]
+        # Never let an attribution cross a neighbouring quote: a speaker cue for a
+        # previous (or following) quote must not be reused for this one.
+        clause_start = matches[index - 2].end() if index > 1 else 0
+        clause_end = matches[index].start() if index < len(matches) else len(text)
+        suffix = text[match.end() : min(clause_end, match.end() + 240)]
+        prefix = text[max(clause_start, match.start() - 240) : match.start()]
         speaker, attr_span = _find_attribution(prefix, suffix)
+        if not speaker and found:
+            between = text[int(found[-1]["char_end"]) : match.start()]
+            if re.search(
+                r"\b(?:and that|adding that|but said|and added)\b", between, re.I
+            ) and not re.search(r"[.!?]\s+[A-Z]", between):
+                speaker = str(found[-1].get("speaker") or "") or None
+                attr_span = str(found[-1].get("attribution_span") or "")
         found.append(
             {
                 "quote_text": quote_text,

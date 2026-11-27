@@ -9,10 +9,11 @@ from typing import Any
 
 import pytest
 
+from media_quotes.models import ExportQuoteRecord
 from media_quotes.processing.export import quote_record, safe_replace, write_jsonl
 
 
-def _record() -> object:
+def _record() -> ExportQuoteRecord:
     return quote_record(
         quote_id="Q-20261001-0001",
         quote_text_original="sample quote",

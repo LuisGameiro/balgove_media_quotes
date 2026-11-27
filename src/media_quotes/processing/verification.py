@@ -24,10 +24,6 @@ _JUNK_RE = re.compile(
     r"read more|page\s*\d+|photo:\s*|table\s*\d+)\b"
 )
 _JUNK_SYMBOLS = ("|", "©", "÷", "=====")
-_ATTRIBUTION_NEAR_RE = re.compile(
-    r"(?i)\b(said|says|added|told|according to|reported|spokesperson|minister|"
-    r"official|correspondent|envoy|analyst)\b"
-)
 _REQUIRED_CHECKS = (
     "span_match",
     "metadata_non_empty",
@@ -59,9 +55,9 @@ def verify_quote(
     # Never include the quote itself: a capitalized phrase inside it must not
     # satisfy the attribution check by matching its own words.
     context = (
-        article_text[max(0, start - 160) : start]
+        article_text[max(0, start - 240) : start]
         + " "
-        + article_text[end : min(len(article_text), end + 160)]
+        + article_text[end : min(len(article_text), end + 240)]
     )
 
     publication_date = _as_date(meta.get("publication_date"))
@@ -143,7 +139,12 @@ def _attribution_ok(
     attribution_span: str | None,
     quote: str,
 ) -> bool:
-    """Require a named speaker in the local context or an attribution cue near the span."""
+    """Require the named speaker (or byline) in the clause-local context of the span.
+
+    A cue plus any two capitalized words in the surrounding window is not an
+    attribution: it silently verified quotes whose speaker was never stated.
+    """
+    del context  # kept in the signature for callers; only near_text is searched
     if not normalise_text(quote):
         return False
     names = [name for name in (speaker, normalise_text(attribution_span or "")) if name]
@@ -151,22 +152,7 @@ def _attribution_ok(
         name and re.search(rf"\b{re.escape(name)}\b", near_text, re.IGNORECASE) for name in names
     ):
         return True
-    if author and re.search(rf"\b{re.escape(author)}\b", near_text, re.IGNORECASE):
-        return True
-    # A short local cue is acceptable only next to a name-like token; long context alone
-    # must not turn an unattributed quote into a verified one.
-    if not _ATTRIBUTION_NEAR_RE.search(near_text):
-        return False
-    # Only search context outside the quote itself to prevent self-matching
-    name_pat = (
-        r"\b[A-Z\u0410-\u042f\u0404\u0406\u0407\u0490\u00C0-\u00D6\u00D8-\u00DE]"
-        r"[a-zA-Z\u0410-\u044f\u0404\u0454\u0406\u0456\u0407\u0457\u0490\u0491"
-        r"\u00C0-\u024F'-]+\s+"
-        r"[A-Z\u0410-\u042f\u0404\u0406\u0407\u0490\u00C0-\u00D6\u00D8-\u00DE]"
-        r"[a-zA-Z\u0410-\u044f\u0404\u0454\u0406\u0456\u0407\u0457\u0490\u0491"
-        r"\u00C0-\u024F'-]+\b"
-    )
-    return bool(re.search(name_pat, near_text))
+    return bool(author and re.search(rf"\b{re.escape(author)}\b", near_text, re.IGNORECASE))
 
 
 def _junk_free(norm_quote: str) -> bool:

@@ -37,22 +37,6 @@ def assign_section(
     return record.section_id if record.section_id in valid else default_section
 
 
-def group_by_section(
-    records: Sequence[ExportQuoteRecord],
-    *,
-    topic_pack: TopicPack | None = None,
-) -> dict[str, list[ExportQuoteRecord]]:
-    section_names = allowed_sections(topic_pack=topic_pack)
-    default_section = topic_pack.default_section if topic_pack is not None else "other"
-    groups: dict[str, list[ExportQuoteRecord]] = {name: [] for name in section_names}
-    for record in records:
-        target = assign_section(record, allowed=section_names, default_section=default_section)
-        groups.setdefault(target, []).append(record)
-    for group in groups.values():
-        group.sort(key=lambda item: (item.publication_date, item.quote_id))
-    return groups
-
-
 def dedupe_quotes(
     records: Sequence[ExportQuoteRecord], *, window_days: int = 14
 ) -> list[ExportQuoteRecord]:

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import contextlib
+import html as html_lib
 import json
+import re
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from ..processing.extraction import ExtractionParams, RenderingFallback, extract_article, find_span
+from ..text_utils import strip_markdown_links
 from .quote_extractor import (
     _QUOTE_RE,
     _extract_quotes,
@@ -16,6 +19,7 @@ from .quote_extractor import (
     _match_quote_group,
     infer_section,
     is_topic_relevant,
+    normalise_speaker_name,
 )
 
 if TYPE_CHECKING:
@@ -23,6 +27,19 @@ if TYPE_CHECKING:
     from ..topics import TopicPack
 
 __all__ = ["extract_json_ld_metadata", "parse_newspaper_html"]
+
+# quote_html is built before the wider attribution and final normalisation; refresh only
+# the escaped attribute so the escaped quote body is never re-serialised.
+_DATA_SPEAKER_RE = re.compile(r'(<span\b[^>]*\bdata-speaker=")([^"]*)(")')
+# Internal provenance marker: an explicit DOM data-section must beat context inference.
+_EXPLICIT_SECTION_KEY = "_explicit_section"
+
+
+def _sync_quote_html_speaker(quote_html: str, speaker: str) -> str:
+    escaped = html_lib.escape(speaker, quote=True)
+    return _DATA_SPEAKER_RE.sub(
+        lambda match: f"{match.group(1)}{escaped}{match.group(3)}", quote_html, count=1
+    )
 
 
 class _QuoteBuffer:
@@ -117,6 +134,11 @@ class _FixtureHTMLParser(HTMLParser):
 
     def _finish_quote(self, buffer: _QuoteBuffer) -> None:  # pragma: no cover
         span_text = "".join(buffer.parts)
+        explicit = {_EXPLICIT_SECTION_KEY: True} if buffer.section_id.strip() else {}
+        quote_html = (
+            f'<span data-speaker="{html_lib.escape(buffer.speaker, quote=True)}">'
+            f"{html_lib.escape(span_text.strip())}</span>"
+        )
         found = False
         for match in _QUOTE_RE.finditer(span_text):
             found = True
@@ -134,8 +156,10 @@ class _FixtureHTMLParser(HTMLParser):
                     "speaker": speaker,
                     "role": buffer.role,
                     "attribution_span": attr_span or buffer.role,
+                    "quote_html": quote_html,
                     "section_id": buffer.section_id
                     or infer_section(quote_text, topic_pack=self.topic_pack),
+                    **explicit,
                 }
             )
         if not found and span_text.strip():
@@ -149,8 +173,10 @@ class _FixtureHTMLParser(HTMLParser):
                     "speaker": buffer.speaker,
                     "role": buffer.role,
                     "attribution_span": buffer.role,
+                    "quote_html": quote_html,
                     "section_id": buffer.section_id
                     or infer_section(quote_text, topic_pack=self.topic_pack),
+                    **explicit,
                 }
             )
 
@@ -342,6 +368,7 @@ def parse_newspaper_html(
     article_text = (
         extracted.text if extracted.text.strip() else str(dom_meta.get("article_text") or "")
     )
+    article_text = strip_markdown_links(article_text)
     raw_canonical = (
         ld_meta.get("canonical_url")
         or dom_meta.get("canonical_url")
@@ -425,6 +452,45 @@ def parse_newspaper_html(
                 require_topic=enforce_topic,
                 topic_pack=topic_pack,
             )
+
+    # A span-local prefix can miss an attribution in the surrounding paragraph. All spans
+    # here are realigned to article_text offsets, so retry with that wider context — but
+    # never cross a neighbouring quote, so one quote's speaker is not reused for another.
+    for index, span in enumerate(quote_spans):
+        start = int(span.get("char_start") or 0)
+        end = int(span.get("char_end") or 0)
+        prev_end = int(quote_spans[index - 1].get("char_end") or 0) if index > 0 else 0
+        next_start = (
+            int(quote_spans[index + 1].get("char_start") or len(article_text))
+            if index + 1 < len(quote_spans)
+            else len(article_text)
+        )
+        speaker, attr_span = _find_attribution(
+            article_text[max(prev_end, start - 240) : start],
+            article_text[end : min(next_start, end + 240)],
+        )
+        if speaker:
+            span["speaker"] = speaker
+            span["attribution_span"] = attr_span
+
+    default_section = topic_pack.default_section if topic_pack is not None else "other"
+    for span in quote_spans:
+        explicit_section = bool(span.pop(_EXPLICIT_SECTION_KEY, False))
+        start = int(span.get("char_start") or 0)
+        end = int(span.get("char_end") or start)
+        if topic_pack is not None and not explicit_section:
+            local_context = article_text[max(0, start - 240) : min(len(article_text), end + 240)]
+            inferred = topic_pack.infer_section_with_context(
+                str(span.get("quote_text") or ""), f"{title} {local_context}"
+            )
+            if inferred != default_section:
+                span["section_id"] = inferred
+        if span.get("speaker"):
+            final_speaker = normalise_speaker_name(str(span["speaker"]), article_text)
+            span["speaker"] = final_speaker
+            quote_html = span.get("quote_html")
+            if isinstance(quote_html, str) and quote_html:
+                span["quote_html"] = _sync_quote_html_speaker(quote_html, final_speaker)
 
     return {
         "canonical_url": canonical_url,

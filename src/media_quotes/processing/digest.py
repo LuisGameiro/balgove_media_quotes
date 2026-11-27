@@ -15,8 +15,10 @@ from typing import TYPE_CHECKING
 
 from ..ai.llm import InferenceProvider, LocalStandInProvider
 from ..config import DEFAULT_TOPIC_ID
+from ..exceptions import BudgetExceededError
 from ..models import ExportQuoteRecord
 from ..risk_controls import ObsolescenceFlag
+from ..text_utils import attribution_label
 
 if TYPE_CHECKING:
     from ..topics import TopicPack
@@ -137,25 +139,32 @@ def render_digest(
                 if record.article_author:
                     byline_clean = " ".join(record.article_author.split())
                     lines.append(f"  - Byline: {byline_clean}")
+                attribution = attribution_label(record.speaker, record.article_author)
+                if attribution:
+                    lines.append(f"  - Speaker: {attribution}")
                 badge = (review_badges or {}).get(record.quote_id, "")
                 if badge:
                     lines.append(f"  - Status: {badge} (provisional hold)")
         else:
             lines.append("_No verified quotes in this window._")
         lines.append("")
-        try:
-            inference = inference_provider.infer(
-                section_id=section_id,
-                section_name=section_name,
-                quote_texts=[item.quote_text_original for item in selected],
-            )
-        except Exception:
-            # A failed paid call is disclosed once; never retry or fall back to local text.
-            if inference_failures is not None:
-                inference_failures.append(section_id)
-            inference = _INFERENCE_FAILURE_MARKER
-        lines.append(inference)
-        lines.append("")
+        if selected:
+            # Empty sections have nothing to infer; never spend a provider call on them.
+            try:
+                inference = inference_provider.infer(
+                    section_id=section_id,
+                    section_name=section_name,
+                    quote_texts=[item.quote_text_original for item in selected],
+                )
+            except BudgetExceededError:  # a budget cap must reach the caller, not hide here
+                raise
+            except Exception:
+                # A failed paid call is disclosed once; never retry or fall back to local text.
+                if inference_failures is not None:
+                    inference_failures.append(section_id)
+                inference = _INFERENCE_FAILURE_MARKER
+            lines.append(inference)
+            lines.append("")
     return "\n".join(lines).strip() + "\n"
 
 

@@ -75,7 +75,7 @@ def test_content_hash_and_local_store_path(tmp_path: Path):
     )
     assert fixture_topic == tmp_path / "fixtures" / "ai-policy" / "quotes-2026-11-20.jsonl"
     live_topic = local_store_path(
-        tmp_path, date(2026, 11, 20), topic_id="ai-policy", provenance="live_bing"
+        tmp_path, date(2026, 11, 20), topic_id="ai-policy", provenance="live_feed"
     )
     assert live_topic == tmp_path / "ai-policy" / "quotes-2026-11-20.jsonl"
 

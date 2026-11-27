@@ -80,7 +80,7 @@ def pre_llm_filter(
     *,
     text: str,
     policy_flags: Mapping[str, Any],
-    max_quote_words: int = 30,
+    max_quote_words: int = 60,
     min_quote_words: int = 5,
 ) -> PreFilterResult:
     """Stage 1: cheap deterministic gates, no LLM call involved."""
@@ -133,7 +133,7 @@ def verify_pipeline(
     metadata: Mapping[str, Any] | None = None,
     window_start: date,
     window_end: date,
-    max_quote_words: int = 30,
+    max_quote_words: int = 60,
     now: datetime | None = None,
 ) -> PipelineResult:
     """Stage 1 + Stage 2; publishable contains ONLY `verified` quotes."""

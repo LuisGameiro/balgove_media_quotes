@@ -27,11 +27,17 @@ _SMART_MAP = str.maketrans(
 
 _WS = re.compile(r"\s+")
 _SAFE_ID = re.compile(r"[a-z0-9][a-z0-9_-]*")
+_MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 
 
 def word_count(text: str) -> int:
     """Count words on strict Unicode whitespace (DEC-10 licence limit)."""
     return len(text.split())
+
+
+def strip_markdown_links(text: str) -> str:
+    """Keep Markdown link labels while removing URLs from extracted article text."""
+    return _MARKDOWN_LINK.sub(r"\1", text)
 
 
 def local_xml_tag(tag: str) -> str:
@@ -49,6 +55,15 @@ def require_safe_id(value: str, name: str = "id") -> str:
 
 def normalise_text(value: str) -> str:
     return _WS.sub(" ", unicodedata.normalize("NFC", value).translate(_SMART_MAP)).strip()
+
+
+def attribution_label(speaker: str, byline: str) -> str:
+    """Show the named speaker, or a byline fallback labelled as not the speaker."""
+    name = normalise_text(speaker)
+    if name:
+        return name
+    author = normalise_text(byline)
+    return f"{author} (byline; speaker not verified)" if author else ""
 
 
 def exact_span_match(article_text: str, quote_text: str, char_start: int, char_end: int) -> bool:

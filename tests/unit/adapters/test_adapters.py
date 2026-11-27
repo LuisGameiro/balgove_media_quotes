@@ -20,6 +20,7 @@ from media_quotes.ai.llm_live import (
 )
 from media_quotes.enums import DISCOVERY_METHODS
 from media_quotes.registry import load_sources_csv
+from media_quotes.text_utils import normalise_text
 
 SOURCES_CSV = Path(__file__).resolve().parents[3] / "data" / "sources.csv"
 ROWS = {row.source_id: row for row in load_sources_csv(SOURCES_CSV)}
@@ -93,7 +94,9 @@ def test_rendered_fallback_is_rights_gated_and_opt_in(monkeypatch: Any) -> None:
     )
     assert seen["fallback"] is None
 
-    base.SourceAdapter(ROWS["guardian"], extraction_fallback="rendered")._parse(
+    base.SourceAdapter(
+        ROWS["guardian"].model_copy(update={"enabled": True}), extraction_fallback="rendered"
+    )._parse(
         html,
         use_trafilatura=True,
         source_url="https://example.invalid/a",
@@ -101,7 +104,9 @@ def test_rendered_fallback_is_rights_gated_and_opt_in(monkeypatch: Any) -> None:
     )
     assert seen["fallback"] is None
 
-    base.SourceAdapter(ROWS["guardian"], extraction_fallback="rendered")._parse(
+    base.SourceAdapter(
+        ROWS["guardian"].model_copy(update={"enabled": True}), extraction_fallback="rendered"
+    )._parse(
         html, use_trafilatura=True, source_url="https://example.invalid/a", extractor_hints=hints
     )
     assert seen["fallback"] is not None
@@ -176,6 +181,177 @@ def test_fixture_parser_ignores_script_and_style_bodies() -> None:
     assert "Every synthetic JSON quote must stay out of the published digest." in str(
         meta["quote_spans"][0]["quote_text"]
     )
+
+
+def test_wider_retry_does_not_borrow_a_neighbouring_quotes_speaker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from media_quotes.adapters import html_extractor as hx
+
+    first = "First quote text about the war."
+    second = "Second quote text about the war."
+    text = (
+        "John Doe said the following statement about roads. "
+        f"“{first}” “{second}” More detail follows."
+    )
+    extracted = SimpleNamespace(
+        text=text,
+        metadata={},
+        quality_ok=True,
+        quality_reasons=[],
+        used_fallback=False,
+        extractor_version="test-v1",
+    )
+
+    class FakeParser:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def feed(self, _raw: str) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def metadata(self) -> dict[str, Any]:
+            return {
+                "title": "Test headline",
+                "byline": "",
+                "quote_spans": [
+                    {"quote_text": first, "speaker": ""},
+                    {"quote_text": second, "speaker": ""},
+                ],
+            }
+
+    monkeypatch.setattr(hx, "_FixtureHTMLParser", FakeParser)
+    monkeypatch.setattr(hx, "extract_article", lambda *_a, **_k: extracted)
+
+    result = hx.parse_newspaper_html("<html><body><p>article</p></body></html>")
+    spans = result["quote_spans"]
+    assert len(spans) == 2
+    # The first span gets its speaker from the wider paragraph context.
+    assert normalise_text(str(spans[0]["speaker"])).casefold() == "john doe"
+    # The second span must not inherit that cue across the neighbouring quote.
+    assert not str(spans[1]["speaker"])
+
+
+def _parse_with_spans(
+    monkeypatch: pytest.MonkeyPatch, spans: list[dict[str, Any]], text: str
+) -> list[dict[str, Any]]:
+    from types import SimpleNamespace
+
+    from media_quotes.adapters import html_extractor as hx
+
+    extracted = SimpleNamespace(
+        text=text,
+        metadata={},
+        quality_ok=True,
+        quality_reasons=[],
+        used_fallback=False,
+        extractor_version="test-v1",
+    )
+
+    class FakeParser:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def feed(self, _raw: str) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+        def metadata(self) -> dict[str, Any]:
+            return {"title": "Test headline", "byline": "", "quote_spans": spans}
+
+    monkeypatch.setattr(hx, "_FixtureHTMLParser", FakeParser)
+    monkeypatch.setattr(hx, "extract_article", lambda *_a, **_k: extracted)
+    return list(hx.parse_newspaper_html("<html><body><p>article</p></body></html>")["quote_spans"])
+
+
+def test_quote_html_data_speaker_follows_final_normalisation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = "First quote text about the war."
+    second = "Second quote text about the war."
+    text = (
+        "Volodymyr Zelenskyy told reporters the situation was clear. "
+        f"“{first}” “{second}” More detail follows."
+    )
+    stale_html = '<span data-speaker="Zelenskyy">“The quote &amp; the rest”</span>'
+    spans = _parse_with_spans(
+        monkeypatch,
+        [
+            {"quote_text": first, "speaker": "Zelenskyy", "quote_html": stale_html},
+            {"quote_text": second, "speaker": "John Doe"},
+        ],
+        text,
+    )
+    assert spans[0]["speaker"] == "Volodymyr Zelenskyy"
+    assert (
+        spans[0]["quote_html"]
+        == '<span data-speaker="Volodymyr Zelenskyy">“The quote &amp; the rest”</span>'
+    )
+    # Text-only spans never had quote_html and must not gain one.
+    assert "quote_html" not in spans[1]
+
+
+def test_quote_html_speaker_attribute_escapes_final_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from media_quotes.adapters import html_extractor as hx
+
+    quote = "A quote long enough to be considered real."
+    monkeypatch.setattr(hx, "normalise_speaker_name", lambda *_a, **_k: 'A "B" & <C>')
+    spans = _parse_with_spans(
+        monkeypatch,
+        [
+            {
+                "quote_text": quote,
+                "speaker": "Old Name",
+                "quote_html": '<span data-speaker="Old Name">“Safe &amp; escaped”</span>',
+            }
+        ],
+        f"Someone said “{quote}” today.",
+    )
+    assert spans[0]["speaker"] == 'A "B" & <C>'
+    assert (
+        spans[0]["quote_html"]
+        == '<span data-speaker="A &quot;B&quot; &amp; &lt;C&gt;">“Safe &amp; escaped”</span>'
+    )
+
+
+def test_explicit_dom_section_beats_context_inference(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A DOM data-section is authoritative even when the body screams another section."""
+    from types import SimpleNamespace
+
+    from media_quotes.adapters import html_extractor as hx
+    from media_quotes.topics import load_topic_pack
+
+    quote = "Air defence systems will arrive before winter."
+    raw_html = (
+        "<html><head><title>Front line update</title></head><body><article>"
+        "<p>Missile strikes and shelling on the front line continue. "
+        f'<span class="quote" data-section="international_support">“{quote}”</span>'
+        "</p></article></body></html>"
+    )
+    extracted = SimpleNamespace(
+        text=f"Front line shelling continues. “{quote}” Fighting goes on.",
+        metadata={},
+        quality_ok=True,
+        quality_reasons=[],
+        used_fallback=False,
+        extractor_version="test-v1",
+    )
+    monkeypatch.setattr(hx, "extract_article", lambda *_a, **_k: extracted)
+    result = hx.parse_newspaper_html(raw_html, topic_pack=load_topic_pack("ukraine-war"))
+
+    spans = result["quote_spans"]
+    assert len(spans) == 1
+    assert spans[0]["section_id"] == "international_support"
+    assert hx._EXPLICIT_SECTION_KEY not in spans[0]
 
 
 def test_fixture_source_list_refs_and_read(tmp_path: Path) -> None:

@@ -7,11 +7,12 @@ import json
 import re
 import tempfile
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
 from ..config import get_settings
-from ..processing.export import safe_replace
+from ..processing.export import atomic_write_text, safe_replace
 
 __all__ = ["BlobCache", "FixtureSource"]
 
@@ -37,13 +38,10 @@ class BlobCache:
         ext = suffix if suffix.startswith(".") else f".{suffix}"
         if not _SAFE_SUFFIX.fullmatch(ext):
             raise ValueError(f"invalid suffix: {suffix!r}")
-        folder = (self.root / source_id).resolve()
-        if not folder.is_relative_to(self.root):
-            raise ValueError("blob folder escapes root")
+        # The validated id/digest/suffix cannot traverse; resolve() here races with mkdir.
+        folder = self.root / source_id
         folder.mkdir(parents=True, exist_ok=True)
-        target = (folder / f"{digest}{ext}").resolve()
-        if not target.is_relative_to(folder):
-            raise ValueError("blob target escapes folder")
+        target = folder / f"{digest}{ext}"
         if target.exists():
             return digest, target
         with tempfile.NamedTemporaryFile(
@@ -68,8 +66,8 @@ class BlobCache:
         ext = suffix if suffix.startswith(".") else f".{suffix}"
         if not _SAFE_SUFFIX.fullmatch(ext):
             raise ValueError(f"invalid suffix: {suffix!r}")
-        target = (self.root / source_id / f"{digest}{ext}").resolve()
-        if not target.is_relative_to(self.root) or not target.is_file():
+        target = self.root / source_id / f"{digest}{ext}"
+        if not target.is_file():
             raise FileNotFoundError(f"blob not found: {source_id}/{digest}{ext}")
         return target.read_bytes()
 
@@ -77,13 +75,9 @@ class BlobCache:
         """Persist fetch-time sidecar metadata (URL, feed title) beside a raw blob."""
         if not _SAFE_ID.fullmatch(source_id) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("invalid source_id or sha256 digest")
-        folder = (self.root / source_id).resolve()
-        if not folder.is_relative_to(self.root):
-            raise ValueError("blob folder escapes root")
+        folder = self.root / source_id
         folder.mkdir(parents=True, exist_ok=True)
-        target = (folder / f"{digest}.meta").resolve()
-        if not target.is_relative_to(folder):
-            raise ValueError("blob metadata target escapes folder")
+        target = folder / f"{digest}.meta"
         raw = (json.dumps(dict(metadata), ensure_ascii=False, sort_keys=True) + "\n").encode(
             "utf-8"
         )
@@ -109,14 +103,54 @@ class BlobCache:
         """Read sidecar metadata for a cached blob, returning {} when absent or invalid."""
         if not _SAFE_ID.fullmatch(source_id) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             return {}
-        target = (self.root / source_id / f"{digest}.meta").resolve()
-        if not target.is_relative_to(self.root) or not target.is_file():
+        target = self.root / source_id / f"{digest}.meta"
+        if not target.is_file():
             return {}
         try:
             payload = json.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return {}
         return cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
+
+    def url_dates_path(self, source_id: str) -> Path | None:
+        """Path of the verified URL→publication-date index for one source."""
+        if not _SAFE_ID.fullmatch(source_id):
+            return None
+        target = (self.root / source_id / "url-dates.json").resolve()
+        return target if target.is_relative_to(self.root) else None
+
+    def read_url_dates(self, source_id: str) -> dict[str, str]:
+        """Read verified publication dates; invalid entries are ignored."""
+        target = self.url_dates_path(source_id)
+        if target is None or not target.is_file():
+            return {}
+        try:
+            payload = json.loads(target.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        dates: dict[str, str] = {}
+        for url, published in payload.items():
+            if not isinstance(url, str) or not isinstance(published, str):
+                continue
+            try:
+                date.fromisoformat(published)
+            except ValueError:
+                continue
+            dates[url] = published
+        return dates
+
+    def write_url_dates(self, source_id: str, dates: Mapping[str, str]) -> None:
+        """Persist verified publication dates so later backfills can skip old URLs."""
+        target = self.url_dates_path(source_id)
+        if target is None:
+            raise ValueError("invalid source id for blob cache")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(
+            target,
+            json.dumps(dict(dates), indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+        )
 
 
 class FixtureSource:

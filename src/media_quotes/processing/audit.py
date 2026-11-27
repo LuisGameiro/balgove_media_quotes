@@ -34,7 +34,9 @@ def _audit_report(  # pragma: no cover
     provenance: AcquisitionProvenance = "fixture",
     source_mode: str = "fixtures",
     scope: str | None = None,
+    should_persist: bool | None = None,
 ) -> dict[str, Any]:
+    persist = settings.persist_to_postgres if should_persist is None else should_persist
     window_start, window_end = window(report_date, settings)
     try:
         registry_rows = _common._load_registry(settings)
@@ -56,11 +58,11 @@ def _audit_report(  # pragma: no cover
         ),
         "trace_complete": all(bool(event.get("trace_id")) for event in events),
         "license_reference_logged": all("license_reference" in event for event in events),
-        "no_database_writes": not settings.persist_to_postgres,
+        "no_database_writes": not persist,
         "no_llm_api_calls": settings.llm_provider.strip().lower() == "local",
     }
     informational = {"coverage_gaps_disclosed"}
-    if settings.persist_to_postgres:
+    if persist:
         informational.add("no_database_writes")
     if settings.llm_provider.strip().lower() == "openrouter":
         informational.add("no_llm_api_calls")
@@ -78,9 +80,9 @@ def _audit_report(  # pragma: no cover
             "live collection"
             if provenance != "fixture"
             else "live Postgres + OpenRouter"
-            if settings.persist_to_postgres and settings.llm_provider == "openrouter"
+            if persist and settings.llm_provider == "openrouter"
             else "Postgres persistent"
-            if settings.persist_to_postgres
+            if persist
             else "blocked/degraded (synthetic fixture replay)"
         ),
         "verified_quotes": len(records),

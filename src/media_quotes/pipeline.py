@@ -24,12 +24,13 @@ from .ai.translation import translate_quote as _translate_quote_impl
 from .config import DEFAULT_TOPIC_ID, Settings
 from .db.resources import SessionContextFactory
 from .enums import AcquisitionProvenance
-from .exceptions import ConfigError
+from .exceptions import BudgetExceededError, ConfigError
 from .governance.relevance import evaluate_topic as _evaluate_topic_impl
 from .governance.relevance import load_topic_rules as _load_topic_rules_impl
 from .models import ExportQuoteRecord
 from .risk_controls.models import ObsolescenceFlag
 from .source_topics import load_source_topic_routes as _load_source_topic_routes_impl
+from .text_utils import require_safe_id
 
 _LIVE_NOTICE = (
     "LIVE COLLECTION: quotes below were acquired from rights-cleared publisher feeds. "
@@ -503,6 +504,7 @@ def _persist_result(
 ) -> dict[str, Any]:
     from .db.repository import (
         append_audit_events,
+        delete_audit_events_for_run,
         finish_pipeline_run,
         persist_articles_and_quotes,
         persist_digest_manifest,
@@ -547,6 +549,7 @@ def _persist_result(
                     commit=False,
                 )
             flags_n = persist_obsolescence_flags(session, list(result.review_flags), commit=False)
+            delete_audit_events_for_run(session, result.run_id, commit=False)
             append_audit_events(session, list(result.events) + list(result.coverage), commit=False)
             finish_pipeline_run(
                 session,
@@ -600,6 +603,8 @@ def run_daily_pipeline(
     source_ids: set[str] | None = None,
 ) -> DailyPipelineResult:
     """Run one report date through the shared T0-gated offline pipeline."""
+    if run_id is not None:
+        require_safe_id(run_id, "run_id")
     if source_ids is not None and not source_ids:
         raise ConfigError("source_ids cannot be empty; pass None to select all sources")
     if source_mode in {"live", "blobs", "archive"} and provenance == "fixture":
@@ -665,7 +670,7 @@ def run_daily_pipeline(
         if only_provenance != "fixture":
             provenance = cast(AcquisitionProvenance, only_provenance)
 
-    # Collection may settle the run-level provenance (e.g. all live_bing records). Only
+    # Collection may settle the run-level provenance (e.g. all live_feed records). Only
     # then can the scope and default run ID be final; events carry the provisional ID.
     scope = run_scope(source_mode, tier=tier, source_ids=source_ids, provenance=provenance)
     actual_run_id = run_id or _run_id(
@@ -677,9 +682,13 @@ def run_daily_pipeline(
         scope=scope,
     )
     if actual_run_id != provisional_run_id:
-        for event in events:
+        # Coverage rows are appended as audit events too, so they must carry the settled
+        # ids as well; article-level trace ids are left untouched.
+        for event in (*events, *coverage):
             if event.get("run_id") == provisional_run_id:
                 event["run_id"] = actual_run_id
+            if event.get("trace_id") == provisional_run_id:
+                event["trace_id"] = actual_run_id
 
     publishable_records = [record for record in records if record.topic_status == "accepted"]
     rejected += len(records) - len(publishable_records)
@@ -726,7 +735,6 @@ def run_daily_pipeline(
         provenance=provenance,
         scope=scope,
     )
-    write_jsonl(kept, store_path)
 
     now = datetime.combine(report_date, time(12, 0), tzinfo=UTC)
     review_flags = _load_review_flags(settings, provenance)
@@ -778,6 +786,8 @@ def run_daily_pipeline(
             review_flags = _merged
             if _merged != _current_flags:
                 _write_json(_queue_path, {"flags": [f.model_dump(mode="json") for f in _merged]})
+    except BudgetExceededError:
+        raise
     except Exception as exc:
         events.append(
             _event(
@@ -848,6 +858,9 @@ def run_daily_pipeline(
         ),
     )
 
+    should_persist = (
+        settings.persist_to_postgres if persist_to_postgres is None else persist_to_postgres
+    )
     report = _audit_report(
         settings,
         report_date=report_date,
@@ -862,6 +875,7 @@ def run_daily_pipeline(
         provenance=provenance,
         source_mode=source_mode,
         scope=scope,
+        should_persist=should_persist,
     )
     if failed_live:
         report["artifacts"]["digest"] = ""
@@ -869,6 +883,7 @@ def run_daily_pipeline(
         settings, report, provenance=provenance, scope=scope
     )
     _write_json(audit_json_path.parent / f"{actual_run_id}.json", report)
+    write_jsonl(kept, store_path)
 
     gates_pass = bool(report["checks"].get("gates_pass", False))
     status = "failed" if failed_live or not gates_pass else "partial" if gaps else "succeeded"
@@ -896,9 +911,6 @@ def run_daily_pipeline(
         checks=dict(report["checks"]),
     )
 
-    should_persist = (
-        settings.persist_to_postgres if persist_to_postgres is None else persist_to_postgres
-    )
     if should_persist:
         result.persistence.update(
             _persist_result(result, settings, pipeline=pipeline, session_context=session_context)

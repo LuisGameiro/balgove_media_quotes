@@ -63,6 +63,14 @@ def test_stage1_drops_mismatch_short_and_overlimit() -> None:
     assert result.rejected.get("over_word_limit", 0) == 0  # invalid span dropped first
 
 
+def test_stage1_default_limit_allows_sixty_words() -> None:
+    quote = " ".join(["word"] * 40)
+    result = pre_llm_filter([candidate(quote, 0)], text=quote, policy_flags=FLAGS)
+
+    assert len(result.kept) == 1
+    assert result.rejected.get("over_word_limit", 0) == 0
+
+
 def test_stage1_requires_first_hand() -> None:
     no_flags = dict(FLAGS) | {"original_reporting_flag": "relayed wire copy"}
     result = pre_llm_filter(real_candidates(), text=TEXT, policy_flags=no_flags)
@@ -125,6 +133,34 @@ def test_junk_free_and_attribution_helpers() -> None:
         attribution_span="",
         quote="negotiations would proceed",
     )
+
+
+def test_verify_quote_attribution_window_covers_full_attribution() -> None:
+    quote = "Vladimir Putin and Xi Jinping are not our friends"
+    attribution = "Republican Senator John Curtis said in an emailed statement to the BBC. "
+    filler = "x" * (171 - len(attribution))
+    text = attribution + filler + quote
+    start = len(text) - len(quote)
+    cand = QuoteCandidate(
+        quote_text=quote,
+        article_id=uuid5(NAMESPACE_URL, FIXTURE),
+        char_start=start,
+        char_end=len(text),
+        speaker="Republican Senator John Curtis",
+        attribution_span=attribution.strip(),
+    )
+
+    result = verify_quote(
+        cand,
+        article_text=text,
+        source_row=ROW,
+        policy_flags=FLAGS,
+        metadata=META,
+        window_start=date(2026, 11, 1),
+        window_end=date(2026, 11, 30),
+    )
+
+    assert result.checks["attribution_present"] is True
 
 
 def test_verify_quote_rejection_and_unverified() -> None:
