@@ -285,32 +285,6 @@ def test_bound_judge_call_uses_the_fallback_when_binding_succeeds(
     assert kwargs == {"task": "check", "payload": {"a": 1}}
 
 
-@pytest.mark.parametrize(
-    ("method", "expected_kind"),
-    [
-        (_task_payload, "task_payload"),
-        (_task_only, "task_only"),
-        (_task_kwargs, "task_kwargs"),
-        (_only_kwargs, "kwargs"),
-        (_positional, "positional"),
-    ],
-)
-def test_call_judge_method_adapts_provider_signatures(method: Any, expected_kind: str) -> None:
-    assert pipeline._call_judge_method(method, task="check", payload={"a": 1})[0] == expected_kind
-
-
-def test_call_judge_method_handles_missing_signature() -> None:
-    assert pipeline._call_judge_method(_NoSignature(), task="check", payload={"a": 1}) == {
-        "task": "check",
-        "payload": {"a": 1},
-    }
-
-
-def test_call_judge_method_falls_through_when_no_shape_matches() -> None:
-    with pytest.raises(TypeError):
-        pipeline._call_judge_method(_keyword_only, task="check", payload={"a": 1})
-
-
 def test_ask_judge_uses_the_fallback_binding_shape() -> None:
     assert pipeline.ask_judge(_NoSignature(), task="check", payload={"a": 1}) == {
         "task": "check",

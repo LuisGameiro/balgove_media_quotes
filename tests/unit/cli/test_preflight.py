@@ -102,6 +102,8 @@ def test_docker_and_llm_live_probes(
 ) -> None:
     monkeypatch.setattr(preflight.shutil, "which", lambda _name: "/usr/bin/docker")
     monkeypatch.setattr(preflight, "_installed", lambda _module: True)
+    # This test covers Docker/LLM probes; do not touch a real Postgres instance.
+    monkeypatch.setattr(preflight, "_check_postgres", lambda *_a, **_k: ("ok", "probe stubbed"))
 
     def fake_run(args: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if args[1:3] == ["compose", "config"]:

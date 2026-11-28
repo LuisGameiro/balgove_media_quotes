@@ -161,6 +161,37 @@ def test_tier1_same_day_runs_get_distinct_stable_run_ids() -> None:
     )
 
 
+def test_tier1_same_day_runs_get_distinct_scopes() -> None:
+    from media_quotes.cli.common import run_scope
+
+    day = date(2026, 11, 19)
+    midnight = orchestration._pipeline_run_id(day, "ukraine-war", "live", 1, "2026-11-19-tier1-00")
+    morning = orchestration._pipeline_run_id(day, "ukraine-war", "live", 1, "2026-11-19-tier1-06")
+
+    def scope(run_id: str) -> str | None:
+        return run_scope("live", provenance="live_feed", tier=1, run_id=run_id)
+
+    assert scope(midnight) != scope(morning)
+    assert scope(midnight) == scope(midnight)  # stable for a repeated run key
+
+
+def test_build_definitions_keeps_existing_root_handlers(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import logging
+
+    root = logging.getLogger()
+    sentinel = logging.NullHandler()
+    root.addHandler(sentinel)
+    monkeypatch.setattr(orchestration, "_OBSERVABILITY_CONFIGURED", False)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    try:
+        build_definitions()
+        assert sentinel in root.handlers
+    finally:
+        root.removeHandler(sentinel)
+
+
 def test_schedules_request_live_collection_but_stay_stopped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -28,6 +28,7 @@ from .exceptions import BudgetExceededError, ConfigError
 from .governance.relevance import evaluate_topic as _evaluate_topic_impl
 from .governance.relevance import load_topic_rules as _load_topic_rules_impl
 from .models import ExportQuoteRecord
+from .observability import root_span
 from .risk_controls.models import ObsolescenceFlag
 from .source_topics import load_source_topic_routes as _load_source_topic_routes_impl
 from .text_utils import require_safe_id
@@ -314,44 +315,6 @@ def _bound_judge_call(
     return (), kwargs
 
 
-def _call_judge_method(method: Callable[..., Any], *, task: str, payload: Mapping[str, Any]) -> Any:
-    parameters: Mapping[str, inspect.Parameter]
-    try:
-        parameters = inspect.signature(method).parameters
-    except (TypeError, ValueError):
-        parameters = {}
-    if parameters:
-        names = set(parameters)
-        accepts_kwargs = any(
-            param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters.values()
-        )
-        accepts_positional = any(
-            param.kind
-            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-            for param in parameters.values()
-        )
-        if "task" in names:
-            kwargs: dict[str, Any] = {"task": task}
-            for key in (
-                "context",
-                "payload",
-                "input",
-                "input_data",
-                "data",
-                "article",
-                "decision",
-            ):
-                if key in names or accepts_kwargs:
-                    kwargs[key] = dict(payload)
-                    break
-            return method(**kwargs)
-        if accepts_kwargs:
-            return method(task=task, **dict(payload))
-        if accepts_positional:
-            return method(task, dict(payload))
-    return method(task=task, payload=dict(payload))
-
-
 def assess_topic(
     rule: Mapping[str, Any],
     article: Mapping[str, Any],
@@ -586,6 +549,7 @@ def _persist_result(
     }
 
 
+@root_span("media_quotes.pipeline.run_daily_pipeline")
 def run_daily_pipeline(
     settings: Settings,
     *,
@@ -633,7 +597,7 @@ def run_daily_pipeline(
     from .processing.export import atomic_write_text, local_store_path, write_jsonl
 
     provisional_scope = run_scope(
-        source_mode, tier=tier, source_ids=source_ids, provenance=provenance
+        source_mode, tier=tier, source_ids=source_ids, provenance=provenance, run_id=run_id
     )
     active_topic_id = str(
         topic_id or getattr(settings, "active_topic", DEFAULT_TOPIC_ID) or DEFAULT_TOPIC_ID
@@ -672,7 +636,9 @@ def run_daily_pipeline(
 
     # Collection may settle the run-level provenance (e.g. all live_feed records). Only
     # then can the scope and default run ID be final; events carry the provisional ID.
-    scope = run_scope(source_mode, tier=tier, source_ids=source_ids, provenance=provenance)
+    scope = run_scope(
+        source_mode, tier=tier, source_ids=source_ids, provenance=provenance, run_id=run_id
+    )
     actual_run_id = run_id or _run_id(
         report_date,
         settings,

@@ -30,7 +30,7 @@ from pydantic import Field, field_validator
 from .config import DEFAULT_TOPIC_ID, Settings, get_settings
 from .db.resources import DatabaseResourceHandle
 from .enums import ACQUISITION_PROVENANCES, AcquisitionProvenance
-from .observability import configure_observability, redact_sensitive
+from .observability import configure_observability, redact_sensitive, root_span
 from .pipeline import DailyPipelineResult, run_daily_pipeline
 
 PARTITION_START = "2026-10-01"
@@ -387,7 +387,8 @@ def build_definitions() -> dg.Definitions:
     runtime_settings = get_settings()
     global _OBSERVABILITY_CONFIGURED
     if not _OBSERVABILITY_CONFIGURED:
-        configure_observability(runtime_settings)  # once per process, not once per asset run
+        # Dagster owns the root logging handlers; never reset them on definitions rebuild.
+        configure_observability(runtime_settings, force=False)
         _OBSERVABILITY_CONFIGURED = True
     schedule_status = (
         dg.DefaultScheduleStatus.RUNNING
@@ -418,6 +419,7 @@ def build_definitions() -> dg.Definitions:
         ),
         retry_policy=dg.RetryPolicy(max_retries=1, delay=2),  # transient live fetch failures only
     )
+    @root_span("media_quotes.dagster.daily_quotes_digest")
     def daily_quotes_digest(
         context: dg.AssetExecutionContext,
         config: DailyPipelineConfig,

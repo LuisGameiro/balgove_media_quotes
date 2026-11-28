@@ -242,11 +242,14 @@ def run_scope(
     tier: int | None = None,
     source_ids: set[str] | frozenset[str] | Sequence[str] | None = None,
     provenance: AcquisitionProvenance = "fixture",
+    run_id: str | None = None,
 ) -> str | None:
     """Return a safe artifact scope for partial/non-canonical runs; None means canonical.
 
     A complete live_feed live run or unfiltered archive backfill uses the canonical
     daily paths. Fixtures keep their separate ``fixtures`` tree, so they are never scoped.
+    Tiered runs with an explicit run id add its hash so same-day runs never overwrite
+    each other's artifacts.
     """
     if source_mode == "fixtures":
         return None
@@ -262,6 +265,8 @@ def run_scope(
         parts.append(f"p-{require_safe_id(provenance, 'provenance')}")
     if tier is not None:
         parts.append(f"t{tier}")
+        if run_id:
+            parts.append(f"r-{content_hash([run_id])[:8]}")
     if source_ids:
         parts.append(f"s-{content_hash(sorted(source_ids))[:8]}")
     return require_safe_id("-".join(parts), "scope")

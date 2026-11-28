@@ -10,6 +10,7 @@ import json
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -670,6 +671,50 @@ def test_run_scope_is_canonical_for_complete_live_or_archive() -> None:
     assert first == second and first is not None and first.startswith("archive-s-")
     assert len(first.rsplit("-", 1)[-1]) == 8
     assert first != run_scope("archive", provenance="live_feed", source_ids={"guardian"})
+
+
+def test_tiered_run_scope_includes_a_stable_run_id_hash() -> None:
+    first = run_scope("live", provenance="live_feed", tier=1, run_id="run-aaa")
+    second = run_scope("live", provenance="live_feed", tier=1, run_id="run-bbb")
+    assert first is not None and first.startswith("live-t1-r-")
+    assert first != second
+    assert first == run_scope("live", provenance="live_feed", tier=1, run_id="run-aaa")
+    assert run_scope("live", provenance="live_feed", tier=1) == "live-t1"
+
+
+def test_tiered_runs_with_distinct_ids_do_not_overwrite_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import media_quotes.observability as observability
+
+    settings = _settings(tmp_path)
+    _only_sources(monkeypatch, settings)
+    cache = BlobCache(settings.blob_dir)
+    _install_collector(monkeypatch, {src: _success(cache, src) for src in _SOURCES})
+    tracer = MagicMock()
+    tracer.start_as_current_span.return_value.__enter__.return_value = MagicMock()
+    monkeypatch.setattr(observability, "get_tracer", lambda: tracer)
+
+    day = REPORT_DATE.isoformat()
+    results = [
+        run_daily_pipeline(
+            settings,
+            report_date=REPORT_DATE,
+            source_mode="live",
+            tier=1,
+            run_id=f"dagster-{day}-ukraine-war-live-t1-{suffix}",
+        )
+        for suffix in ("aaaaaaaa", "bbbbbbbb")
+    ]
+
+    assert len({result.artifact_scope for result in results}) == 2
+    tracer.start_as_current_span.assert_called_with("media_quotes.pipeline.run_daily_pipeline")
+    for result in results:
+        scope = result.artifact_scope
+        assert scope and scope.startswith("live-t1-r-")
+        assert (settings.export_dir / "runs" / scope / f"quotes-{day}.jsonl").is_file()
+        assert (settings.digest_dir / "runs" / scope / f"{day}.md").is_file()
+        assert (settings.audit_dir / "runs" / scope / f"audit-{day}.json").is_file()
 
 
 def test_run_id_changes_with_scope_but_fixture_id_is_stable(tmp_path: Path) -> None:

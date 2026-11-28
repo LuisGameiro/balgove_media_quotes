@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import sys
-from collections.abc import Mapping, MutableMapping, Sequence
-from typing import Any
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from typing import Any, ParamSpec, TypeVar
 
 import structlog
 
@@ -75,8 +76,35 @@ def redact_event_dict(
 # Backwards-compatible name used by older callers and tests.
 redact_sensitive = redact_event_dict
 
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
-def configure_logging(settings: Settings) -> None:
+_active_tracer: Any | None = None
+
+
+def get_tracer() -> Any | None:
+    """Return the tracer installed by configure_tracing, if tracing is enabled."""
+    return _active_tracer
+
+
+def root_span(name: str) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Wrap work in a top-level OTel span; a no-op while tracing is disabled."""
+
+    def decorate(func: Callable[_P, _R]) -> Callable[_P, _R]:
+        @functools.wraps(func)
+        def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            tracer = get_tracer()
+            if tracer is None:
+                return func(*args, **kwargs)
+            with tracer.start_as_current_span(name):
+                return func(*args, **kwargs)
+
+        return wrapped
+
+    return decorate
+
+
+def configure_logging(settings: Settings, force: bool = True) -> None:
     """Configure stdlib and structlog logging handlers and formatters."""
     shared_processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
@@ -91,7 +119,7 @@ def configure_logging(settings: Settings) -> None:
         format="%(message)s",
         stream=sys.stderr,
         level=log_level,
-        force=True,
+        force=force,
     )
 
     if settings.log_json:
@@ -112,6 +140,8 @@ def configure_logging(settings: Settings) -> None:
 
 def configure_tracing(settings: Settings) -> Any | None:
     """Configure OpenTelemetry tracing if enabled; return the tracer when active."""
+    global _active_tracer
+    _active_tracer = None
     if not settings.otel_enabled:
         return None
 
@@ -128,7 +158,8 @@ def configure_tracing(settings: Settings) -> Any | None:
             exporter = export.ConsoleSpanExporter()
         provider.add_span_processor(export.BatchSpanProcessor(exporter))
         trace.set_tracer_provider(provider)
-        return trace.get_tracer("media_quotes")
+        _active_tracer = trace.get_tracer("media_quotes")
+        return _active_tracer
     except ImportError:
         # Fail closed: OTEL_ENABLED without the SDK must not crash process startup.
         logging.getLogger(__name__).warning(
@@ -137,7 +168,7 @@ def configure_tracing(settings: Settings) -> Any | None:
         return None
 
 
-def configure_observability(settings: Settings) -> Any | None:
+def configure_observability(settings: Settings, force: bool = True) -> Any | None:
     """Combined logging and tracing entry point."""
-    configure_logging(settings)
+    configure_logging(settings, force=force)
     return configure_tracing(settings)

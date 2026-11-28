@@ -40,6 +40,19 @@ def test_configure_logging_falls_back_for_unknown_level(monkeypatch) -> None:
     configure.assert_called_once()
 
 
+def test_configure_logging_force_flag(monkeypatch: Any) -> None:
+    calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(observability.logging, "basicConfig", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(observability.structlog, "configure", MagicMock())
+    settings = Settings(_env_file=None)
+
+    observability.configure_logging(settings)
+    observability.configure_logging(settings, force=False)
+
+    assert calls[0]["force"] is True  # CLI/bootstrap still reset handlers
+    assert calls[1]["force"] is False  # Dagster must preserve its own handlers
+
+
 def test_secret_scrub_covers_project_keys() -> None:
     event = observability.redact_sensitive(
         None, "event", {"detail": "key=sk-proj-abcdefghijklmnopqrstuvwxyz012345"}
@@ -49,6 +62,7 @@ def test_secret_scrub_covers_project_keys() -> None:
 
 def test_configure_tracing_disabled() -> None:
     assert observability.configure_tracing(Settings(_env_file=None, otel_enabled=False)) is None
+    assert observability.get_tracer() is None
 
 
 def test_configure_tracing_enabled_with_fake_sdk(monkeypatch) -> None:
@@ -77,6 +91,7 @@ def test_configure_tracing_enabled_with_fake_sdk(monkeypatch) -> None:
     result = observability.configure_tracing(Settings(_env_file=None, otel_enabled=True))
 
     assert result is tracer
+    assert observability.get_tracer() is tracer
     sdk_trace.TracerProvider.assert_called_once_with()
     export.ConsoleSpanExporter.assert_called_once_with()
     export.BatchSpanProcessor.assert_called_once_with(export.ConsoleSpanExporter.return_value)
@@ -102,6 +117,30 @@ def test_configure_tracing_uses_http_exporter(monkeypatch: Any) -> None:
     assert observability.configure_tracing(settings) is not None
     exporter = processor.call_args.args[0]
     assert isinstance(exporter, OTLPSpanExporter)
+
+
+def test_root_span_starts_a_real_span_when_enabled(monkeypatch: Any) -> None:
+    tracer = MagicMock()
+    tracer.start_as_current_span.return_value.__enter__.return_value = MagicMock()
+    monkeypatch.setattr(observability, "get_tracer", lambda: tracer)
+
+    @observability.root_span("work")
+    def work(value: int) -> int:
+        return value + 1
+
+    assert work(2) == 3
+    tracer.start_as_current_span.assert_called_once_with("work")
+    assert tracer.start_as_current_span.return_value.__exit__.called
+
+
+def test_root_span_is_a_noop_when_disabled(monkeypatch: Any) -> None:
+    monkeypatch.setattr(observability, "get_tracer", lambda: None)
+
+    @observability.root_span("work")
+    def work(value: int) -> int:
+        return value + 1
+
+    assert work(2) == 3
 
 
 def test_cli_entry_defers_settings_and_observability_to_main(monkeypatch: Any) -> None:

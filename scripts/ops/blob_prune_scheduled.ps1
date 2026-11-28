@@ -3,7 +3,7 @@
 Operator-run, tombstone-gated blob prune. No tombstone is ever invented.
 
 .DESCRIPTION
-Plan-only by default: passes --dry-run to `mq blob-prune`. Deletions require an explicit
+Plan-only by default: passes --dry-run to this checkout's CLI. Deletions require an explicit
 -Execute, which passes --execute instead. -DryRun remains as an explicit, mutually
 exclusive spelling of the safe default. Refuses to run when the manifest path is absent
 or the file is empty.
@@ -12,7 +12,7 @@ or the file is empty.
 Path to the tombstone manifest. Required; there is no default.
 
 .PARAMETER Execute
-Opt in to deletions by passing --execute to `mq blob-prune`.
+Opt in to deletions by passing --execute to `python -m media_quotes.cli blob-prune`.
 
 .PARAMETER DryRun
 Compatibility spelling of the default plan-only mode; mutually exclusive with -Execute.
@@ -49,12 +49,14 @@ if ((Get-Item -LiteralPath $tombstonePath).Length -le 0) {
 
 Set-Location (Join-Path $PSScriptRoot '../..')
 
-$pruneArgs = @('blob-prune', '--tombstones', $tombstonePath)
+# This checkout's interpreter/module, never a stray `mq` from PATH.
+$Python = if (Test-Path ".\.venv\Scripts\python.exe") { ".\.venv\Scripts\python.exe" } else { "python" }
+$pruneArgs = @('-m', 'media_quotes.cli', 'blob-prune', '--tombstones', $tombstonePath)
 if ($Execute) { $pruneArgs += '--execute' } else { $pruneArgs += '--dry-run' }
 $mode = if ($Execute) { 'EXECUTE' } else { 'DRY RUN (no deletions)' }
 Write-Host "blob-prune: $mode using $tombstonePath" -ForegroundColor Cyan
 
-& mq @pruneArgs
+& $Python @pruneArgs
 if ($LASTEXITCODE -ne 0) {
-    throw "mq blob-prune failed with exit code $LASTEXITCODE"
+    throw "media_quotes.cli blob-prune failed with exit code $LASTEXITCODE"
 }
