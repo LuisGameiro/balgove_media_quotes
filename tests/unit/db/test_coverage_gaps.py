@@ -37,6 +37,9 @@ class _Session(Session):
         self.statements: list[Any] = []
         self._execute = execute
         self._result = MagicMock() if result is None else result
+        if result is None:
+            self._result.rowcount = 1
+            self._result.fetchall.return_value = [object()]
 
     def execute(self, statement: Any, *_args: Any, **_kwargs: Any) -> Any:
         self.statements.append(statement)
@@ -58,6 +61,8 @@ def _mappings(rows: list[dict[str, Any]]) -> MagicMock:
 def _rows(rows: list[Any]) -> MagicMock:
     result = MagicMock()
     result.all.return_value = rows
+    result.fetchall.return_value = rows
+    result.rowcount = len(rows)
     return result
 
 
@@ -169,18 +174,12 @@ def test_sync_gold_set_labels_all_row_shapes(commit: bool) -> None:
         ],
         negative_candidates=[NegativeCandidate(quote_text="not a quote", reason="noise")],
     )
-    session = _Session(result=_rows([{}, {}, {}]))
+    result = MagicMock()
+    result.rowcount = 3
+    result.fetchall.return_value = [object(), object(), object()]
+    session = _Session(result=result)
     assert repo.sync_gold_set_labels(session, gold, commit=commit) == 3
     assert session.commits == int(commit)
-
-
-def test_inserted_count_uses_returning_rows_when_rowcount_unknown() -> None:
-    result = _rows([{}, {}])
-    result.rowcount = -1
-    assert repo._inserted_count(result) == 2
-    empty = _rows([])
-    empty.rowcount = -1
-    assert repo._inserted_count(empty) == 0
 
 
 def test_sync_gold_set_labels_without_rows_skips_write() -> None:
@@ -252,8 +251,9 @@ def test_persist_articles_and_quotes_retries_id_collisions(
             seen["count"] += 1
             if seen["count"] <= failures:
                 raise IntegrityError("INSERT", {}, Exception("id collision"))
-            return _rows([{}])  # INSERT .. RETURNING yields one inserted row
-        return _rows([])
+        result = MagicMock()
+        result.fetchall.return_value = [object()]
+        return result
 
     session = _Session(execute=execute)
     if expected is None:
@@ -270,7 +270,7 @@ def test_persist_articles_and_quotes_skips_duplicate_spans() -> None:
     first = _record(quote_id="Q-20261001-0001")
     second = _record(quote_id="Q-20261001-0002")
     offsets = _offsets(first, second)
-    session = _Session(result=MagicMock(rowcount=1))
+    session = _Session()
     assert repo.persist_articles_and_quotes(session, [first, second], offsets) == (1, 1)
 
 
@@ -649,13 +649,13 @@ def test_observed_audit_months_and_sync_storage_partitions(monkeypatch: pytest.M
     ]
     assert repo.observed_audit_months(_Session(result=result)) == [date(2026, 10, 1)]
 
-    monkeypatch.setattr(repo, "observed_audit_months", lambda _session: [])
+    monkeypatch.setattr(repo, "audit_partition_months", lambda _session: [])
     assert repo.sync_storage_partitions(_Session()) == 0
 
     month = date(2026, 10, 1)
-    monkeypatch.setattr(repo, "observed_audit_months", lambda _session: [month])
+    monkeypatch.setattr(repo, "audit_partition_months", lambda _session: [month])
     for commit in (True, False):
-        session = _Session(result=MagicMock(rowcount=1))
+        session = _Session()
         assert repo.sync_storage_partitions(session, commit=commit) == 1
         assert session.commits == int(commit)
 

@@ -112,6 +112,8 @@ def settings_for(tmp_path: Path, **overrides: object) -> Settings:
         "llm_provider": "local",
     }
     values.update(overrides)
+    if values.get("persist_to_postgres") and "postgres_password" not in values:
+        values["postgres_password"] = SecretStr("test-password")
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
 
@@ -156,6 +158,8 @@ def llm_settings(**overrides: object) -> Settings:
         "openrouter_api_key": SecretStr("test-key"),
     }
     values.update(overrides)
+    if values.get("persist_to_postgres") and "postgres_password" not in values:
+        values["postgres_password"] = SecretStr("test-password")
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
 

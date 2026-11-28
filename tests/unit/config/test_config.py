@@ -42,9 +42,67 @@ def test_database_url_is_derived_from_postgres_settings():
     )
 
 
+def test_database_url_uses_configured_host_and_port():
+    settings = Settings(
+        _env_file=None,
+        postgres_host="db.internal",
+        postgres_port=5544,
+        postgres_password=SecretStr("secret"),
+    )
+    assert settings.database_url_value == ("postgresql+psycopg://news:secret@db.internal:5544/news")
+
+
 def test_explicit_database_url_wins_over_postgres_settings():
     settings = Settings(_env_file=None, database_url="sqlite://", postgres_user="other")
     assert settings.database_url_value == "sqlite://"
+
+
+def test_persistence_rejects_unconfigured_default_password():
+    with pytest.raises(ValidationError, match="POSTGRES_PASSWORD must be set"):
+        Settings(_env_file=None, persist_to_postgres=True)
+    with pytest.raises(ValidationError, match="POSTGRES_PASSWORD must be set"):
+        Settings(_env_file=None, persist_to_postgres=True, postgres_host="db.internal")
+
+    configured = Settings(
+        _env_file=None,
+        persist_to_postgres=True,
+        postgres_password=SecretStr("configured"),
+    )
+    assert configured.persist_to_postgres is True
+
+    explicitly_local = Settings(
+        _env_file=None,
+        persist_to_postgres=True,
+        postgres_password=SecretStr("news"),
+    )
+    assert explicitly_local.persist_to_postgres is True
+
+    explicit_url = Settings(
+        _env_file=None,
+        persist_to_postgres=True,
+        database_url="postgresql+psycopg://user:secret@db.example/news",
+    )
+    assert explicit_url.persist_to_postgres is True
+
+
+def test_postgres_runtime_settings_are_bounded():
+    settings = Settings(
+        _env_file=None,
+        postgres_connect_timeout=7,
+        postgres_statement_timeout_ms=1234,
+        postgres_pool_size=2,
+        postgres_pool_max_overflow=3,
+    )
+    assert settings.postgres_connect_timeout == 7
+    assert settings.postgres_statement_timeout_ms == 1234
+    assert settings.postgres_pool_size == 2
+    assert settings.postgres_pool_max_overflow == 3
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, postgres_connect_timeout=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, postgres_statement_timeout_ms=-1)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, postgres_port=70000)
 
 
 def test_dec10_licence_limits_defaults():
@@ -160,6 +218,25 @@ def test_quote_within_limits_counts_words():
     assert settings.quote_within_limits(" ".join(["word"] * 60))
     assert not settings.quote_within_limits(" ".join(["word"] * 61))
     assert settings.quote_within_limits("r\u00e9sum\u00e9 test")
+
+
+def test_neo4j_driver_limits_default_and_override():
+    default = Settings(_env_file=None)
+    assert default.neo4j_max_connection_pool_size == 50
+    assert default.neo4j_connection_acquisition_timeout == 30.0
+    assert default.neo4j_connection_timeout == 10.0
+
+    configured = Settings(
+        _env_file=None,
+        neo4j_max_connection_pool_size=7,
+        neo4j_connection_acquisition_timeout=12.5,
+        neo4j_connection_timeout=3.5,
+    )
+    assert configured.neo4j_max_connection_pool_size == 7
+    assert configured.neo4j_connection_acquisition_timeout == 12.5
+    assert configured.neo4j_connection_timeout == 3.5
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, neo4j_max_connection_pool_size=0)
 
 
 def test_neo4j_password_required_only_when_sync_enabled():

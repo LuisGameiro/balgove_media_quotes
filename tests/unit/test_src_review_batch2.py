@@ -154,12 +154,14 @@ def test_eval_split_also_writes_canonical_report(tmp_path: Path) -> None:
 def test_graph_speaker_query_prefers_exact_key() -> None:
     from media_quotes.graph.queries import fetch_speaker_timeline
 
-    captured: dict[str, Any] = {}
+    queries: list[str] = []
 
     class Session:
         def run(self, query: str, params: dict[str, Any]) -> Any:
-            captured["query"] = query
+            queries.append(query)
             return SimpleNamespace(data=lambda: [])
 
     assert fetch_speaker_timeline(Session(), "Jane Doe") == []  # type: ignore[arg-type]
-    assert "CASE WHEN sp.speaker_key = $speaker_key" in captured["query"]
+    assert len(queries) == 2
+    assert "WHERE sp.speaker_key = $speaker_key" in queries[0]
+    assert "WHERE toLower(sp.display_name) CONTAINS toLower($speaker)" in queries[1]

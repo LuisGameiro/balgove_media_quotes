@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import SecretStr
 
 from media_quotes.ai.llm_live import LLMRequest
 from media_quotes.cli.batch import (
@@ -36,7 +37,9 @@ def test_status_apply_without_execute_never_writes(tmp_path: Path) -> None:
     from media_quotes.cli.batch import _do_batch
     from media_quotes.config import Settings
 
-    settings = Settings(_env_file=None, persist_to_postgres=True)
+    settings = Settings(
+        _env_file=None, persist_to_postgres=True, postgres_password=SecretStr("test-password")
+    )
     with pytest.raises(ConfigError, match="--execute"):
         _do_batch(
             settings,

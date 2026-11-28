@@ -93,11 +93,11 @@ class RetentionPolicy:
         cutoff, _ = self.prune_cutoffs(today)
         return blob_date < cutoff and tombstone_written
 
-    def lock_ok(self, transaction_seconds: int) -> bool:
+    def lock_ok(self, transaction_seconds: float) -> bool:
         return transaction_seconds < self.max_transaction_seconds
 
-    def index_bloat_ok(self, bloat_ratio: float) -> bool:
-        return bloat_ratio <= self.max_index_bloat_ratio
+    def index_bloat_ok(self, bloat_ratio: float | None) -> bool:
+        return bloat_ratio is not None and bloat_ratio <= self.max_index_bloat_ratio
 
 
 @dataclass(frozen=True, slots=True)

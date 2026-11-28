@@ -814,6 +814,52 @@ def test_source_exception_becomes_issue_and_other_days_continue(
     assert manifest["completed"][end.isoformat()]["status"] == "succeeded"
 
 
+def test_cancel_check_skips_remaining_days(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = _settings(tmp_path)
+    calls = _install(
+        monkeypatch,
+        settings,
+        candidates=[("https://www.example.com/a", "A", "2026-10-01")],
+        statuses=["succeeded"],
+    )
+
+    summary = run_historical_backfill(
+        settings,
+        start=START,
+        end=START + timedelta(days=2),
+        max_cost=10,
+        cancel_check=lambda: True,
+    )
+
+    assert calls["pipeline"] == []
+    assert summary["statuses"]["skipped"] == 3
+
+
+def test_observed_cache_rate_calibrates_estimate_from_prior_paid_calls(tmp_path: Path) -> None:
+    from media_quotes.cli import ops
+    from media_quotes.ingestion.backfill import _manifest_path
+
+    settings = _settings(tmp_path)
+    path = _manifest_path(settings, START, START, "ukraine-war", {"bbc"})
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"paid_calls": 2, "attempted_calls": 16}), encoding="utf-8")
+
+    assert ops._observed_cache_rate(
+        settings, START, START, "ukraine-war", {"bbc"}, 16
+    ) == pytest.approx(0.875)
+    assert (
+        ops._observed_cache_rate(
+            settings,
+            START + timedelta(days=1),
+            START + timedelta(days=1),
+            "ukraine-war",
+            {"bbc"},
+            16,
+        )
+        is None
+    )
+
+
 def test_live_backfill_cli_skips_paid_estimate_budget_gate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

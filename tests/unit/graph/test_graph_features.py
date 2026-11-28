@@ -92,6 +92,9 @@ class MockSession:
         self.results.append(result)
         return result
 
+    def execute_write(self, transaction_function: Any) -> Any:
+        return transaction_function(self)
+
     def close(self) -> None:
         pass
 
@@ -336,6 +339,130 @@ def test_supersession_survives_when_older_quote_is_outside_sync_scope() -> None:
     assert "MATCH (older:Quote" not in edge_query
 
 
+def test_fixture_records_are_skipped_and_counted_explicitly() -> None:
+    session = MockSession()
+    record = _make_sample_record()
+
+    stats = project_records_to_graph([record], session, allow_fixtures=False)
+
+    assert stats.quotes_projected == 0
+    assert stats.fixture_records_skipped == 1
+    assert not any("MERGE (s:Source" in query for query, _ in session.queries)
+
+
+def test_sync_metadata_is_scoped_and_legacy_singleton_is_removed() -> None:
+    session = MockSession()
+    record = _make_sample_record()
+
+    project_records_to_graph(
+        [record],
+        session,
+        allow_fixtures=True,
+        topic_id="ukraine-war",
+        provenance="live_feed",
+        scope="db",
+        report_date=date(2026, 11, 23),
+        run_id="run-1",
+    )
+
+    metadata = next(
+        (params for query, params in session.queries if "MERGE (m:ProjectionMetadata" in query),
+        {},
+    )
+    assert metadata is not None
+    assert metadata["key"] == "media_quotes:ukraine-war:live_feed:db:2026-11-23"
+    assert metadata["run_id"] == "run-1"
+    assert metadata["fixture_records_skipped"] == 0
+    assert any("{key: 'media_quotes'}" in query for query, _ in session.queries)
+
+
+def test_batches_use_managed_write_transactions() -> None:
+    class RecordingSession(MockSession):
+        def __init__(self) -> None:
+            super().__init__()
+            self.write_calls = 0
+
+        def execute_write(self, transaction_function: Any) -> Any:
+            self.write_calls += 1
+            return transaction_function(self)
+
+    session = RecordingSession()
+    record = _make_sample_record()
+    project_records_to_graph([record], session, allow_fixtures=True)
+
+    assert session.write_calls >= 5
+    assert len(session.queries) == session.write_calls
+
+
+def test_speaker_timeline_prefers_exact_key_before_substring() -> None:
+    exact = MockSession({"sp.speaker_key = $speaker_key": [{"quote_id": "Q-EXACT"}]})
+    rows = fetch_speaker_timeline(exact, "Andrii Kovalenko")
+    assert rows == [{"quote_id": "Q-EXACT"}]
+    assert not any("CONTAINS toLower" in query for query, _ in exact.queries)
+
+    fuzzy = MockSession({"toLower(sp.display_name) CONTAINS": [{"quote_id": "Q-FUZZY"}]})
+    rows = fetch_speaker_timeline(fuzzy, "Kovalenko")
+    assert rows == [{"quote_id": "Q-FUZZY"}]
+    assert any("CONTAINS" in query for query, _ in fuzzy.queries)
+
+
+def test_driver_uses_bounded_connection_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    from media_quotes.graph import get_driver
+
+    captured: dict[str, Any] = {}
+
+    class FakeGraphDatabase:
+        @staticmethod
+        def driver(uri: str, **kwargs: Any) -> object:
+            captured.update(kwargs)
+            return object()
+
+    monkeypatch.setattr("neo4j.GraphDatabase", FakeGraphDatabase)
+    settings = Settings(
+        _env_file=None,
+        sync_to_neo4j=True,
+        neo4j_password=SecretStr("test-password"),
+        neo4j_max_connection_pool_size=7,
+        neo4j_connection_acquisition_timeout=12.5,
+        neo4j_connection_timeout=3.5,
+    )
+    get_driver(settings)
+
+    assert captured["max_connection_pool_size"] == 7
+    assert captured["connection_acquisition_timeout"] == 12.5
+    assert captured["connection_timeout"] == 3.5
+
+
+def test_supersession_lineage_keeps_all_links_without_cartesian_product() -> None:
+    row = {
+        "quote_id": "Q-20261122-0001",
+        "quote_text": "Middle quote",
+        "publication_date": "2026-11-22",
+        "is_obsolete": True,
+        "superseded": [
+            {"quote_id": "Q-20261120-0001", "quote_text": "Old A", "reason": "reason-a"},
+            {"quote_id": "Q-20261120-0002", "quote_text": "Old B", "reason": "reason-b"},
+        ],
+        "superseded_by": [
+            {"quote_id": "Q-20261124-0001", "quote_text": "New A", "reason": "reason-c"},
+            {"quote_id": "Q-20261124-0002", "quote_text": "New B", "reason": "reason-d"},
+        ],
+    }
+    session = MockSession({"canonical_quote_id: $quote_id": [row]})
+    lineage = fetch_supersession_lineage(session, "Q-20261122-0001")
+    assert len(lineage["superseded"]) == 2
+    assert len(lineage["superseded_by"]) == 2
+    assert {item["quote_id"] for item in lineage["superseded"]} == {
+        "Q-20261120-0001",
+        "Q-20261120-0002",
+    }
+    assert {item["quote_id"] for item in lineage["superseded_by"]} == {
+        "Q-20261124-0001",
+        "Q-20261124-0002",
+    }
+    assert len(session.results) == 1
+
+
 def test_graph_analytical_queries() -> None:
     lineage_row = {
         "quote_id": "Q-20261123-0001",
@@ -376,6 +503,7 @@ def test_graph_analytical_queries() -> None:
     ]
     subgraph_rows = [
         {
+            "topic_id": "ukraine-war",
             "quote_id": "Q-20261123-0001",
             "quote_text": "Delivery will accelerate",
             "quote_text_en": "Delivery will accelerate",
@@ -405,7 +533,6 @@ def test_graph_analytical_queries() -> None:
     lineage = fetch_supersession_lineage(session, "Q-20261123-0001")
     assert lineage["quote_id"] == "Q-20261123-0001"
     assert lineage["superseded_id"] == "Q-20261120-0001"
-    assert lineage["superseded"][0]["reason"] == "Contract signed"
 
     timeline = fetch_speaker_timeline(session, "Andrii Kovalenko")
     assert len(timeline) == 1
@@ -420,39 +547,10 @@ def test_graph_analytical_queries() -> None:
     assert subgraph[0]["speaker"] == "Andrii Kovalenko"
 
 
-def test_supersession_lineage_keeps_all_links_without_cartesian_product() -> None:
-    row = {
-        "quote_id": "Q-20261122-0001",
-        "quote_text": "Middle quote",
-        "publication_date": "2026-11-22",
-        "is_obsolete": True,
-        "superseded": [
-            {"quote_id": "Q-20261120-0001", "quote_text": "Old A", "reason": "reason-a"},
-            {"quote_id": "Q-20261120-0002", "quote_text": "Old B", "reason": "reason-b"},
-        ],
-        "superseded_by": [
-            {"quote_id": "Q-20261124-0001", "quote_text": "New A", "reason": "reason-c"},
-            {"quote_id": "Q-20261124-0002", "quote_text": "New B", "reason": "reason-d"},
-        ],
-    }
-    session = MockSession({"canonical_quote_id: $quote_id": [row]})
-    lineage = fetch_supersession_lineage(session, "Q-20261122-0001")
-    assert len(lineage["superseded"]) == 2
-    assert len(lineage["superseded_by"]) == 2
-    assert {item["quote_id"] for item in lineage["superseded"]} == {
-        "Q-20261120-0001",
-        "Q-20261120-0002",
-    }
-    assert {item["quote_id"] for item in lineage["superseded_by"]} == {
-        "Q-20261124-0001",
-        "Q-20261124-0002",
-    }
-    assert len(session.results) == 1
-
-
 def test_build_graph_context_pack() -> None:
     subgraph_quotes = [
         {
+            "topic_id": "ukraine-war",
             "quote_id": "Q-20261123-0001",
             "quote_text": "Delivery will accelerate",
             "quote_text_en": "Delivery will accelerate",

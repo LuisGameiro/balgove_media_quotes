@@ -30,8 +30,11 @@ CONSTRAINTS: Final[tuple[str, ...]] = (
 INDEXES: Final[tuple[str, ...]] = (
     "CREATE INDEX quote_obsolete_idx IF NOT EXISTS FOR (q:Quote) ON (q.is_obsolete);",
     "CREATE INDEX quote_date_idx IF NOT EXISTS FOR (q:Quote) ON (q.publication_date);",
+    "CREATE INDEX quote_provenance_idx IF NOT EXISTS FOR (q:Quote) ON (q.provenance);",
     "CREATE INDEX source_tier_idx IF NOT EXISTS FOR (s:Source) ON (s.tier, s.country_region);",
     "CREATE INDEX source_claim_idx IF NOT EXISTS FOR (s:Source) ON (s.claim_only);",
+    "CREATE INDEX projection_sync_idx IF NOT EXISTS "
+    "FOR (m:ProjectionMetadata) ON (m.last_synced_at);",
 )
 
 

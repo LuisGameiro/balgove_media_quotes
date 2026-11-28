@@ -98,12 +98,15 @@ def _summarise(
     max_cost: float,
     retry_empty: bool,
     paid_calls: int = 0,
+    call_stats: dict[str, int] | None = None,
+    orchestrator_run_id: str | None = None,
 ) -> dict[str, Any]:
     completed = dict(manifest.get("completed", {}))
     statuses = [str(completed.get(day.isoformat(), {}).get("status", "pending")) for day in days]
     return {
         "manifest": str(manifest_path),
         "run_id": manifest.get("run_id", ""),
+        "orchestrator_run_id": orchestrator_run_id or manifest.get("orchestrator_run_id", ""),
         "start": manifest.get("start", days[0].isoformat() if days else ""),
         "end": manifest.get("end", days[-1].isoformat() if days else ""),
         "topic_id": manifest.get("topic_id", ""),
@@ -117,6 +120,7 @@ def _summarise(
         "max_cost": max_cost,
         "retry_empty": retry_empty,
         "paid_calls": paid_calls,
+        "call_stats": dict(call_stats or {}),
         "completed": completed,
     }
 
@@ -277,6 +281,8 @@ def run_historical_backfill(
     retry_empty: bool = False,
     allow_paid: bool = False,
     browser: bool = False,
+    orchestrator_run_id: str | None = None,
+    cancel_check: Any | None = None,
 ) -> dict[str, Any]:
     """Discover, fetch and run the archive pipeline for every day in ``start..end``."""
     if end < start:
@@ -308,6 +314,8 @@ def run_historical_backfill(
     manifest.setdefault(
         "run_id", f"backfill-{start.isoformat()}-{end.isoformat()}-{active_topic_id}"
     )
+    if orchestrator_run_id:
+        manifest["orchestrator_run_id"] = orchestrator_run_id
     manifest.update(
         {
             "start": start.isoformat(),
@@ -322,6 +330,7 @@ def run_historical_backfill(
     pending = [
         day for day in days if completed.get(day.isoformat(), {}).get("status") not in done_statuses
     ]
+    meter = current_meter()
     if not pending:
         # Full resume: no discovery, no fetch, no pipeline calls.
         return _summarise(
@@ -332,6 +341,9 @@ def run_historical_backfill(
             fetched=0,
             max_cost=max_cost,
             retry_empty=retry_empty,
+            paid_calls=meter.calls if meter is not None else 0,
+            call_stats=meter.stats() if meter is not None else {},
+            orchestrator_run_id=orchestrator_run_id,
         )
     pending_dates = {day.isoformat() for day in pending}
     discover_start, discover_end = min(pending), max(pending)
@@ -419,6 +431,17 @@ def run_historical_backfill(
 
     for index, day in enumerate(days):
         key = day.isoformat()
+        if cancel_check is not None and cancel_check():
+            issues.append(f"{key}: cancelled by operator; remaining days skipped")
+            for pending_day in days[index:]:
+                completed[pending_day.isoformat()] = {
+                    "status": "skipped",
+                    "quotes": 0,
+                    "gaps": 0,
+                    "run_id": "",
+                }
+            save_manifest()
+            break
         if completed.get(key, {}).get("status") in done_statuses:
             continue
         refs = refs_by_date.get(key, {})
@@ -454,6 +477,8 @@ def run_historical_backfill(
                 "gaps": len(outcome.gaps),
                 "run_id": outcome.run_id,
             }
+        meter = current_meter()
+        manifest.update(meter.stats() if meter is not None else {})
         save_manifest()
 
     meter = current_meter()
@@ -466,4 +491,6 @@ def run_historical_backfill(
         max_cost=max_cost,
         retry_empty=retry_empty,
         paid_calls=meter.calls if meter is not None else 0,
+        call_stats=meter.stats() if meter is not None else {},
+        orchestrator_run_id=orchestrator_run_id,
     )

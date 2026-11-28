@@ -65,7 +65,7 @@ def retention_readiness(
     today: date,
     partitions: Sequence[date],
     *,
-    longest_txn_seconds: int,
+    longest_txn_seconds: float,
     measured_index_bloat_ratio: float = 0.0,
 ) -> dict[str, Any]:
     """Machine-readable readiness report for the live retention job / load test."""

@@ -3,6 +3,8 @@
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from pydantic import SecretStr
+
 from media_quotes.cli.audit import _audit_report, _write_audit
 from media_quotes.config import Settings
 from media_quotes.models import ExportQuoteRecord, VerificationRecord
@@ -39,7 +41,11 @@ def _record() -> ExportQuoteRecord:
 
 
 def _report(persist: bool) -> dict[str, object]:
-    settings = Settings(persist_to_postgres=persist)
+    settings = Settings(
+        _env_file=None,
+        persist_to_postgres=persist,
+        postgres_password=SecretStr("test-password"),
+    )
     return _audit_report(
         settings,
         report_date=date(2026, 11, 19),

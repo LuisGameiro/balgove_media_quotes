@@ -115,6 +115,18 @@ def test_retention_readiness() -> None:
     assert report["blob_cutoff"] == "2026-05-24"
     assert any(name.endswith("2026_10") for name in report["partitions_to_detach"])
     assert any(name.endswith("2026_11") for name in report["partitions_hot"])
+    assert report["index_bloat_ratio"] == 0.0
+    assert report["index_bloat_ok"] is True
+
+    measured = retention_readiness(
+        RetentionPolicy(),
+        date(2026, 11, 20),
+        [date(2026, 11, 1)],
+        longest_txn_seconds=10.5,
+        measured_index_bloat_ratio=0.42,
+    )
+    assert measured["index_bloat_ratio"] == 0.42
+    assert measured["index_bloat_ok"] is False
 
 
 def test_review_seed_list_and_decide_round_trip(tmp_path: Path, capsys) -> None:

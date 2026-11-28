@@ -27,6 +27,7 @@ from typing import Any, cast
 import dagster as dg
 from pydantic import Field, field_validator
 
+from .ai.metering import CallMeter, call_meter
 from .config import DEFAULT_TOPIC_ID, Settings, get_settings
 from .db.resources import DatabaseResourceHandle
 from .enums import ACQUISITION_PROVENANCES, AcquisitionProvenance
@@ -66,6 +67,14 @@ def _context_run_key(context: dg.AssetExecutionContext) -> str:
         except Exception:
             key = ""
     return str(key or "")
+
+
+def _dagster_run_id(context: dg.AssetExecutionContext) -> str:
+    """Read the real Dagster run id without the deprecated context.run_id property."""
+    try:
+        return str(context.run.run_id)
+    except Exception:  # direct asset invocation has no run
+        return ""
 
 
 def _pipeline_run_id(
@@ -112,6 +121,8 @@ class BackfillConfig(dg.Config):
     browser: bool = False
     inference: str = "offline"
     accept_source_gaps: bool = False
+    allow_paid: bool = False
+    max_calls: int | None = None
 
     @field_validator("batch_days")
     @classmethod
@@ -126,6 +137,22 @@ class BackfillConfig(dg.Config):
         if value not in {"offline", "env"}:
             raise ValueError("inference must be offline or env")
         return value
+
+    @field_validator("max_calls")
+    @classmethod
+    def _validate_max_calls(cls, value: int | None) -> int | None:
+        if value is not None and value <= 0:
+            raise ValueError("max_calls must be positive when set")
+        return value
+
+
+class SourceActionConfig(dg.Config):
+    """Operator action on one source; live network work requires ``live: true``."""
+
+    source_id: str
+    topic_id: str | None = None
+    live: bool = False
+    limit: int = 10
 
 
 class CheckConfig(dg.Config):
@@ -369,17 +396,33 @@ def _log_pipeline_events(context: dg.AssetExecutionContext, result: DailyPipelin
         )
 
 
-def _observed_retention_months(settings: Settings, database: DatabaseResourceHandle) -> list[date]:
-    """Read observed partition months only when persistence is enabled.
-
-    Offline runs report no months so the retention planner cannot fabricate partitions.
-    """
+def _retention_health(settings: Settings, database: DatabaseResourceHandle) -> dict[str, Any]:
+    """Read physical partitions and live safety measurements from PostgreSQL."""
     if not settings.persist_to_postgres:
-        return []
-    from .db.repository import observed_audit_months
+        return {
+            "partition_months": [],
+            "default_partition_rows": 0,
+            "default_partition_months": [],
+            "longest_txn_seconds": 0.0,
+            "index_bloat_ratio": None,
+        }
+    from .db.repository import (
+        audit_partition_health,
+        measure_index_bloat_ratio,
+        measure_longest_transaction_seconds,
+    )
 
     with database.context()(settings) as session:
-        return observed_audit_months(session)
+        return {
+            **audit_partition_health(session),
+            "longest_txn_seconds": measure_longest_transaction_seconds(session),
+            "index_bloat_ratio": measure_index_bloat_ratio(session),
+        }
+
+
+def _observed_retention_months(settings: Settings, database: DatabaseResourceHandle) -> list[date]:
+    """Compatibility helper returning physical partition months only."""
+    return list(_retention_health(settings, database)["partition_months"])
 
 
 def build_definitions() -> dg.Definitions:
@@ -630,22 +673,28 @@ def build_definitions() -> dg.Definitions:
 
         if config.max_cost is None or config.max_cost <= 0 or not math.isfinite(config.max_cost):
             raise ValueError("max_cost must be positive and finite when execute=true")
+        if config.allow_paid and not config.max_calls:
+            raise ValueError("allow_paid requires a positive max_calls")
+        meter = CallMeter(config.max_calls) if config.allow_paid and config.max_calls else None
         effective_settings = (
             app_settings.offline_copy() if config.inference == "offline" else app_settings
         )
         batches: list[dict[str, Any]] = []
         for batch_start, batch_end in batch_ranges:
-            summary = run_historical_backfill(
-                effective_settings,
-                start=batch_start,
-                end=batch_end,
-                max_cost=config.max_cost,
-                topic_id=config.topic_id,
-                # Unfiltered runs must keep canonical scope; resolved rows would narrow it.
-                source_ids=requested_ids,
-                retry_empty=config.retry_empty,
-                browser=config.browser,
-            )
+            with call_meter(meter):
+                summary = run_historical_backfill(
+                    effective_settings,
+                    start=batch_start,
+                    end=batch_end,
+                    max_cost=config.max_cost,
+                    topic_id=config.topic_id,
+                    # Unfiltered runs must keep canonical scope; resolved rows would narrow it.
+                    source_ids=requested_ids,
+                    retry_empty=config.retry_empty,
+                    browser=config.browser,
+                    allow_paid=config.allow_paid,
+                    orchestrator_run_id=_dagster_run_id(context),
+                )
             statuses = {str(k): int(v) for k, v in summary.get("statuses", {}).items()}
             batch = {
                 "range": f"{batch_start.isoformat()}..{batch_end.isoformat()}",
@@ -655,6 +704,8 @@ def build_definitions() -> dg.Definitions:
                 "discovered": int(summary.get("discovered", 0)),
                 "fetched": int(summary.get("fetched", 0)),
                 "paid_calls": int(summary.get("paid_calls", 0)),
+                "call_stats": dict(summary.get("call_stats", {})),
+                "orchestrator_run_id": str(summary.get("orchestrator_run_id", "")),
                 "statuses": statuses,
             }
             batches.append(batch)
@@ -690,13 +741,19 @@ def build_definitions() -> dg.Definitions:
                     f"Archive backfill batch {batch['range']} incomplete: {incomplete}"
                 )
 
-        totals = {
+        totals: dict[str, Any] = {
             "quotes": sum(batch["quotes"] for batch in batches),
             "gaps": sum(batch["gaps"] for batch in batches),
             "discovered": sum(batch["discovered"] for batch in batches),
             "fetched": sum(batch["fetched"] for batch in batches),
             "paid_calls": sum(batch["paid_calls"] for batch in batches),
         }
+        call_stats: dict[str, int] = {}
+        for batch in batches:
+            raw_stats = cast("dict[str, int]", batch.get("call_stats") or {})
+            for key, value in raw_stats.items():
+                call_stats[key] = call_stats.get(key, 0) + int(value)
+        totals["call_stats"] = call_stats
         context.add_output_metadata(
             {
                 "execute": True,
@@ -707,6 +764,111 @@ def build_definitions() -> dg.Definitions:
             }
         )
         return {"execute": True, "batches": batches, **totals}
+
+    @dg.asset(
+        code_version=CODE_VERSION,
+        name="manual_source_fetch",
+        group_name="media_quotes_collection",
+        owners=["team:Balgove Innovations"],
+        tags={
+            "domain": "media_quotes",
+            "work": "live_collection",
+            "collection": "media_quotes",
+        },
+        description="One-source live fetch; defaults to a plan with no network calls.",
+    )
+    def manual_source_fetch(
+        context: dg.AssetExecutionContext,
+        config: SourceActionConfig,
+        settings: dg.ResourceParam[Settings],
+    ) -> dict[str, Any]:
+        from .adapters import BlobCache
+        from .cli.common import _load_registry
+        from .ingestion.fetch import fetch_policy_from
+        from .ingestion.live import collect_live_source
+        from .source_configs import load_source_config
+        from .topics import load_topic_pack
+
+        topic_id = config.topic_id or DEFAULT_TOPIC_ID
+        row = next(
+            (item for item in _load_registry(settings) if item.source_id == config.source_id),
+            None,
+        )
+        if row is None:
+            raise ValueError(f"unknown source_id {config.source_id!r}")
+        source_config = load_source_config(config.source_id, settings.sources_dir)
+        feed_url = source_config.discovery_feed_url(topic_id) or row.feed_url
+        plan = {
+            "source_id": config.source_id,
+            "topic_id": topic_id,
+            "feed_url": feed_url,
+            "live": config.live,
+            "orchestrator_run_id": _dagster_run_id(context),
+        }
+        context.add_output_metadata(plan)
+        if not config.live:
+            return {**plan, "status": "plan-only; no network calls", "articles": 0}
+        result = collect_live_source(
+            row,
+            feed_url=feed_url,
+            policy=fetch_policy_from(settings),
+            topic_pack=load_topic_pack(topic_id, settings.topics_dir),
+            cache=BlobCache(settings.blob_dir),
+            source_config=source_config,
+            limit=config.limit,
+        )
+        return {
+            **plan,
+            "status": result.route,
+            "articles": len(result.articles),
+            "errors": list(result.errors),
+        }
+
+    @dg.asset(
+        code_version=CODE_VERSION,
+        name="source_admission_probe",
+        group_name="media_quotes_collection",
+        owners=["team:Balgove Innovations"],
+        tags={
+            "domain": "media_quotes",
+            "work": "live_collection",
+            "collection": "media_quotes",
+        },
+        description="Admission probe for one source; a probe never grants rights.",
+    )
+    def source_admission_probe(
+        context: dg.AssetExecutionContext,
+        config: SourceActionConfig,
+        settings: dg.ResourceParam[Settings],
+    ) -> dict[str, Any]:
+        from .ingestion.admission import probe_source_live
+        from .source_configs import load_source_config
+
+        topic_id = config.topic_id or DEFAULT_TOPIC_ID
+        if not config.live:
+            plan = {
+                "source_id": config.source_id,
+                "topic_id": topic_id,
+                "live": False,
+                "orchestrator_run_id": _dagster_run_id(context),
+            }
+            context.add_output_metadata(plan)
+            return {**plan, "status": "plan-only; no network calls"}
+        report = probe_source_live(
+            load_source_config(config.source_id, settings.sources_dir),
+            settings=settings,
+            topic_id=topic_id,
+        )
+        metadata = {
+            "source_id": config.source_id,
+            "topic_id": topic_id,
+            "live": True,
+            "orchestrator_run_id": _dagster_run_id(context),
+            "report_path": str(report.get("report_path", "")),
+            "admission_ready": bool(report.get("admission_ready", False)),
+        }
+        context.add_output_metadata(metadata)
+        return {**metadata, "probe_granted_rights": False}
 
     @dg.asset(
         code_version=CODE_VERSION,
@@ -808,16 +970,30 @@ def build_definitions() -> dg.Definitions:
         from .risk_controls.retention import RetentionPolicy
 
         today = settings.report_date
-        months = _observed_retention_months(settings, database)
-        report = retention_readiness(RetentionPolicy(), today, months, longest_txn_seconds=0)
-        report.pop("longest_txn_ok", None)  # no live measurement exists in offline mode
-        report["partition_months_observed"] = settings.persist_to_postgres
+        health = _retention_health(settings, database)
+        months = list(health["partition_months"])
+        ratio = health["index_bloat_ratio"]
+        report = retention_readiness(
+            RetentionPolicy(),
+            today,
+            months,
+            longest_txn_seconds=float(health["longest_txn_seconds"]),
+            measured_index_bloat_ratio=ratio,
+        )
+        if not settings.persist_to_postgres:
+            report.pop("longest_txn_ok", None)
+        report["partition_months_observed"] = bool(months)
+        report["default_partition_rows"] = int(health["default_partition_rows"])
+        report["default_partition_months"] = [
+            month.isoformat() for month in health["default_partition_months"]
+        ]
         hot_count = len(report["partitions_hot"])
         detach_count = len(report["partitions_to_detach"])
         context.log.info(
             f"Retention readiness check: hot={hot_count}, detach={detach_count}; "
-            "partition months observed="
-            f"{'yes' if months else 'no (no plan fabricated)'}; lock duration not measured"
+            f"default_rows={report['default_partition_rows']}; "
+            f"longest_txn_seconds={health['longest_txn_seconds']:.1f}; "
+            f"index_bloat_measured={ratio is not None}"
         )
         context.add_output_metadata(
             {
@@ -826,9 +1002,11 @@ def build_definitions() -> dg.Definitions:
                 "audit_rows_dropped": bool(report["audit_rows_dropped"]),
                 "hot_partition_count": hot_count,
                 "detach_partition_count": detach_count,
+                "default_partition_rows": report["default_partition_rows"],
                 "max_index_bloat_ratio": float(report["max_index_bloat_ratio"]),
-                "index_bloat_ratio": float(report["index_bloat_ratio"]),
-                "index_bloat_ok": bool(report["index_bloat_ok"]),
+                "index_bloat_ratio": float(ratio) if ratio is not None else 0.0,
+                "index_bloat_measured": ratio is not None,
+                "index_bloat_ok": ratio is not None and report["index_bloat_ok"] is True,
                 "plan_json": dg.MetadataValue.json(report),
             }
         )
@@ -849,18 +1027,32 @@ def build_definitions() -> dg.Definitions:
         from .risk_controls.retention import RetentionPolicy
 
         today = settings.report_date
-        months = _observed_retention_months(settings, database)
-        report = retention_readiness(RetentionPolicy(), today, months, longest_txn_seconds=0)
-        bloat_ok = bool(report.get("index_bloat_ok", True))
-        ratio = float(report.get("index_bloat_ratio", 0.0))
-        max_ratio = float(report.get("max_index_bloat_ratio", 0.30))
+        health = _retention_health(settings, database)
+        ratio = health["index_bloat_ratio"]
+        report = retention_readiness(
+            RetentionPolicy(),
+            today,
+            list(health["partition_months"]),
+            longest_txn_seconds=float(health["longest_txn_seconds"]),
+            measured_index_bloat_ratio=ratio,
+        )
+        bloat_ok = report["index_bloat_ok"] is True
+        max_ratio = float(report["max_index_bloat_ratio"])
         return dg.AssetCheckResult(
             passed=bloat_ok,
             severity=dg.AssetCheckSeverity.ERROR,
-            metadata={"index_bloat_ratio": ratio, "max_index_bloat_ratio": max_ratio},
-            description=f"Index bloat ratio {ratio:.2%} exceeds limit {max_ratio:.2%}"
-            if not bloat_ok
-            else None,
+            metadata={
+                "index_bloat_ratio": float(ratio) if ratio is not None else 0.0,
+                "index_bloat_measured": ratio is not None,
+                "max_index_bloat_ratio": max_ratio,
+            },
+            description=(
+                "Index bloat is not measured; install pgstattuple or provide a measurement backend"
+                if ratio is None
+                else f"Index bloat ratio {ratio:.2%} exceeds limit {max_ratio:.2%}"
+                if not bloat_ok
+                else None
+            ),
         )
 
     @dg.asset_check(
@@ -1164,13 +1356,24 @@ def build_definitions() -> dg.Definitions:
     job = dg.define_asset_job(
         name="daily_quotes_digest_job",
         selection=[daily_quotes_digest],
-        tags={"domain": "media_quotes"},
+        tags={"domain": "media_quotes", "work": "live_collection", "collection": "media_quotes"},
     )
 
     backfill_job = dg.define_asset_job(
         name="archive_backfill_job",
         selection=[archive_backfill],
-        tags={"domain": "media_quotes", "work": "archive_backfill"},
+        tags={"domain": "media_quotes", "work": "archive_backfill", "collection": "media_quotes"},
+    )
+
+    source_fetch_job = dg.define_asset_job(
+        name="manual_source_fetch_job",
+        selection=[manual_source_fetch],
+        tags={"domain": "media_quotes", "work": "live_collection", "collection": "media_quotes"},
+    )
+    source_probe_job = dg.define_asset_job(
+        name="source_admission_probe_job",
+        selection=[source_admission_probe],
+        tags={"domain": "media_quotes", "work": "live_collection", "collection": "media_quotes"},
     )
 
     governance_job = dg.define_asset_job(
@@ -1320,6 +1523,8 @@ def build_definitions() -> dg.Definitions:
         assets=[
             daily_quotes_digest,
             archive_backfill,
+            manual_source_fetch,
+            source_admission_probe,
             gold_set_evaluation,
             retention_readiness_report,
         ],
@@ -1333,7 +1538,7 @@ def build_definitions() -> dg.Definitions:
             gold_set_thresholds_met,
             retention_index_bloat_within_limit,
         ],
-        jobs=[job, backfill_job, governance_job],
+        jobs=[job, backfill_job, source_fetch_job, source_probe_job, governance_job],
         schedules=[daily_digest_schedule, tier1_six_hourly_schedule],
         sensors=[review_queue_sla_sensor],
         resources=job_resource_defs,

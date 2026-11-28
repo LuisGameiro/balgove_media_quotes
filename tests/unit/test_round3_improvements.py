@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import SecretStr
 
 from media_quotes.adapters.html_extractor import (
     _params_from_hints,
@@ -81,6 +82,7 @@ def test_eval_uses_default_session_context(monkeypatch: pytest.MonkeyPatch, tmp_
         audit_dir=tmp_path,
         report_date=date(2026, 11, 20),
         persist_to_postgres=True,
+        postgres_password=SecretStr("test-password"),
     )
 
     session_opened = False

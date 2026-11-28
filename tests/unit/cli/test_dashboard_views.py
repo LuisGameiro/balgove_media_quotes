@@ -5,13 +5,31 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
+from conftest import settings_for
 from media_quotes.dashboard import (
     _latest_audit,
+    _mode_description,
+    browse_quotes,
     coverage_by_day_matrix,
     coverage_heatmap_option,
     daily_source_coverage,
+    latest_digests,
+    run_scopes,
 )
+
+
+def test_mode_description_follows_selected_audit_provenance(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path, persist_to_postgres=False)
+
+    assert (
+        _mode_description({"provenance": "live_feed", "source_mode": "live"}, settings)
+        == "live_feed (live)"
+    )
+    assert _mode_description({"provenance": "fixture"}, settings) == (
+        "synthetic fixture replay (no live evidence)"
+    )
 
 
 def write_audit(
@@ -270,3 +288,46 @@ def test_daily_source_coverage_fails_open_on_malformed_filename(tmp_path: Path) 
     assert daily_source_coverage(tmp_path) == [
         {"date": "2020-01-01", "source_id": "handwritten", "quotes": 1}
     ]
+
+
+def test_run_scopes_expose_scoped_artifacts_without_touching_canonical(tmp_path: Path) -> None:
+    audit_dir = tmp_path / "audit"
+    export_dir = tmp_path / "quotes"
+    digest_dir = tmp_path / "digests"
+    scope = "live-t1"
+    write_audit(
+        audit_dir / "runs" / scope,
+        {"provenance": "live_feed", "coverage": [{"source_id": "scoped", "quotes": 4}]},
+    )
+    write_audit(
+        audit_dir,
+        {"provenance": "live_feed", "coverage": [{"source_id": "canonical", "quotes": 1}]},
+    )
+    quote_path = export_dir / "runs" / scope / "quotes-2026-11-27.jsonl"
+    quote_path.parent.mkdir(parents=True, exist_ok=True)
+    quote_path.write_text(
+        json.dumps(
+            {
+                "quote_id": "Q-SCOPED",
+                "provenance": "live_feed",
+                "topic_id": "ukraine-war",
+                "quote_text_en": "scoped quote",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    digest_path = digest_dir / "runs" / scope / "2026-11-27.md"
+    digest_path.parent.mkdir(parents=True, exist_ok=True)
+    digest_path.write_text("scoped digest", encoding="utf-8")
+
+    settings = SimpleNamespace(audit_dir=audit_dir, export_dir=export_dir, digest_dir=digest_dir)
+    assert run_scopes(settings) == [scope]
+
+    scoped_audit = audit_dir / "runs" / scope
+    assert _latest_audit(scoped_audit)["coverage"][0]["source_id"] == "scoped"
+    assert _latest_audit(audit_dir)["coverage"][0]["source_id"] == "canonical"
+    assert [row["quote_id"] for row in browse_quotes(export_dir / "runs" / scope)] == ["Q-SCOPED"]
+    assert browse_quotes(export_dir) == []
+    assert latest_digests(digest_dir / "runs" / scope) == [("2026-11-27", "scoped digest")]
+    assert latest_digests(digest_dir) == []

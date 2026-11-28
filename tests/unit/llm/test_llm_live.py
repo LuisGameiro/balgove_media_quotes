@@ -252,3 +252,59 @@ def test_make_provider_resolution() -> None:
     assert "STAND-IN INFERENCE" in inf
     with pytest.raises(ValidationError):
         Settings(_env_file=None, llm_provider="unsupported_provider")
+
+
+def test_cache_hit_counts_in_meter_without_billing() -> None:
+    from media_quotes.ai.metering import CallMeter, call_meter
+
+    meter = CallMeter(max_calls=1)
+    cached = LLMDecision(output={"cached": True})
+    c = client(FakeChat(), cache_lookup=lambda _key: cached)
+    with call_meter(meter):
+        assert c.respond(request()).cached is True
+    assert meter.cache_hits == 1
+    assert meter.billed == 0
+    assert meter.calls == 0
+
+
+def test_duplicate_billed_key_fails_closed_before_provider_call() -> None:
+    from media_quotes.ai.metering import CallMeter, call_meter
+    from media_quotes.exceptions import BudgetExceededError
+
+    meter = CallMeter(max_calls=2)
+    responses = FakeChat()
+    c = client(responses)
+    with call_meter(meter):
+        c.respond(request())
+        with pytest.raises(BudgetExceededError, match="duplicate billed cache key"):
+            c.respond(request())
+    assert len(responses.calls) == 1
+    assert meter.duplicate_billed_calls == 1
+    assert meter.billed == 1
+
+
+def test_failed_provider_call_allows_retry_with_same_key() -> None:
+    from media_quotes.ai.metering import CallMeter, call_meter
+
+    class FlakyChat(FakeChat):
+        def __init__(self) -> None:
+            super().__init__()
+            self._ok = FakeChat()
+            self.fail_next = True
+
+        def create(self, **kwargs: object) -> object:
+            self.calls.append(kwargs)
+            if self.fail_next:
+                self.fail_next = False
+                raise RuntimeError("network down")
+            return self._ok.create(**kwargs)
+
+    meter = CallMeter(max_calls=1)
+    responses = FlakyChat()
+    c = client(responses)
+    with call_meter(meter):
+        with pytest.raises(RuntimeError, match="network down"):
+            c.respond(request())
+        assert meter.billed == 0
+        assert c.respond(request()).output == {"text": '{"text":"ok"}'}
+    assert len(responses.calls) == 2

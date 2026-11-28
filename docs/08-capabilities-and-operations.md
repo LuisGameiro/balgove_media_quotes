@@ -56,7 +56,7 @@ Key safety defaults:
 - `run_all.ps1` is a thin demo wrapper, not a production scheduler.
 ## Sources and rights
 
-There are 28 registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only nine are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, TASS, Xinhua and Global Times. Anadolu, Kyiv Independent, The Hindu, The Indian Express and Yonhap await rights review; AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
+There are 28 registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only 12 are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times. Anadolu and Yonhap are rights-approved but operationally blocked. AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
 
 The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it is enabled, has approved rights and a licence reference, has a permitted access mode, and uses an enumerable discovery method other than `web`. `availability_status` and `tier_block` are informational fields; they do not change the `usable` result. Reuters is therefore T0-usable despite its blocked route.
 
@@ -72,16 +72,16 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | DW | 3 | yes | en | no | live | RSS |
 | Le Monde | 4 | no | fr | no | live | RSS |
 | Al Jazeera | 2 | yes | en | no | live | sitemap |
-| Kyiv Independent | 3 | no | en | no | live | RSS |
+| Kyiv Independent | 3 | yes | en | no | live | RSS |
 | Ukrainska Pravda | 4 | no | uk | no | live | sitemap |
 | Suspilne | 4 | no | uk | no | live | sitemap |
 | Interfax-Ukraine | 2 | yes | en | no | live | sitemap |
-| Anadolu Agency | 3 | no | en | yes | live | RSS |
-| The Hindu | 3 | no | en | no | live | RSS |
-| The Indian Express | 3 | no | en | no | live | RSS |
+| Anadolu Agency | 3 | no | en | yes | blocked | RSS |
+| The Hindu | 3 | yes | en | no | partial_body | RSS |
+| The Indian Express | 3 | yes | en | no | partial_body | RSS |
 | SCMP | 5 | no | en | no | partial_body | RSS |
 | Kyodo News | 5 | no | en | no | accessible_no_quotes | RSS |
-| Yonhap | 3 | no | en | no | live | RSS |
+| Yonhap | 3 | no | en | no | blocked | RSS |
 | GDELT | 5 | no | en | no | discovery_only | licensed_database |
 | Guardian Open Platform | 5 | no | en | no | discovery_only | API |
 | New York Times APIs | 5 | no | en | no | blocked | RSS |
@@ -93,7 +93,7 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 
 Six state-controlled sources are claim-only: Anadolu, RT, TASS, RIA Novosti, Xinhua and Global Times. Their material is labelled perspective and never treated as established fact.
 
-BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Nine Tier 1–3 sources are enabled; Anadolu, Kyiv Independent, The Hindu, The Indian Express and Yonhap await rights review. AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-paywall gaps; Anadolu remains claim-only.
+BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Twelve Tier 1–3 sources are enabled; Anadolu and Yonhap are operationally blocked after canary failures, AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-body gaps; Anadolu remains claim-only.
 
 Translation rights are unconfirmed for all registered routes, including Reuters and BBC. `TRANSLATION_MODE=translate` would currently skip every quote because no route has `translation_rights_confirmed=true`.
 
@@ -148,7 +148,7 @@ uv run python -m media_quotes run --date 2026-11-23 --live
 
 The consolidated schema defines `sources`, `pipeline_runs`, `articles`, `quotes`, `quote_classifications`, `obsolescence_flags`, `digests`, `audit_events`, `gold_set_labels`, `eval_runs`, `decision_cache` and `storage_partitions`. Quotes carry content hashes, offsets, DOM paths, verification details, provenance, topic status, translation metadata and licence references. They also carry `speaker` and `speaker_resolved`; a byline in `article_author` is not a speaker. Audit events are partitioned by month.
 
-Idempotent upserts protect business rows; decision-cache writes survive later pipeline rollbacks. Quote text and offsets are intended to be immutable. There is no Alembic chain and no downgrade migration; rollback is backup and restore.
+Idempotent upserts protect business rows; decision-cache writes survive later pipeline rollbacks. Quote text and offsets are intended to be immutable. Audit partitions are provisioned for the current and next UTC month at bootstrap and on runtime audit writes; rows already in `DEFAULT` are moved before attachment. Retention reads physical partitions from `pg_inherits` and exposes unpartitioned rows. Runtime connections have configurable connect/statement timeouts and pool bounds; bootstrap DDL disables the statement timeout. There is no Alembic chain and no downgrade migration; rollback is backup and restore.
 
 ### Postgres-backed workflows
 
@@ -217,7 +217,7 @@ The current checkout has two live launch models. UI materialization is daemon-ma
 | `tier1_six_hourly_schedule` | Every six hours; code default stopped, check local/persisted state |
 | `review_queue_sla_sensor` | Checks review queues every five minutes; code default stopped, check local/persisted state |
 
-Asset checks cover export schema, audit gates, gap disclosure, T0 boundary, quote rights limits, live-export provenance, gold-set thresholds and index bloat.
+Asset checks cover export schema, audit gates, gap disclosure, T0 boundary, quote rights limits, live-export provenance, gold-set thresholds and measured index bloat. The bloat check fails explicitly when measurement is unavailable rather than passing on a hardcoded zero.
 
 ### Development commands
 

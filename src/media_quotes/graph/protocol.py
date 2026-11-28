@@ -6,7 +6,7 @@ the Neo4j session/driver semantics.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -19,6 +19,7 @@ class GraphSyncStats:
     sources_projected: int = 0
     articles_projected: int = 0
     speakers_projected: int = 0
+    fixture_records_skipped: int = 0
     errors: list[str] = field(default_factory=list)
 
 
@@ -53,12 +54,24 @@ def consume_write(result: GraphResultProtocol) -> None:
             raise RuntimeError(f"Neo4j write failed: {notification}")
 
 
+class GraphWriteTransactionProtocol(Protocol):
+    """Protocol for a managed Neo4j write transaction."""
+
+    def run(
+        self, query: str, parameters: Mapping[str, Any] | None = None, **kwargs: Any
+    ) -> GraphResultProtocol: ...
+
+
 class GraphSessionProtocol(Protocol):
     """Protocol for a Neo4j session."""
 
     def run(
         self, query: str, parameters: Mapping[str, Any] | None = None, **kwargs: Any
     ) -> GraphResultProtocol: ...
+
+    def execute_write(
+        self, transaction_function: Callable[[GraphWriteTransactionProtocol], Any]
+    ) -> Any: ...
 
     def close(self) -> None: ...
 

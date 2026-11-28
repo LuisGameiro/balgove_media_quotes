@@ -18,7 +18,7 @@ from typing import Any, Final, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..exceptions import ConfigError
-from .metering import record_call
+from .metering import record_cache_hit, record_call
 
 STRICT = ConfigDict(strict=True, extra="forbid")
 _FORBIDDEN_PATTERNS = (
@@ -234,14 +234,16 @@ class PinnedOpenAIClient:
         if self.cache_hooks is not None:
             cached = cast("LLMDecision | None", self.cache_hooks.lookup(request))
             if cached is not None:
+                record_cache_hit()
                 return cached.model_copy(update={"cached": True})
         elif self.cache_lookup is not None:
             cached = self.cache_lookup(request.cache_key)
             if cached is not None:
+                record_cache_hit()
                 return cached.model_copy(update={"cached": True})
 
-        # One hard-capped provider call: cache hits return above, failures release the slot.
-        meter = record_call()
+        # One hard-capped provider call: duplicate keys fail closed before the create below.
+        meter = record_call(request.cache_key)
         try:
             response = self.client.chat.completions.create(
                 model=self.model_snapshot,
@@ -255,7 +257,7 @@ class PinnedOpenAIClient:
             )
         except Exception:
             if meter is not None:
-                meter.release()
+                meter.release(request.cache_key)
             raise
         choice = response.choices[0]
         message = getattr(choice, "message", None)

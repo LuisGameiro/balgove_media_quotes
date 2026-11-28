@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import time
-from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -61,9 +60,24 @@ def test_jobs_carry_concurrency_tag() -> None:
         "daily_quotes_digest_job",
         "archive_backfill_job",
         "governance_audit_job",
+        "manual_source_fetch_job",
+        "source_admission_probe_job",
     ):
         assert defs.resolve_job_def(name).run_tags.get("domain") == "media_quotes"
     assert defs.resolve_job_def("archive_backfill_job").run_tags.get("work") == "archive_backfill"
+    for name in (
+        "daily_quotes_digest_job",
+        "manual_source_fetch_job",
+        "source_admission_probe_job",
+    ):
+        assert defs.resolve_job_def(name).run_tags.get("work") == "live_collection"
+    for name in (
+        "daily_quotes_digest_job",
+        "archive_backfill_job",
+        "manual_source_fetch_job",
+        "source_admission_probe_job",
+    ):
+        assert defs.resolve_job_def(name).run_tags.get("collection") == "media_quotes"
 
 
 def _check_names(defs: Any) -> list[str]:
@@ -82,12 +96,16 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
         "archive_backfill",
         "daily_quotes_digest",
         "gold_set_evaluation",
+        "manual_source_fetch",
         "retention_readiness_report",
+        "source_admission_probe",
     ]
     assert sorted(job.name for job in defs.jobs or []) == [
         "archive_backfill_job",
         "daily_quotes_digest_job",
         "governance_audit_job",
+        "manual_source_fetch_job",
+        "source_admission_probe_job",
     ]
     assert [schedule.name for schedule in defs.schedules or []] == [
         "daily_digest_schedule",
@@ -428,6 +446,10 @@ def test_materialize_governance_job_in_process(
 
     check_evals = result.get_asset_check_evaluations()
     assert any(ev.check_name == "gold_set_thresholds_met" and ev.passed for ev in check_evals)
+    assert any(
+        ev.check_name == "retention_index_bloat_within_limit" and not ev.passed
+        for ev in check_evals
+    )
     mat_events = {
         ev.materialization.asset_key.to_user_string(): ev.materialization.metadata
         for ev in result.get_asset_materialization_events()
@@ -438,34 +460,25 @@ def test_materialize_governance_job_in_process(
     assert isinstance(mat_events["retention_readiness_report"]["plan_json"], dg.JsonMetadataValue)
 
 
-def test_observed_retention_months_helper_gates_on_persistence(tmp_path: Path) -> None:
-    from media_quotes.db.resources import DatabaseResourceHandle
-
-    class _MonthRows:
-        def __init__(self, months: list[datetime]) -> None:
-            self._months = months
-
-        def scalars(self) -> _MonthRows:
-            return self
-
-        def all(self) -> list[datetime]:
-            return self._months
-
-    class _ObservedSession:
-        def execute(self, statement: object) -> _MonthRows:
-            return _MonthRows([datetime(2026, 10, 6, 9, 0), datetime(2026, 11, 3, 9, 0)])
-
-    @contextmanager
-    def session_factory(_settings: Settings):  # type: ignore[no-untyped-def]
-        yield _ObservedSession()
-
-    database = DatabaseResourceHandle(session_factory)
+def test_observed_retention_months_helper_gates_on_persistence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    database = cast(Any, object())
     offline = _make_settings(tmp_path)  # persist_to_postgres=False
     assert orchestration._observed_retention_months(offline, database) == []
+
+    health = {
+        "partition_months": [date(2026, 10, 1), date(2026, 11, 1)],
+        "default_partition_rows": 0,
+        "default_partition_months": [],
+        "longest_txn_seconds": 0.0,
+        "index_bloat_ratio": None,
+    }
+    monkeypatch.setattr(orchestration, "_retention_health", lambda _settings, _database: health)
     live = offline.model_copy(update={"persist_to_postgres": True})
     assert orchestration._observed_retention_months(live, database) == [
-        date(2026, 10, 6),
-        date(2026, 11, 3),
+        date(2026, 10, 1),
+        date(2026, 11, 1),
     ]
 
 
@@ -496,7 +509,14 @@ def test_retention_uses_observed_months_when_persisting(
     )
 
     observed = [date(2026, 10, 1), date(2026, 11, 1)]
-    monkeypatch.setattr(orchestration, "_observed_retention_months", lambda s, d: observed)
+    health = {
+        "partition_months": observed,
+        "default_partition_rows": 0,
+        "default_partition_months": [],
+        "longest_txn_seconds": 0.0,
+        "index_bloat_ratio": 0.10,
+    }
+    monkeypatch.setattr(orchestration, "_retention_health", lambda _settings, _database: health)
 
     readiness_calls: list[list[date]] = []
     real_readiness = restore_drill.retention_readiness
@@ -518,6 +538,10 @@ def test_retention_uses_observed_months_when_persisting(
     # The asset and its index-bloat check both plan from the observed months.
     assert len(readiness_calls) >= 2
     assert all(months == observed for months in readiness_calls)
+    assert any(
+        ev.check_name == "retention_index_bloat_within_limit" and ev.passed
+        for ev in result.get_asset_check_evaluations()
+    )
 
 
 def test_review_queue_sla_sensor_healthy_and_overdue(
@@ -1042,6 +1066,35 @@ def _backfill_summary(start: date, end: date, **overrides: object) -> dict[str, 
     }
 
 
+def test_manual_source_assets_default_to_plan_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    defs = build_definitions()
+
+    fetch_job = defs.resolve_job_def("manual_source_fetch_job")
+    fetch_result = fetch_job.execute_in_process(
+        run_config={"ops": {"manual_source_fetch": {"config": {"source_id": "bbc", "live": False}}}}
+    )
+    assert fetch_result.success
+    fetch_out = fetch_result.output_for_node("manual_source_fetch")
+    assert fetch_out["status"] == "plan-only; no network calls"
+    assert fetch_out["source_id"] == "bbc"
+    assert fetch_out["orchestrator_run_id"]
+
+    probe_job = defs.resolve_job_def("source_admission_probe_job")
+    probe_result = probe_job.execute_in_process(
+        run_config={
+            "ops": {"source_admission_probe": {"config": {"source_id": "bbc", "live": False}}}
+        }
+    )
+    assert probe_result.success
+    probe_out = probe_result.output_for_node("source_admission_probe")
+    assert probe_out["status"] == "plan-only; no network calls"
+    assert probe_out["orchestrator_run_id"]
+
+
 def test_backfill_config_validators() -> None:
     from pydantic import ValidationError
 
@@ -1049,10 +1102,52 @@ def test_backfill_config_validators() -> None:
 
     assert BackfillConfig().batch_days == 5
     assert BackfillConfig().execute is False
+    assert BackfillConfig().allow_paid is False
+    assert BackfillConfig().max_calls is None
     with pytest.raises(ValidationError, match="batch_days must be positive"):
         BackfillConfig(batch_days=0)
     with pytest.raises(ValidationError, match="inference must be offline or env"):
         BackfillConfig(inference="paid")
+    with pytest.raises(ValidationError, match="max_calls must be positive"):
+        BackfillConfig(max_calls=0)
+
+
+def test_archive_backfill_preserves_paid_controls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    seen_caps: list[int] = []
+
+    class FakeMeter:
+        def __init__(self, max_calls: int) -> None:
+            seen_caps.append(max_calls)
+
+        def stats(self) -> dict[str, int]:
+            return {}
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        del settings_arg
+        captured.update(kwargs)
+        return _backfill_summary(kwargs["start"], kwargs["end"])
+
+    monkeypatch.setattr(orchestration, "CallMeter", FakeMeter)
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    result = job.execute_in_process(
+        run_config=_backfill_run_config(
+            _backfill_config(execute=True, max_cost=10, allow_paid=True, max_calls=7)
+        )
+    )
+
+    assert result.success
+    assert seen_caps == [7]
+    assert captured["allow_paid"] is True
 
 
 def test_archive_backfill_plan_is_batched_and_makes_no_calls(

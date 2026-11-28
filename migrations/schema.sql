@@ -323,6 +323,114 @@ BEGIN
 END
 $schema$;
 
+-- Provision audit partitions safely. Rows already in DEFAULT are moved through a standalone
+-- table before ATTACH because PostgreSQL refuses to add an overlapping partition while DEFAULT
+-- contains matching rows. The advisory lock plus parent lock serializes concurrent pipeline writes.
+CREATE OR REPLACE FUNCTION public.provision_audit_partitions(months_ahead integer DEFAULT 1)
+RETURNS void
+LANGUAGE plpgsql
+AS $provision$
+DECLARE
+    month_start date;
+    range_start timestamptz;
+    range_end timestamptz;
+    partition_name text;
+    check_name text;
+    current_month date;
+BEGIN
+    IF months_ahead < 0 OR months_ahead > 24 THEN
+        RAISE EXCEPTION 'months_ahead must be between 0 and 24';
+    END IF;
+
+    PERFORM pg_advisory_xact_lock(hashtext('media_quotes.audit_partitions'));
+    LOCK TABLE public.audit_events IN SHARE ROW EXCLUSIVE MODE;
+    current_month := date_trunc('month', timezone('UTC', now()))::date;
+
+    FOR month_start IN
+        SELECT DISTINCT date_trunc('month', created_at AT TIME ZONE 'UTC')::date
+        FROM public.audit_events_default
+        UNION
+        SELECT generate_series(
+            current_month,
+            current_month + make_interval(months => months_ahead),
+            INTERVAL '1 month'
+        )::date
+        ORDER BY 1
+    LOOP
+        partition_name := format('audit_events_%s', to_char(month_start, 'YYYY_MM'));
+        check_name := partition_name || '_bounds_check';
+        range_start := (month_start::timestamp AT TIME ZONE 'UTC');
+        range_end := ((month_start + INTERVAL '1 month')::timestamp AT TIME ZONE 'UTC');
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM pg_inherits h
+            WHERE h.inhparent = 'public.audit_events'::regclass
+              AND h.inhrelid = to_regclass(format('public.%I', partition_name))
+        ) THEN
+            IF to_regclass(format('public.%I', partition_name)) IS NULL THEN
+                EXECUTE format(
+                    'CREATE TABLE public.%I '
+                    '(LIKE public.audit_events INCLUDING DEFAULTS INCLUDING CONSTRAINTS)',
+                    partition_name
+                );
+                EXECUTE format(
+                    'ALTER TABLE public.%I ADD PRIMARY KEY (event_id, created_at)',
+                    partition_name
+                );
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1
+                FROM pg_constraint
+                WHERE conrelid = to_regclass(format('public.%I', partition_name))
+                  AND conname = check_name
+            ) THEN
+                EXECUTE format(
+                    'ALTER TABLE public.%I ADD CONSTRAINT %I '
+                    'CHECK (created_at >= %L AND created_at < %L)',
+                    partition_name,
+                    check_name,
+                    range_start,
+                    range_end
+                );
+            END IF;
+
+            EXECUTE format(
+                'INSERT INTO public.%I '
+                '(event_id, run_id, trace_id, step, entity_type, entity_id, status, details, created_at) '
+                'SELECT event_id, run_id, trace_id, step, entity_type, entity_id, status, details, created_at '
+                'FROM public.audit_events_default '
+                'WHERE created_at >= %L AND created_at < %L',
+                partition_name,
+                range_start,
+                range_end
+            );
+            EXECUTE format(
+                'DELETE FROM public.audit_events_default '
+                'WHERE created_at >= %L AND created_at < %L',
+                range_start,
+                range_end
+            );
+            EXECUTE format(
+                'ALTER TABLE public.audit_events ATTACH PARTITION public.%I '
+                'FOR VALUES FROM (%L) TO (%L)',
+                partition_name,
+                range_start,
+                range_end
+            );
+            EXECUTE format(
+                'ALTER TABLE public.%I DROP CONSTRAINT %I',
+                partition_name,
+                check_name
+            );
+        END IF;
+    END LOOP;
+END
+$provision$;
+
+SELECT public.provision_audit_partitions(1);
+
 -- Retiring legacy Bing provenance destroys rows, so it only runs when bootstrap explicitly
 -- opts in via the transaction-local GUC. Otherwise the tightened checks below fail closed.
 DO $retag$

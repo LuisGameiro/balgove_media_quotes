@@ -11,15 +11,21 @@ and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
 `max_articles_per_day` are JSON-only settings for brute routes and are not mirrored to CSV.
 
 The registry has **28 sources**. Twenty-seven record `rights_status=license_held`; AP is
-`pending_counsel_review`. Nine sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
-Interfax-Ukraine, TASS, Xinhua and Global Times). Anadolu, Kyiv Independent, The Hindu,
-The Indian Express and Yonhap await rights review. AP is Tier 5 with its route disabled, and
-Tier 4–5 (14 sources) remain disabled. The
-grant scope is operator-attested; this checkout cannot verify the legal grants. Reuters and BBC
-still mark translation rights as unconfirmed. Of 30 route rows, 29 are approved; AP's route is
-disabled pending review. Approval is separate from runtime health.
+`pending_counsel_review`. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
+Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
+Anadolu and Yonhap are rights-approved but operationally blocked; AP is Tier 5 with its route
+disabled, and Tier 4–5 (14 sources) remain disabled. The grant scope is operator-attested; this
+checkout cannot verify the legal grants. Reuters and BBC still mark translation rights as
+unconfirmed. Of 30 route rows, 29 are approved; AP's route is disabled pending review. Approval is
+separate from runtime health.
 Counts and route health are a snapshot as of 2026-11-24; re-run the proof runner before relying on
 them.
+
+Operator first-hand sign-off was recorded on 2026-11-28 for the 12 enabled sources: Reuters, BBC,
+Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS,
+Xinhua and Global Times. TASS, Xinhua and Global Times remain `claim_only=true`; sign-off permits
+their material as labelled perspective, never as established fact. AP remains pending counsel
+review and is not signed off.
 
 Tiers are **category labels**, not priority or cadence. The mapping is:
 
@@ -67,7 +73,7 @@ baseline is a scoped partial run, not a full run.
 | --- | --- | --- | --- |
 | BBC | Official RSS feed, priority 90 | Archive sitemap index, priority 100, backfill-only | en; translation rights unconfirmed |
 | Reuters | No route — public sitemap 401, disclosed gap | Dated HTML sitemap walk with `--browser` | en; translation rights unconfirmed |
-| Other 26 sources | Seven are enabled alongside BBC/Reuters; 19 are disabled pending rights review, translation rights or by operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
+| Other 26 sources | Ten are enabled alongside BBC/Reuters; 16 are disabled pending translation rights, runtime fixes or operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
 
 ### Daily collection: RSS first
 
@@ -87,20 +93,21 @@ that gap is disclosed rather than hidden.
 - **Reuters**: the dated HTML sitemap walk is backfill-only. It filters `/world/`, `/business/` and
   `/markets/` paths, applies the compiled topic screen, caps at 100 matches per day, ends a day when
   a page adds no new article URL, and retries one later part after a blocked page. Plain HTTP gets
-  the DataDome challenge, so add `--browser`; Playwright is in the `render` dependency group and if
-  installed with `uv pip install playwright`, use `uv run --no-sync` so `uv run` does not prune it.
+  the DataDome challenge, so add `--browser`; Playwright is in the locked `render` dependency group.
+  Install it with `uv sync --frozen --all-extras --group render`; an ad-hoc `uv pip install playwright`
+  requires `uv run --no-sync` so `uv run` does not prune it.
   Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_empty: true`); see
   [05b — Collection](05b-collection.md#dagster-batch-backfill). Blocked pages stay in the manifest
   as gaps; only source-wide discovery breakdowns fail a batch.
 
 ### Other sources and languages
 
-Nine of the 14 Tier 1–3 sources are **enabled**. Anadolu, Kyiv Independent, The Hindu,
-The Indian Express and Yonhap await rights review; AP is Tier 5 pending counsel review, and Tier 4
-and 5 remain disabled by operator choice, not by a technical limitation. Several enabled sources
-have live-verified routes (Guardian, DW, Al Jazeera, Interfax-Ukraine and Global Times); Xinhua still
-has a known access gap. To enable another source after rights review: set `enabled: true` and an
-approved route in
+Most Tier 2 and 3 sources are **enabled**. Anadolu and Yonhap are rights-approved but operationally
+blocked after canary failures; AP is Tier 5 pending counsel review, and Tier 4 and 5 remain disabled
+by operator choice. Several enabled sources have live-verified routes (Guardian, DW, Al Jazeera,
+Interfax-Ukraine and Global Times); Anadolu's archive canary is blocked by multiple
+`Transfer-Encoding` headers, Yonhap produced no canary quotes, and Xinhua still has a known access
+gap. To enable another source after rights review: set `enabled: true` and an approved route in
 `data/sources/<id>.json`, run `mq sources --action sync-csv` and `mq doctor`, probe with
 `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill before
 widening the range. Approval and runtime health are separate facts; a probe grants no rights.

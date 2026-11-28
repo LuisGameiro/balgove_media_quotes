@@ -13,16 +13,12 @@ ENABLED_SOURCE_IDS = {
     "dw",
     "aljazeera",
     "interfaxukraine",
-    "tass",
-    "xinhua",
-    "globaltimes",
-}
-RIGHTS_REVIEW_SOURCE_IDS = {
-    "anadolu",
     "kyivindependent",
     "thehindu",
     "indianexpress",
-    "yonhap",
+    "tass",
+    "xinhua",
+    "globaltimes",
 }
 
 
@@ -42,7 +38,15 @@ def test_load_registry():
     assert by_id["ap"].rights_status == "pending_counsel_review"
     assert by_id["ap"].tier_block is True
     assert by_id["ap"].availability_status == "blocked"
-    assert all(not by_id[source_id].enabled for source_id in RIGHTS_REVIEW_SOURCE_IDS)
+    assert by_id["thehindu"].availability_status == "partial_body"
+    assert by_id["indianexpress"].availability_status == "partial_body"
+    assert by_id["anadolu"].availability_status == "blocked"
+    assert by_id["anadolu"].enabled is False
+    assert by_id["anadolu"].rights_status == "license_held"
+    assert by_id["yonhap"].enabled is False
+    assert by_id["yonhap"].tier_block is True
+    assert by_id["yonhap"].availability_status == "blocked"
+    assert by_id["yonhap"].rights_status == "license_held"
     assert {row.source_id for row in rows if row.enabled} == ENABLED_SOURCE_IDS
     assert all(row.claim_only for row in rows if row.source_type == "state-controlled")
     assert all(row.archive_start_date == date(2026, 10, 1) for row in rows)

@@ -43,6 +43,7 @@ uv run dagster dev -m media_quotes.orchestration
 - max 4 concurrent runs
 - max 2 for `domain=media_quotes`
 - max 1 for `work=archive_backfill` (only one long backfill at a time)
+- max 1 for `collection=media_quotes` across daily, manual fetch, probe and backfill jobs
 
 Without it Dagster uses a throwaway instance with **no limits**. A bare `dagster asset materialize`
 with no `DAGSTER_HOME` is that throwaway instance.
@@ -74,6 +75,8 @@ concurrency and termination.
 | --- | --- |
 | `daily_quotes_digest` | One day's quotes, digest Markdown, audit JSON and coverage table. Partitioned daily from **2026-10-01** to tomorrow — pick a date and materialize it. |
 | `archive_backfill` | Walks a date range in **5-day batches** collecting historical articles. No network calls unless you set `execute: true` and a positive `max_cost`. |
+| `manual_source_fetch` | Fetches one source; defaults to plan-only and requires `live: true` for network work. |
+| `source_admission_probe` | Probes one source for admission evidence; a probe never grants rights. |
 | `gold_set_evaluation` | Gold-set metrics against acceptance thresholds. Defaults to approved `live-feed-v3` in full/fail-closed mode; `synthetic-v1` remains available for regression checks. |
 | `retention_readiness_report` | Plans monthly partition detach and blob/log cutoffs. Audit rows are never dropped. |
 
@@ -94,7 +97,7 @@ Checks run automatically when an asset is materialized, and can be executed indi
 | `quote_rights_limits_respected` | No quote over 60 words; all attributed. |
 | `live_export_has_no_fixture_records` | A live run did not publish fixture-stamped quotes (informational skip for fixture runs). |
 | `gold_set_thresholds_met` | The gold-set report passed all thresholds. |
-| `retention_index_bloat_within_limit` | Measured index bloat is under the limit. |
+| `retention_index_bloat_within_limit` | Measured large btree-index bloat is under the limit; fails explicitly when `pgstattuple` measurement is unavailable. |
 
 If the pipeline ends in `status=failed` (for example, failed audit gates), the asset **fails** instead of recording a green materialization with `failed` hidden in metadata. A `partial` result — gaps that were honestly disclosed — still succeeds. Disclosed gaps are allowed; broken gates are not.
 

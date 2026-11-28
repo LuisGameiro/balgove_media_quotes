@@ -32,6 +32,18 @@ DEFAULT_TOPIC_ID: Final = "ukraine-war"
 MAX_QUOTE_WORDS: Final = 60
 
 
+def _derived_database_url(values: Mapping[str, Any]) -> str:
+    """Build the Postgres URL from the compose-style settings."""
+    password = values.get("postgres_password", "news")
+    raw = password.get_secret_value() if isinstance(password, SecretStr) else str(password)
+    user = quote(str(values.get("postgres_user", "news")), safe="")
+    secret = quote(raw, safe="")
+    name = quote(str(values.get("postgres_db", "news")), safe="")
+    host = quote(str(values.get("postgres_host", "127.0.0.1")), safe="")
+    port = int(values.get("postgres_port", 5432))
+    return f"postgresql+psycopg://{user}:{secret}@{host}:{port}/{name}"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(PROJECT_ROOT / ".env"),
@@ -51,6 +63,12 @@ class Settings(BaseSettings):
     postgres_user: str = "news"
     postgres_password: SecretStr = SecretStr("news")
     postgres_db: str = "news"
+    postgres_host: str = "127.0.0.1"
+    postgres_port: int = Field(default=5432, ge=1, le=65535)
+    postgres_connect_timeout: int = Field(default=10, ge=1)
+    postgres_statement_timeout_ms: int = Field(default=30_000, ge=0)
+    postgres_pool_size: int = Field(default=5, ge=1)
+    postgres_pool_max_overflow: int = Field(default=10, ge=0)
     database_url: SecretStr = Field(
         default=SecretStr("postgresql+psycopg://news:news@127.0.0.1:5432/news")
     )
@@ -132,6 +150,9 @@ class Settings(BaseSettings):
     neo4j_user: str = "neo4j"
     neo4j_password: SecretStr | None = None
     neo4j_database: str = "neo4j"
+    neo4j_max_connection_pool_size: int = Field(default=50, ge=1)
+    neo4j_connection_acquisition_timeout: float = Field(default=30.0, ge=0)
+    neo4j_connection_timeout: float = Field(default=10.0, ge=0)
 
     @model_validator(mode="before")
     @classmethod
@@ -139,12 +160,7 @@ class Settings(BaseSettings):
         if not isinstance(values, dict) or values.get("database_url"):
             return values
         prepared = dict(values)
-        password = prepared.get("postgres_password", "news")
-        raw = password.get_secret_value() if isinstance(password, SecretStr) else str(password)
-        user = quote(str(prepared.get("postgres_user", "news")), safe="")
-        secret = quote(raw, safe="")
-        name = quote(str(prepared.get("postgres_db", "news")), safe="")
-        prepared["database_url"] = f"postgresql+psycopg://{user}:{secret}@127.0.0.1:5432/{name}"
+        prepared["database_url"] = _derived_database_url(prepared)
         return prepared
 
     @model_validator(mode="before")
@@ -270,6 +286,32 @@ class Settings(BaseSettings):
             self.neo4j_password is None or not self.neo4j_password.get_secret_value()
         ):
             raise ValueError("NEO4J_PASSWORD is required when SYNC_TO_NEO4J=true")
+        return self
+
+    @model_validator(mode="after")
+    def _check_postgres_password(self) -> Settings:
+        if not self.persist_to_postgres:
+            return self
+        derived = _derived_database_url(
+            {
+                "postgres_user": self.postgres_user,
+                "postgres_password": self.postgres_password,
+                "postgres_db": self.postgres_db,
+                "postgres_host": self.postgres_host,
+                "postgres_port": self.postgres_port,
+            }
+        )
+        if self.database_url_value != derived:
+            return self
+        configured_password = self.postgres_password.get_secret_value()
+        if not configured_password or (
+            configured_password == SecretStr("news").get_secret_value()
+            and "postgres_password" not in self.model_fields_set
+        ):
+            raise ValueError(
+                "POSTGRES_PASSWORD must be set when PERSIST_TO_POSTGRES=true "
+                "(or provide an explicit DATABASE_URL)"
+            )
         return self
 
     @property

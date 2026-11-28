@@ -7,12 +7,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from pydantic import SecretStr
 
 import media_quotes.dashboard as dashboard
 from media_quotes.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+@pytest.fixture(autouse=True)
+def _empty_article_index(monkeypatch: Any) -> None:
+    """Unit tests must never scan the real 20k-file blob cache."""
+    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda blob_dir: [])
 
 
 class MockSt:
@@ -210,6 +217,19 @@ def test_dashboard_full_authenticated_flow(tmp_path: Path, monkeypatch: Any) -> 
 
     mock_st = MockSt(authenticated=True, button_clicks={"Log Out": True})
     monkeypatch.setattr(dashboard, "st", mock_st)
+    monkeypatch.setattr(
+        dashboard,
+        "collected_articles_cached",
+        lambda blob_dir: [
+            {
+                "source_id": "bbc",
+                "published": "2026-11-20",
+                "title": "Collected item",
+                "url": "https://example.invalid/a",
+                "run": "raw",
+            }
+        ],
+    )
 
     dashboard.main(settings=settings)
 
@@ -224,9 +244,12 @@ def test_dashboard_full_authenticated_flow(tmp_path: Path, monkeypatch: Any) -> 
         ":material/description: Digests",
         ":material/terminal: Logs",
         ":material/format_quote: Quotes",
+        ":material/article: Articles",
         ":material/database: Data",
         ":material/graph: Graph",
     ]
+    assert "Collected articles" in mock_st.subheaders
+    assert any("collected overall" in caption for caption in mock_st.captions)
     assert mock_st.charts  # quotes-by-source bar chart
     assert any("pending" in str(label).lower() for label, _ in mock_st.metrics)
     assert mock_st.session_state["authenticated"] is False
@@ -298,6 +321,33 @@ def test_dashboard_no_session_state_fallback(tmp_path: Path, monkeypatch: Any) -
     assert "Media quotes — operational dashboard" in mock_st2.titles
 
 
+def test_articles_tab_paginates(tmp_path: Path, monkeypatch: Any) -> None:
+    class PageTwoSt(MockSt):
+        def number_input(self, label: str, value: int = 0, **kwargs: Any) -> int:
+            return 2
+
+    rows = [
+        {
+            "source_id": "bbc",
+            "published": "2026-11-20",
+            "title": f"Item {index}",
+            "url": f"https://example.invalid/{index}",
+            "run": "raw",
+        }
+        for index in range(250)
+    ]
+    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda blob_dir: rows)
+    mock_st = PageTwoSt()
+    monkeypatch.setattr(dashboard, "st", mock_st)
+
+    dashboard._render_articles(tmp_path / "blobs")
+
+    assert len(mock_st.dataframes) == 1
+    assert len(mock_st.dataframes[0]) == 50
+    assert mock_st.dataframes[0][0]["title"] == "Item 200"
+    assert any("Page 2 of 2" in caption and "201" in caption for caption in mock_st.captions)
+
+
 def test_dashboard_helpers(tmp_path: Path, monkeypatch: Any) -> None:
     assert dashboard.guidance() != ""
     assert dashboard.schema_summary(tmp_path / "nonexistent.sql") == []
@@ -363,6 +413,7 @@ def test_dashboard_modes_and_postgres(tmp_path: Path, monkeypatch: Any) -> None:
         _env_file=None,
         dashboard_password=SecretStr("pass123"),
         persist_to_postgres=True,
+        postgres_password=SecretStr("test-password"),
         llm_provider="openrouter",
         openrouter_api_key=SecretStr("sk-openrouter-key-12345678901234567890"),
         llm_model_snapshot="openai/gpt-4o-mini-2024-07-18",
@@ -383,6 +434,7 @@ def test_dashboard_modes_and_postgres(tmp_path: Path, monkeypatch: Any) -> None:
         _env_file=None,
         dashboard_password=SecretStr("pass123"),
         persist_to_postgres=True,
+        postgres_password=SecretStr("test-password"),
         llm_provider="local",
         audit_dir=tmp_path / "audit",
         digest_dir=tmp_path / "digests",
@@ -570,7 +622,7 @@ def test_graph_projection_summary_closes_driver_on_success_and_failure(
     monkeypatch.setattr(
         "media_quotes.graph.graph_session", lambda driver, database: driver.session(database)
     )
-    monkeypatch.setattr("media_quotes.graph.check_graph_connectivity", lambda _: True)
+    monkeypatch.setattr("media_quotes.graph.graph_connectivity_error", lambda _: None)
     monkeypatch.setattr("media_quotes.graph.fetch_sync_metadata", lambda _: {})
 
     result = dashboard.graph_projection_summary(settings)
@@ -611,7 +663,7 @@ def test_graph_views_collects_all_projections_and_closes_driver(monkeypatch: Any
 
     driver = FakeDriver()
     monkeypatch.setattr(graph_module, "get_driver", lambda _: driver)
-    monkeypatch.setattr(graph_module, "check_graph_connectivity", lambda _: True)
+    monkeypatch.setattr(graph_module, "graph_connectivity_error", lambda _: None)
     monkeypatch.setattr(graph_module, "graph_session", lambda _driver, _db: FakeSession())
     monkeypatch.setattr(graph_module, "fetch_sync_metadata", lambda _: {"error_count": 0})
     monkeypatch.setattr(
@@ -685,7 +737,7 @@ def test_db_counts_cache_key_is_a_sha256_digest(monkeypatch: Any) -> None:
 
     seen: list[str] = []
 
-    def fake_counts(real_url: str) -> dict[str, int]:
+    def fake_counts(real_url: str, **_kwargs: object) -> dict[str, int]:
         seen.append(real_url)
         return {"sources": 1}
 
@@ -772,7 +824,11 @@ def test_db_counts_uses_reltuples_estimate_with_count_fallback(monkeypatch: Any)
 
     conn = _FakeConnection(estimate=123.0)
     engine = _FakeEngine(conn)
-    monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url: engine)
+    monkeypatch.setattr(
+        db_engine,
+        "create_db_engine_from_url",
+        lambda url, **_kwargs: engine,
+    )
 
     assert dashboard._db_counts("postgresql://db/quotes") == {
         "sources": 7,
@@ -786,7 +842,11 @@ def test_db_counts_uses_reltuples_estimate_with_count_fallback(monkeypatch: Any)
     assert engine.disposed
 
     failing = _FakeConnection(estimate=None, fail_estimate=True)
-    monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url: _FakeEngine(failing))
+    monkeypatch.setattr(
+        db_engine,
+        "create_db_engine_from_url",
+        lambda url, **_kwargs: _FakeEngine(failing),
+    )
     fallback = dashboard._db_counts("postgresql://db/quotes")
     assert fallback["audit_events"] == 7
     assert failing.rollbacks == 1
@@ -794,7 +854,11 @@ def test_db_counts_uses_reltuples_estimate_with_count_fallback(monkeypatch: Any)
 
     # Unknown estimate (-1) takes the same fallback path.
     unknown = _FakeConnection(estimate=-1.0)
-    monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url: _FakeEngine(unknown))
+    monkeypatch.setattr(
+        db_engine,
+        "create_db_engine_from_url",
+        lambda url, **_kwargs: _FakeEngine(unknown),
+    )
     assert dashboard._db_counts("postgresql://db/quotes")["audit_events"] == 7
 
     # Connection failures keep the error dict behaviour.
@@ -805,5 +869,9 @@ def test_db_counts_uses_reltuples_estimate_with_count_fallback(monkeypatch: Any)
         def dispose(self) -> None:
             pass
 
-    monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url: BrokenEngine())
+    monkeypatch.setattr(
+        db_engine,
+        "create_db_engine_from_url",
+        lambda url, **_kwargs: BrokenEngine(),
+    )
     assert dashboard._db_counts("postgresql://db/quotes") == {"error": "SQLAlchemyError"}

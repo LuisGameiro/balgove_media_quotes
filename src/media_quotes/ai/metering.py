@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..exceptions import BudgetExceededError
 
@@ -18,19 +18,45 @@ class CallMeter:
 
     max_calls: int
     calls: int = 0
+    attempted: int = 0
+    billed: int = 0
+    cache_hits: int = 0
+    duplicate_billed_calls: int = 0
+    _seen_keys: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
         if self.max_calls <= 0:
             raise ValueError("max_calls must be positive")
 
-    def record(self) -> None:
-        if self.calls >= self.max_calls:
+    def record(self, cache_key: str | None = None) -> bool:
+        """Reserve a billable call unless this key was already billed in this run."""
+        self.attempted += 1
+        if cache_key is not None and cache_key in self._seen_keys:
+            self.duplicate_billed_calls += 1
+            raise BudgetExceededError(f"duplicate billed cache key: {cache_key}")
+        if self.billed >= self.max_calls:
             raise BudgetExceededError(f"live model call limit reached ({self.max_calls})")
+        if cache_key is not None:
+            self._seen_keys.add(cache_key)
+        self.billed += 1
         self.calls += 1
+        return True
 
-    def release(self) -> None:
-        """Undo a call that turned out to be a cache hit or a failed request."""
+    def release(self, cache_key: str | None = None) -> None:
+        """Undo a failed call, freeing both the billed slot and its cache key for retry."""
         self.calls = max(0, self.calls - 1)
+        self.billed = max(0, self.billed - 1)
+        if cache_key is not None:
+            self._seen_keys.discard(cache_key)
+
+    def stats(self) -> dict[str, int]:
+        return {
+            "attempted_calls": self.attempted,
+            "billed_calls": self.billed,
+            "active_calls": self.calls,
+            "cache_hits": self.cache_hits,
+            "duplicate_billed_calls": self.duplicate_billed_calls,
+        }
 
 
 @contextmanager
@@ -50,8 +76,16 @@ def current_meter() -> CallMeter | None:
     return _meter.get()
 
 
-def record_call() -> CallMeter | None:
+def record_call(cache_key: str | None = None) -> CallMeter | None:
+    """Reserve one provider call; duplicate keys fail closed before any network call."""
     meter = _meter.get()
     if meter is not None:
-        meter.record()
+        meter.record(cache_key)
     return meter
+
+
+def record_cache_hit() -> None:
+    """Count a cache hit without billing a provider call."""
+    meter = _meter.get()
+    if meter is not None:
+        meter.cache_hits += 1

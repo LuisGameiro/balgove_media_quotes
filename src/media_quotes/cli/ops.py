@@ -56,6 +56,28 @@ def _resolve_backfill_rows(
     return [by_id[source_id] for source_id in sorted(source_ids)]
 
 
+def _observed_cache_rate(
+    settings: Settings,
+    start: date,
+    end: date,
+    topic_id: str,
+    source_ids: set[str] | None,
+    base_calls: int,
+) -> float | None:
+    """Read a prior identical run's paid-call rate to calibrate the next estimate."""
+    from ..ingestion.backfill import _load_manifest, _manifest_path
+
+    path = _manifest_path(settings, start, end, topic_id, source_ids)
+    manifest = _load_manifest(path)
+    if not manifest or "paid_calls" not in manifest:
+        return None
+    attempted = int(manifest.get("attempted_calls", 0) or 0) or base_calls
+    paid = int(manifest.get("paid_calls", 0) or 0)
+    if attempted <= 0:
+        return None
+    return min(1.0, max(0.0, 1.0 - paid / attempted))
+
+
 def _do_backfill(  # pragma: no cover
     settings: Settings,
     *,
@@ -110,7 +132,21 @@ def _do_backfill(  # pragma: no cover
                     continue
                 if isinstance(payload, dict) and isinstance(payload.get("content_hash"), str):
                     cached_hashes += 1
-    cache_rate = min(0.9, cached_hashes / max(1, base.calls))
+    observed_rate = (
+        _observed_cache_rate(
+            settings,
+            start,
+            end,
+            topic_id or DEFAULT_TOPIC_ID,
+            source_ids,
+            base.calls,
+        )
+        if source_mode == "live" and provenance == "live_feed"
+        else None
+    )
+    cache_rate = (
+        observed_rate if observed_rate is not None else min(1.0, cached_hashes / max(1, base.calls))
+    )
     estimate = estimate_backfill(
         articles_per_source_day=_ARTICLES_PER_SOURCE_DAY,
         sources=max(1, len(rows)),
@@ -137,7 +173,9 @@ def _do_backfill(  # pragma: no cover
     )
     print(
         f"Cache-hit summary: {cached_hashes} stored content hash(es), "
-        f"assumed hit rate {cache_rate:.2%}."
+        f"assumed hit rate {cache_rate:.2%}"
+        + (" (calibrated from prior paid calls)" if observed_rate is not None else "")
+        + "."
     )
     if execute and source_mode == "live" and (max_cost is None or max_cost <= 0):
         raise ConfigError("--max-cost must be present and positive for an archive backfill")
@@ -165,6 +203,7 @@ def _do_backfill(  # pragma: no cover
                     browser=browser,
                 )
                 summary["paid_calls"] = meter.calls if meter is not None else 0
+                summary["call_stats"] = meter.stats() if meter is not None else {}
                 print(f"Manifest: {summary['manifest']}")
                 print(
                     f"Backfill summary: {json.dumps(summary, ensure_ascii=False, sort_keys=True)}"

@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_, select, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from ..config import DEFAULT_TOPIC_ID
@@ -42,6 +43,11 @@ if TYPE_CHECKING:
 def _jsonable(value: Any) -> Any:
     """Convert dates, UUIDs and models into JSONB-safe Python values."""
     return json.loads(json.dumps(value, default=str))
+
+
+def _is_postgres_session(session: Session) -> bool:
+    bind = getattr(session, "bind", None)
+    return bind is not None and bind.dialect.name == "postgresql"
 
 
 def record_eval_run(
@@ -80,7 +86,16 @@ def record_eval_run(
         trace_id=trace_id,
         created_at=datetime.now(UTC),
     )
-    statement = statement.on_conflict_do_nothing(index_elements=["eval_id"])
+    statement = statement.on_conflict_do_update(
+        index_elements=["eval_id"],
+        set_={
+            "metrics": statement.excluded.metrics,
+            "thresholds": statement.excluded.thresholds,
+            "passed": statement.excluded.passed,
+            "trace_id": statement.excluded.trace_id,
+            "created_at": statement.excluded.created_at,
+        },
+    )
     session.execute(statement)
     if commit:
         session.commit()
@@ -152,19 +167,10 @@ def sync_gold_set_labels(session: Session, gold_set: GoldSet, *, commit: bool = 
     statement = pg_insert(gold_set_labels_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["label_id"])
     result = session.execute(statement.returning(gold_set_labels_table.c.label_id))
+    inserted = len(result.fetchall())
     if commit:
         session.commit()
-    return _inserted_count(result)
-
-
-def _inserted_count(result: object) -> int:
-    """Exact affected-row count from INSERT .. RETURNING (rowcount may be unknown)."""
-    returned = getattr(result, "all", None)
-    rows = returned() if callable(returned) else None
-    if isinstance(rows, list):
-        return len(rows)
-    rowcount = getattr(result, "rowcount", None)
-    return rowcount if isinstance(rowcount, int) and rowcount >= 0 else 0
+    return inserted
 
 
 # Bounded retry for concurrent backfills racing on the UNIQUE canonical_quote_id.
@@ -393,16 +399,16 @@ def persist_articles_and_quotes(
     if quote_values:
         for attempt in range(_QUOTE_ID_INSERT_ATTEMPTS):
             _assign_canonical_quote_ids(session, quote_values)
-            statement = pg_insert(quotes_table).values(quote_values)
+            statement = cast(Any, pg_insert(quotes_table).values(quote_values))
             statement = statement.on_conflict_do_nothing(
                 index_elements=["article_id", "quote_text_normalised", "char_start", "char_end"]
-            )
+            ).returning(quotes_table.c.quote_id)
             try:
                 # A savepoint keeps the outer transaction usable after an id collision on
                 # PostgreSQL, where a failed statement otherwise aborts the whole transaction.
                 with session.begin_nested():
-                    result = session.execute(statement.returning(quotes_table.c.quote_id))
-                    inserted_quotes = _inserted_count(result)
+                    result = session.execute(statement)
+                    inserted_quotes = len(result.fetchall())
             except IntegrityError:
                 if attempt == _QUOTE_ID_INSERT_ATTEMPTS - 1:
                     raise
@@ -481,9 +487,10 @@ def persist_quote_classifications(
     statement = pg_insert(quote_classifications_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["classification_id"])
     result = session.execute(statement.returning(quote_classifications_table.c.classification_id))
+    inserted = len(result.fetchall())
     if commit:
         session.commit()
-    return _inserted_count(result)
+    return inserted
 
 
 def persist_digest_manifest(
@@ -595,9 +602,10 @@ def persist_obsolescence_flags(
         },
     )
     result = session.execute(statement.returning(obsolescence_flags_table.c.flag_id))
+    processed = len(result.fetchall())
     if commit:
         session.commit()
-    return _inserted_count(result)
+    return processed
 
 
 def _run_uuid(run_id: str) -> UUID:
@@ -673,6 +681,8 @@ def append_audit_events(
     """Append audit/coverage events; never updates existing rows."""
     if not events:
         return 0
+    if _is_postgres_session(session):
+        session.execute(text("SELECT public.provision_audit_partitions(1)"))
     values = []
     for event in events:
         values.append(
@@ -962,22 +972,115 @@ def observed_audit_months(session: Session) -> list[date]:
     return [month.date() for month in rows if month is not None]
 
 
-def sync_storage_partitions(session: Session, *, commit: bool = True) -> int:
-    """Register observed audit_event months in storage_partitions as hot.
+def provision_audit_partitions(session: Session, *, months_ahead: int = 1) -> None:
+    """Create missing audit partitions and move matching rows out of DEFAULT."""
+    if not _is_postgres_session(session):
+        return
+    session.execute(
+        text("SELECT public.provision_audit_partitions(:months_ahead)"),
+        {"months_ahead": months_ahead},
+    )
 
-    No DDL and no data movement: this only records which partitions exist so the
-    retention planner and operator have one source of truth.
-    """
-    months = observed_audit_months(session)
+
+def audit_partition_months(session: Session) -> list[date]:
+    """Read physical audit_events child partitions from PostgreSQL's catalog."""
+    rows = session.execute(
+        text(
+            "SELECT c.relname "
+            "FROM pg_inherits h "
+            "JOIN pg_class c ON c.oid = h.inhrelid "
+            "WHERE h.inhparent = 'public.audit_events'::regclass "
+            "AND c.relname ~ '^audit_events_[0-9]{4}_[0-9]{2}$'"
+        )
+    ).scalars()
+    months: list[date] = []
+    for name in rows:
+        if not re.fullmatch(r"audit_events_\d{4}_\d{2}", str(name)):
+            continue
+        _, year, month = str(name).rsplit("_", 2)
+        months.append(date(int(year), int(month), 1))
+    return sorted(set(months))
+
+
+def audit_default_partition_summary(session: Session) -> dict[str, Any]:
+    """Expose rows that still have no monthly partition so retention cannot hide them."""
+    row = (
+        session.execute(
+            text(
+                "SELECT count(*) AS rows, "
+                "COALESCE(array_agg(DISTINCT "
+                "date_trunc('month', created_at AT TIME ZONE 'UTC')::date), "
+                "ARRAY[]::date[]) AS months "
+                "FROM public.audit_events_default"
+            )
+        )
+        .mappings()
+        .one()
+    )
+    return {"rows": int(row["rows"]), "months": list(row["months"] or [])}
+
+
+def audit_partition_health(session: Session) -> dict[str, Any]:
+    """Return physical partition months plus any unpartitioned DEFAULT rows."""
+    default = audit_default_partition_summary(session)
+    return {
+        "partition_months": audit_partition_months(session),
+        "default_partition_rows": default["rows"],
+        "default_partition_months": default["months"],
+    }
+
+
+def sync_storage_partitions(session: Session, *, commit: bool = True) -> int:
+    """Register physical audit partitions in storage_partitions as hot."""
+    months = audit_partition_months(session)
     if not months:
         return 0
     rows = [{"table_name": "audit_events", "month": month, "state": "hot"} for month in months]
     statement = pg_insert(storage_partitions_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["table_name", "month"])
-    result = session.execute(statement.returning(storage_partitions_table.c.month))
+    result = session.execute(statement.returning(storage_partitions_table.c.table_name))
+    inserted = len(result.fetchall())
     if commit:
         session.commit()
-    return _inserted_count(result)
+    return inserted
+
+
+def measure_longest_transaction_seconds(session: Session) -> float:
+    """Measure the oldest active transaction in the current database."""
+    value = session.execute(
+        text(
+            "SELECT COALESCE(MAX(EXTRACT(EPOCH FROM (now() - xact_start))), 0) "
+            "FROM pg_stat_activity "
+            "WHERE datname = current_database() AND xact_start IS NOT NULL"
+        )
+    ).scalar_one()
+    return float(value or 0.0)
+
+
+def measure_index_bloat_ratio(session: Session) -> float | None:
+    """Measure leaf-index free/deleted-page ratio; None means pgstattuple is unavailable."""
+    statement = text(
+        "SELECT MAX(bloat), COUNT(*) FROM ("
+        "  SELECT LEAST(1.0, GREATEST(0.0, "
+        "    (deleted_pages::numeric + empty_pages::numeric) / NULLIF(leaf_pages::numeric, 0), "
+        "    1.0 - avg_leaf_density::numeric / 100.0)) AS bloat "
+        "  FROM pg_stat_user_indexes i "
+        "  JOIN pg_class idx ON idx.oid = i.indexrelid "
+        "  JOIN pg_am am ON am.oid = idx.relam "
+        "  CROSS JOIN LATERAL pgstatindex(i.indexrelid) s "
+        "  WHERE i.schemaname = current_schema() AND am.amname = 'btree' "
+        "    AND s.leaf_pages >= 10 AND s.avg_leaf_density IS NOT NULL "
+        "    AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = i.indexrelid)"
+        ") measured"
+    )
+    try:
+        with session.begin_nested():
+            row = session.execute(statement).one()
+    except SQLAlchemyError:
+        return None
+    if int(row[1]) == 0:
+        return None
+    return min(1.0, max(0.0, float(row[0] or 0.0)))
 
 
 def sync_sources(session: Session, rows: list[SourceRegistryRow], *, commit: bool = True) -> int:

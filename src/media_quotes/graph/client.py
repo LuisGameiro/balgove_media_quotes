@@ -10,28 +10,6 @@ from ..config import Settings
 from .protocol import GraphDriverProtocol, GraphSessionProtocol
 
 
-class Neo4jResourceHandle:
-    """Lazy driver owner used by Dagster and other long-lived callers."""
-
-    def __init__(self, settings: Settings) -> None:
-        self._settings = settings
-        self._driver: GraphDriverProtocol | None = None
-
-    @property
-    def settings(self) -> Settings:
-        return self._settings
-
-    def get_driver(self) -> GraphDriverProtocol:
-        if self._driver is None:
-            self._driver = get_driver(self._settings)
-        return self._driver
-
-    def close(self) -> None:
-        if self._driver is not None:
-            self._driver.close()
-            self._driver = None
-
-
 def get_driver(settings: Settings) -> GraphDriverProtocol:
     """Instantiate a Neo4j driver using the configured settings.
 
@@ -48,17 +26,25 @@ def get_driver(settings: Settings) -> GraphDriverProtocol:
     driver = GraphDatabase.driver(
         settings.neo4j_uri,
         auth=(settings.neo4j_user, settings.neo4j_password_value),
+        max_connection_pool_size=settings.neo4j_max_connection_pool_size,
+        connection_acquisition_timeout=settings.neo4j_connection_acquisition_timeout,
+        connection_timeout=settings.neo4j_connection_timeout,
     )
     return cast(GraphDriverProtocol, driver)
 
 
-def check_graph_connectivity(driver: GraphDriverProtocol) -> bool:
-    """Verify that the driver can connect to the Neo4j cluster/instance."""
+def graph_connectivity_error(driver: GraphDriverProtocol) -> str | None:
+    """Return a redacted connectivity failure detail, or None when connected."""
     try:
         driver.verify_connectivity()
-        return True
-    except Exception:
-        return False
+        return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+
+
+def check_graph_connectivity(driver: GraphDriverProtocol) -> bool:
+    """Verify that the driver can connect to the Neo4j cluster/instance."""
+    return graph_connectivity_error(driver) is None
 
 
 @contextmanager

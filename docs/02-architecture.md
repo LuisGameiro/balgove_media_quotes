@@ -67,7 +67,9 @@ Malformed feed XML and per-article failures are disclosed as gaps without aborti
 articles, quotes, quote_classifications, obsolescence_flags, digests, audit_events, gold_set_labels,
 eval_runs, decision_cache and storage_partitions with their final columns and constraints.
 `mq bootstrap` applies it idempotently and converts a pre-existing plain `audit_events` table into
-monthly range partitions. There is no migration chain; rollback is backup and restore. Alembic still
+monthly range partitions. Bootstrap and runtime audit writes provision missing current/future
+partitions and safely move matching rows out of `DEFAULT`. There is no migration chain; rollback is
+backup and restore. Alembic still
 appears in the generated `requirements.txt` as a transitive dependency of Dagster; bootstrap does
 not use it.
 
@@ -133,10 +135,11 @@ to one registered source. `mq audit`, `mq digest`,
 - A complete 57-day local backfill exists, but no production deployment has proved ongoing
   completeness, rights sign-off or operational readiness.
 - Live collection is not yet Dagster-only: direct CLI paths and in-process materialization remain.
-- Nine of 28 sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
-  Interfax-Ukraine, TASS, Xinhua and Global Times); Anadolu, Kyiv Independent, The Hindu,
-  The Indian Express and Yonhap await rights review. AP is Tier 5 pending counsel review, and
-  Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is not runtime health.
+- Twelve of 28 sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
+  Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
+  Anadolu and Yonhap are rights-approved but operationally blocked; AP is Tier 5 pending counsel
+  review, and Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is not
+  runtime health.
   Reuters returned
   HTTP 401 on 2026-11-24; several other routes are stale or partial. The dated-sitemap walk and
   opt-in headful Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).

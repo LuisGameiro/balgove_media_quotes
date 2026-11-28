@@ -61,8 +61,22 @@ def test_estimate_backfill_rejects_invalid_cache_rate() -> None:
             calls_per_article=1,
             price_per_call=0.1,
             articles_per_hour=1,
-            expected_cache_hit_rate=1.0,
+            expected_cache_hit_rate=1.1,
         )
+
+
+def test_estimate_backfill_allows_full_cache_hit() -> None:
+    result = estimate_backfill(
+        articles_per_source_day=1,
+        sources=1,
+        days=1,
+        calls_per_article=1,
+        price_per_call=0.1,
+        articles_per_hour=1,
+        expected_cache_hit_rate=1.0,
+    )
+    assert result.calls == 0
+    assert result.cost == 0
 
 
 def test_budget_gate_rejects_non_positive_cap() -> None:

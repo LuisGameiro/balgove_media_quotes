@@ -1,7 +1,8 @@
 """Deterministic projection of verified media quotes from Postgres / JSONL into Neo4j.
 
 Postgres remains the authoritative single source of record. All graph writes are
-idempotent Cypher MERGE projections.
+idempotent Cypher MERGE projections. Fixture records are tagged in the graph and can
+only be projected when explicitly allowed.
 """
 
 from __future__ import annotations
@@ -10,11 +11,17 @@ import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy import Engine, text
 
 from ..models import ExportQuoteRecord
-from .protocol import GraphSessionProtocol, GraphSyncStats, consume_write
+from .protocol import (
+    GraphSessionProtocol,
+    GraphSyncStats,
+    GraphWriteTransactionProtocol,
+    consume_write,
+)
 from .queries import _normalize_speaker_key
 
 
@@ -47,7 +54,8 @@ SET q.quote_text_raw = $quote_text_raw,
     q.publication_date = $publication_date,
     q.is_obsolete = $is_obsolete,
     q.obsolete_reason = $obsolete_reason,
-    q.topic_id = $topic_id
+    q.topic_id = $topic_id,
+    q.provenance = $provenance
 
 MERGE (a)-[:CONTAINS]->(q)
 
@@ -62,6 +70,10 @@ _MERGE_SPEAKER_CYPHER = """
 MATCH (q:Quote {canonical_quote_id: $quote_id})
 MERGE (sp:Speaker {speaker_key: $speaker_key})
 ON CREATE SET sp.display_name = $speaker_name
+SET sp.display_name = CASE
+    WHEN coalesce($provenance, 'fixture') <> 'fixture' THEN $speaker_name
+    ELSE sp.display_name
+END
 MERGE (sp)-[:SAID]->(q)
 """
 
@@ -96,22 +108,57 @@ _MERGE_TERMS_CYPHER = _unwind(_MERGE_TERM_CYPHER)
 _MERGE_SUPERSESSIONS_CYPHER = _unwind(_MERGE_SUPERSESSION_CYPHER)
 
 _WRITE_SYNC_METADATA_CYPHER = """
-MERGE (m:ProjectionMetadata {key: 'media_quotes'})
-SET m.last_synced_at = $last_synced_at,
+MERGE (m:ProjectionMetadata {key: $key})
+SET m.scope = $scope,
+    m.topic_id = $topic_id,
+    m.provenance = $provenance,
+    m.report_date = $report_date,
+    m.run_id = $run_id,
+    m.last_synced_at = $last_synced_at,
     m.quotes_projected = $quotes_projected,
     m.sources_projected = $sources_projected,
     m.articles_projected = $articles_projected,
     m.speakers_projected = $speakers_projected,
+    m.fixture_records_skipped = $fixture_records_skipped,
     m.error_count = $error_count
 """
+
+_DELETE_LEGACY_METADATA_CYPHER = """
+MATCH (m:ProjectionMetadata {key: 'media_quotes'}) DETACH DELETE m
+"""
+
+
+def _run_write_batch(
+    session: GraphSessionProtocol,
+    cypher: str,
+    parameters: Mapping[str, Any],
+) -> None:
+    """Run one Cypher statement as a managed Neo4j write transaction."""
+
+    def work(tx: GraphWriteTransactionProtocol) -> None:
+        consume_write(tx.run(cypher, parameters))
+
+    session.execute_write(work)
+
+
+def _metadata_key(*, topic_id: str, provenance: str, scope: str, report_date: str) -> str:
+    return f"media_quotes:{topic_id}:{provenance}:{scope}:{report_date or 'all'}"
 
 
 def project_records_to_graph(
     records: Iterable[ExportQuoteRecord | Mapping[str, Any]],
     session: GraphSessionProtocol,
+    *,
+    allow_fixtures: bool = True,
+    topic_id: str = "ukraine-war",
+    provenance: str = "mixed",
+    scope: str = "adhoc",
+    report_date: date | str | None = None,
+    run_id: str | None = None,
 ) -> GraphSyncStats:
     """Project verified quote records with deterministic UNWIND MERGE batches."""
     quotes_count = 0
+    fixtures_skipped = 0
     sources_seen: set[str] = set()
     articles_seen: set[str] = set()
     speakers_seen: set[str] = set()
@@ -132,18 +179,27 @@ def project_records_to_graph(
             (_MERGE_TERMS_CYPHER, term_rows),
             (_MERGE_SUPERSESSIONS_CYPHER, supersession_rows),
         ):
-            if rows:
-                try:
-                    consume_write(session.run(cypher, {"rows": list(rows)}))
-                except Exception as exc:  # one batch failure must not abort the whole sync
-                    errors.append(f"Error projecting batch: {exc}")
-                    if cypher is _MERGE_QUOTES_CYPHER:
-                        quotes_count -= len(rows)
-                rows.clear()
+            if not rows:
+                continue
+            try:
+                _run_write_batch(session, cypher, {"rows": list(rows)})
+            except Exception as exc:  # one batch failure must not abort the whole sync
+                errors.append(f"Error projecting batch: {exc}")
+                if cypher is _MERGE_QUOTES_CYPHER:
+                    quotes_count -= len(rows)
+            rows.clear()
         pending = 0
 
     for rec in records:
         try:
+            raw_provenance = _get_val(rec, "provenance", "fixture")
+            provenance_value = (
+                raw_provenance.value if hasattr(raw_provenance, "value") else str(raw_provenance)
+            ) or "fixture"
+            if provenance_value == "fixture" and not allow_fixtures:
+                fixtures_skipped += 1
+                continue
+
             quote_id = str(_get_val(rec, "quote_id") or "")
             if not quote_id:
                 continue
@@ -189,8 +245,9 @@ def project_records_to_graph(
                     "quote_language": str(_get_val(rec, "quote_language", "")),
                     "is_obsolete": bool(_get_val(rec, "is_obsolete", False)),
                     "obsolete_reason": str(_get_val(rec, "obsolete_reason", "")),
-                    "topic_id": str(_get_val(rec, "topic_id", "ukraine-war")),
+                    "topic_id": str(_get_val(rec, "topic_id", topic_id)),
                     "section_id": str(_get_val(rec, "section_id", "other")),
+                    "provenance": provenance_value,
                 }
             )
             quotes_count += 1
@@ -206,6 +263,7 @@ def project_records_to_graph(
                             "quote_id": quote_id,
                             "speaker_key": speaker_key,
                             "speaker_name": speaker,
+                            "provenance": provenance_value,
                         }
                     )
                     speakers_seen.add(speaker_key)
@@ -260,24 +318,43 @@ def project_records_to_graph(
         sources_projected=len(sources_seen),
         articles_projected=len(articles_seen),
         speakers_projected=len(speakers_seen),
+        fixture_records_skipped=fixtures_skipped,
         errors=errors,
     )
+    report_date_str = (
+        report_date.isoformat() if isinstance(report_date, date) else str(report_date or "")
+    )
     try:
-        consume_write(
-            session.run(
-                _WRITE_SYNC_METADATA_CYPHER,
-                {
-                    "last_synced_at": datetime.now(UTC).isoformat(),
-                    "quotes_projected": stats.quotes_projected,
-                    "sources_projected": stats.sources_projected,
-                    "articles_projected": stats.articles_projected,
-                    "speakers_projected": stats.speakers_projected,
-                    "error_count": len(stats.errors),
-                },
-            )
+        _run_write_batch(
+            session,
+            _WRITE_SYNC_METADATA_CYPHER,
+            {
+                "key": _metadata_key(
+                    topic_id=topic_id,
+                    provenance=provenance,
+                    scope=scope,
+                    report_date=report_date_str,
+                ),
+                "scope": scope,
+                "topic_id": topic_id,
+                "provenance": provenance,
+                "report_date": report_date_str,
+                "run_id": run_id or f"adhoc-{uuid4()}",
+                "last_synced_at": datetime.now(UTC).isoformat(),
+                "quotes_projected": stats.quotes_projected,
+                "sources_projected": stats.sources_projected,
+                "articles_projected": stats.articles_projected,
+                "speakers_projected": stats.speakers_projected,
+                "fixture_records_skipped": stats.fixture_records_skipped,
+                "error_count": len(stats.errors),
+            },
         )
     except Exception as exc:
-        stats.errors.append(f"Error writing sync metadata: {exc}")
+        errors.append(f"Error writing sync metadata: {exc}")
+    try:
+        _run_write_batch(session, _DELETE_LEGACY_METADATA_CYPHER, {})
+    except Exception as exc:
+        errors.append(f"Error deleting legacy sync metadata: {exc}")
     return stats
 
 
@@ -286,6 +363,9 @@ def sync_postgres_to_graph(
     session: GraphSessionProtocol,
     topic_id: str = "ukraine-war",
     report_date: date | None = None,
+    *,
+    include_fixtures: bool = False,
+    run_id: str | None = None,
 ) -> GraphSyncStats:
     """Read verified quotes from Postgres and project them to Neo4j."""
     query = """
@@ -296,11 +376,10 @@ def sync_postgres_to_graph(
            q.speaker,
            q.matched_terms,
            q.topic_id,
+           q.provenance,
            qc.section AS section_id,
            coalesce(obs.is_obsolete, false) AS is_obsolete,
            obs.reason AS obsolete_reason,
-           -- obsolescence_flags stores internal quote_id UUIDs; the graph is keyed by
-           -- canonical_quote_id, so resolve them before projecting SUPERSEDES edges.
            (SELECT array_agg(cq.canonical_quote_id ORDER BY cq.canonical_quote_id)
             FROM quotes cq
             WHERE cq.quote_id = ANY(obs.superseded_by)) AS superseded_by,
@@ -336,14 +415,23 @@ def sync_postgres_to_graph(
     ) obs ON true
     WHERE q.verification_status = 'verified'
       AND q.topic_id = :topic_id
-      AND (:report_date IS NULL OR a.publication_date = :report_date)
+      AND (CAST(:report_date AS DATE) IS NULL OR a.publication_date = CAST(:report_date AS DATE))
+      AND (:include_fixtures = true OR q.provenance <> 'fixture')
     """
     params: dict[str, Any] = {
         "topic_id": topic_id,
         "report_date": report_date,
+        "include_fixtures": include_fixtures,
     }
-    # Stream the result: batching in project_records_to_graph bounds memory even for
-    # large range syncs, so no second full list of rows is accumulated here.
     with engine.connect() as conn:
         result = conn.execute(text(query), params)
-        return project_records_to_graph((dict(row) for row in result.mappings()), session)
+        return project_records_to_graph(
+            (dict(row) for row in result.mappings()),
+            session,
+            allow_fixtures=include_fixtures,
+            topic_id=topic_id,
+            provenance="mixed" if include_fixtures else "live_feed",
+            scope="db",
+            report_date=report_date,
+            run_id=run_id,
+        )

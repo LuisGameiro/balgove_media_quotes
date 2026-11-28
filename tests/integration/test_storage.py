@@ -103,7 +103,7 @@ def test_shared_session_factory_disposes_engine_when_url_changes(monkeypatch) ->
         def dispose(self) -> None:
             disposed.append(self.url)
 
-    def create(url: str) -> FakeEngine:
+    def create(url: str, **_kwargs: Any) -> FakeEngine:
         created.append(url)
         return FakeEngine(url)
 
@@ -118,7 +118,11 @@ def test_shared_session_factory_disposes_engine_when_url_changes(monkeypatch) ->
     factory_a = pipeline._shared_session_factory(url_a)
     assert pipeline._shared_session_factory(url_a) is factory_a
     assert created == [url_a]
-    assert pipeline._shared_engine_state["key"] == hashlib.sha256(url_a.encode()).hexdigest()
+    expected_key_material = url_a
+    assert (
+        pipeline._shared_engine_state["key"]
+        == hashlib.sha256(expected_key_material.encode()).hexdigest()
+    )
     assert url_a not in pipeline._shared_engine_state
 
     factory_b = pipeline._shared_session_factory(url_b)
@@ -220,6 +224,7 @@ def test_eval_id_changes_with_contract_version(monkeypatch: pytest.MonkeyPatch) 
 def test_sync_gold_set_labels_persists_splits() -> None:
     session = MagicMock()
     session.execute.return_value.rowcount = 2
+    session.execute.return_value.fetchall.return_value = [object(), object()]
     gold = GoldSet(
         version="v1",
         articles=[
@@ -445,6 +450,7 @@ def test_persist_quote_classifications_and_digest_manifest_and_obsolescence_flag
 
     session.execute.return_value.all.return_value = [(quote_uuid, first.provenance)]
     session.execute.return_value.rowcount = 1
+    session.execute.return_value.fetchall.return_value = [object()]
     classifications_n = persist_quote_classifications(session, [first], offsets, assigned_by="rule")
     assert classifications_n == 1
 
@@ -968,6 +974,9 @@ def test_fixture_quote_spans_are_skipped_for_live_articles() -> None:
         def all(self) -> list[tuple[object, ...]]:
             return self.rows
 
+        def fetchall(self) -> list[tuple[object, ...]]:
+            return self.rows
+
         def __iter__(self):
             return iter(self.rows)
 
@@ -987,7 +996,7 @@ def test_fixture_quote_spans_are_skipped_for_live_articles() -> None:
                     return ReplayResult(list(self.provenance_by_article.items()))
                 return ReplayResult([])
             if isinstance(statement, Insert) and statement.table.name == "quotes":
-                return ReplayResult([(1,)])  # INSERT .. RETURNING row
+                return ReplayResult([(object(),)])
             return ReplayResult([])
 
         def begin_nested(self):
@@ -1180,52 +1189,40 @@ def test_sync_sources_with_empty_rows() -> None:
     session.commit.assert_not_called()
 
 
-def test_observed_audit_months_and_sync_storage_partitions() -> None:
-    from sqlalchemy.sql import Insert, Select
+def test_observed_audit_months_and_sync_storage_partitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.sql import Insert
 
-    from media_quotes.db.repository import observed_audit_months, sync_storage_partitions
-
-    class _Result:
-        rowcount = -1  # psycopg ON CONFLICT DO NOTHING -> count the RETURNING rows instead
-
-        def __init__(self, rows: list[Any]) -> None:
-            self._rows = rows
-
-        def scalars(self) -> _Result:
-            return self
-
-        def all(self) -> list[Any]:
-            return self._rows
-
-    class _PartitionSession:
-        def __init__(self, months: list[datetime]) -> None:
-            self.months = months
-            self.executed: list[object] = []
-            self.commits = 0
-
-        def execute(self, statement: object) -> _Result:
-            self.executed.append(statement)
-            if isinstance(statement, Select):
-                return _Result(self.months)
-            return _Result([1, 1])  # two INSERT .. RETURNING rows
-
-        def commit(self) -> None:
-            self.commits += 1
+    from media_quotes.db import repository as repo
 
     months = [datetime(2026, 10, 1, 9, 0), datetime(2026, 11, 1, 9, 0)]
-    session = cast(Any, _PartitionSession(months))
-    assert observed_audit_months(session) == [date(2026, 10, 1), date(2026, 11, 1)]
+    observed_session = MagicMock()
+    observed_session.execute.return_value.scalars.return_value.all.return_value = months
+    assert repo.observed_audit_months(observed_session) == [
+        date(2026, 10, 1),
+        date(2026, 11, 1),
+    ]
 
-    assert sync_storage_partitions(session) == 2
-    inserts = [stmt for stmt in session.executed if isinstance(stmt, Insert)]
+    monkeypatch.setattr(
+        repo,
+        "audit_partition_months",
+        lambda _session: [date(2026, 10, 1), date(2026, 11, 1)],
+    )
+    session = MagicMock()
+    session.execute.return_value.fetchall.return_value = [object(), object()]
+    assert repo.sync_storage_partitions(session) == 2
+    inserts = [
+        call.args[0] for call in session.execute.call_args_list if isinstance(call.args[0], Insert)
+    ]
     assert len(inserts) == 1
     assert inserts[0].table.name == "storage_partitions"
-    assert session.commits == 1
+    session.commit.assert_called_once()
 
-    empty = cast(Any, _PartitionSession([]))
-    assert observed_audit_months(empty) == []
-    assert sync_storage_partitions(empty) == 0
-    assert empty.commits == 0
+    monkeypatch.setattr(repo, "audit_partition_months", lambda _session: [])
+    empty = MagicMock()
+    assert repo.sync_storage_partitions(empty) == 0
+    empty.commit.assert_not_called()
 
 
 def test_sync_sources_upserts_rows_without_database() -> None:

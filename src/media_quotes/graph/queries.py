@@ -21,12 +21,24 @@ def _normalize_speaker_key(name: str) -> str:
 
 
 def fetch_sync_metadata(session: GraphSessionProtocol) -> dict[str, Any]:
-    """Read the most recent projection sync summary."""
+    """Read the most recent non-fixture projection sync summary."""
     res = session.run(
-        "MATCH (m:ProjectionMetadata {key: 'media_quotes'}) "
-        "RETURN m.last_synced_at AS last_synced_at, "
-        "m.quotes_projected AS quotes_projected, "
-        "m.error_count AS error_count"
+        "MATCH (m:ProjectionMetadata) "
+        "WHERE m.key STARTS WITH 'media_quotes:' "
+        "  AND coalesce(m.provenance, 'fixture') <> 'fixture' "
+        "RETURN m.scope AS scope, "
+        "       m.topic_id AS topic_id, "
+        "       m.provenance AS provenance, "
+        "       m.report_date AS report_date, "
+        "       m.run_id AS run_id, "
+        "       m.last_synced_at AS last_synced_at, "
+        "       m.quotes_projected AS quotes_projected, "
+        "       m.sources_projected AS sources_projected, "
+        "       m.articles_projected AS articles_projected, "
+        "       m.speakers_projected AS speakers_projected, "
+        "       m.fixture_records_skipped AS fixture_records_skipped, "
+        "       m.error_count AS error_count "
+        "ORDER BY m.last_synced_at DESC LIMIT 1"
     )
     rows = res.data()
     return rows[0] if rows else {}
@@ -38,6 +50,7 @@ def fetch_supersession_lineage(session: GraphSessionProtocol, quote_id: str) -> 
     # product, so rows[0] would hide every link but one.
     query = """
     MATCH (q:Quote {canonical_quote_id: $quote_id})
+    WHERE coalesce(q.provenance, 'fixture') <> 'fixture'
     WITH q
     OPTIONAL MATCH (q)-[sup:SUPERSEDES]->(ancestor:Quote)
     WITH q, collect(CASE WHEN ancestor IS NULL THEN null ELSE {
@@ -81,19 +94,28 @@ def fetch_speaker_timeline(
     session: GraphSessionProtocol,
     speaker: str,
     topic_id: str = "ukraine-war",
+    *,
+    fuzzy: bool = True,
 ) -> list[dict[str, Any]]:
-    """Retrieve chronological statements by a speaker across all outlets and tiers."""
+    """Retrieve chronological statements by a speaker, preferring exact keys."""
     cleaned_speaker = speaker.strip()
     if not cleaned_speaker:
         return []
     speaker_key = _normalize_speaker_key(cleaned_speaker)
-    query = """
+    params = {
+        "speaker": cleaned_speaker,
+        "speaker_key": speaker_key,
+        "topic_id": topic_id,
+    }
+    exact_query = """
     MATCH (sp:Speaker)-[:SAID]->(q:Quote)-[:ON_TOPIC]->(t:Topic {topic_id: $topic_id})
-    WHERE sp.speaker_key = $speaker_key OR toLower(sp.display_name) CONTAINS toLower($speaker)
+    WHERE sp.speaker_key = $speaker_key
+      AND coalesce(q.provenance, 'fixture') <> 'fixture'
     MATCH (q)-[:IN_SECTION]->(sec:Section)
     MATCH (a:Article)-[:CONTAINS]->(q)
     MATCH (s:Source)-[:PUBLISHED]->(a)
     RETURN sp.display_name AS speaker,
+           t.topic_id AS topic_id,
            q.canonical_quote_id AS quote_id,
            q.quote_text_raw AS quote_text,
            q.publication_date AS publication_date,
@@ -102,18 +124,17 @@ def fetch_speaker_timeline(
            s.tier AS source_tier,
            s.country_region AS country_region,
            q.is_obsolete AS is_obsolete
-    ORDER BY CASE WHEN sp.speaker_key = $speaker_key THEN 0 ELSE 1 END ASC,
-             q.publication_date ASC, q.canonical_quote_id ASC
+    ORDER BY q.publication_date ASC, q.canonical_quote_id ASC
     """
-    res = session.run(
-        query,
-        {
-            "speaker": cleaned_speaker,
-            "speaker_key": speaker_key,
-            "topic_id": topic_id,
-        },
+    rows = session.run(exact_query, params).data()
+    if rows or not fuzzy:
+        return rows
+
+    fuzzy_query = exact_query.replace(
+        "WHERE sp.speaker_key = $speaker_key",
+        "WHERE toLower(sp.display_name) CONTAINS toLower($speaker)",
     )
-    return res.data()
+    return session.run(fuzzy_query, params).data()
 
 
 def fetch_cross_tier_divergence(
@@ -127,6 +148,7 @@ def fetch_cross_tier_divergence(
     MATCH (a)-[:CONTAINS]->(q:Quote)-[:ON_TOPIC]->(t:Topic {topic_id: $topic_id})
     MATCH (q)-[:IN_SECTION]->(sec:Section)
     WHERE ($section_id IS NULL OR sec.section_id = $section_id)
+      AND coalesce(q.provenance, 'fixture') <> 'fixture'
     RETURN s.tier AS tier,
            s.country_region AS country_region,
            s.claim_only AS claim_only,
@@ -151,13 +173,15 @@ def fetch_graphrag_subgraph(
     MATCH (a)-[:CONTAINS]->(q:Quote)-[:ON_TOPIC]->(t:Topic {topic_id: $topic_id})
     MATCH (q)-[:IN_SECTION]->(sec:Section)
     WHERE q.is_obsolete = false
+      AND coalesce(q.provenance, 'fixture') <> 'fixture'
       AND ($section_id IS NULL OR sec.section_id = $section_id)
-    WITH s, a, q, sec
+    WITH s, a, q, sec, t
     ORDER BY q.publication_date DESC, s.tier ASC
     LIMIT $limit
     OPTIONAL MATCH (sp:Speaker)-[:SAID]->(q)
     OPTIONAL MATCH (q)-[sup:SUPERSEDES]->(old_q:Quote)
-    RETURN q.canonical_quote_id AS quote_id,
+    RETURN t.topic_id AS topic_id,
+           q.canonical_quote_id AS quote_id,
            q.quote_text_raw AS quote_text,
            q.quote_text_en AS quote_text_en,
            q.quote_language AS quote_language,
