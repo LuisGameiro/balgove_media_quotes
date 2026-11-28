@@ -1,0 +1,10 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+https://dashboard.localhost:8443, https://localhost:8443 {
+	tls internal
+	reverse_proxy host.docker.internal:8501
+}
