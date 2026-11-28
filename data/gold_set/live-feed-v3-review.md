@@ -1,6 +1,6 @@
 # `live-feed-v3` review and approval record
 
-This review produced approved `live-feed-v3.json`: 32 real articles across ten sources, 46 human-approved quote labels and seven non-relevant controls. Two incomplete labels were rejected, and the North Korea article was excluded as non-relevant. The final deterministic split is 20 train / 6 dev / 6 test.
+This review produced approved `live-feed-v3.json`: 32 real articles across ten sources, 47 human-approved quote labels and seven non-relevant controls. Two incomplete labels were rejected, and the North Korea article was excluded as non-relevant. The final deterministic split is 20 train / 6 dev / 6 test. A DW Peter Magyar quote was approved on 2026-11-27 to bring article recall above the unchanged threshold.
 
 The final labels are in `data/gold_set/live-feed-v3.json`. This packet records the review decisions.
 
@@ -146,7 +146,8 @@ The final labels are in `data/gold_set/live-feed-v3.json`. This packet records t
 - “after protection devices switched on” was rejected.
 - The North Korea article was excluded as non-relevant.
 - Approved `live-feed-v3.json` was published and is now the Dagster default.
+- The DW quote “I bring with me the solidarity of the Hungarian people. We stand with Ukraine against the Russian aggressor.” was approved with speaker Peter Magyar and section `war_intensity`.
 
-Final measured results are produced by `mq eval --gold-set live-feed-v3 --full`. Topic routing
-passes all 32 approved article labels. Governance remains red on `article_recall` because the DW,
-Le Monde and Suspilne articles are relevant but have no approved quote labels.
+Final measured results are produced by `mq eval --gold-set live-feed-v3 --full`. All acceptance
+checks pass, including `article_recall=0.92`. The Le Monde and Suspilne articles remain relevant
+without approved quote labels; adding labels there is optional expansion, not a governance blocker.

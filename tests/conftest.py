@@ -124,7 +124,11 @@ def enabled_sources_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def patched_file(path: Path) -> Any:
         config = real_file(path)
-        return config if config.enabled else config.model_copy(update={"enabled": True})
+        if config.enabled:
+            return config
+        enabled = config.model_copy(update={"enabled": True})
+        # Rights-pending/blocked configs must stay disabled even for legacy route tests.
+        return enabled if enabled.to_registry_row().usable else config
 
     monkeypatch.setattr(source_configs, "load_source_config_file", patched_file)
 
@@ -132,7 +136,14 @@ def enabled_sources_for_tests(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def patched_csv(path: Path, *args: object, **kwargs: object) -> Any:
         rows = real_csv(path, *args, **kwargs)  # type: ignore[arg-type]
-        return [row.model_copy(update={"enabled": True}) for row in rows]
+        enabled_rows = []
+        for row in rows:
+            if row.enabled:
+                enabled_rows.append(row)
+                continue
+            candidate = row.model_copy(update={"enabled": True})
+            enabled_rows.append(candidate if candidate.usable else row)
+        return enabled_rows
 
     monkeypatch.setattr(registry, "load_sources_csv", patched_csv)
 

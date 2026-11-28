@@ -24,7 +24,7 @@ def test_live_gold_set_is_approved_and_complete() -> None:
     assert gold.version == "live-feed-v3"
     assert gold.provenance == "live_feed"
     assert len(gold.articles) == 32
-    assert sum(len(article.quotes) for article in gold.articles) == 46
+    assert sum(len(article.quotes) for article in gold.articles) == 47
     assert sum(not article.relevant for article in gold.articles) == 7
     assert len(gold.negative_candidates) == 3
     assert all(split_articles(gold).values())
@@ -35,6 +35,31 @@ def test_live_gold_set_is_approved_and_complete() -> None:
         "Q-20261027-1390",
         "Q-20261031-3879",
     ]
+
+
+def test_live_v3_dw_magyar_quote_is_approved() -> None:
+    gold = load_gold_set(LIVE_CANDIDATE)
+    article = next(item for item in gold.articles if "6715c797" in item.article_ref)
+
+    assert article.relevant is True
+    assert len(article.quotes) == 1
+    quote = article.quotes[0]
+    assert quote.quote_text == (
+        "I bring with me the solidarity of the Hungarian people. "
+        "We stand with Ukraine against the Russian aggressor."
+    )
+    assert quote.speaker == "Peter Magyar"
+    assert quote.section_id == "war_intensity"
+    assert quote.human_label is True
+
+
+def test_live_v1_1_energy_article_is_non_relevant_control() -> None:
+    gold = load_gold_set(FIXTURE.with_name("live-feed-v1.1.json"))
+    assert gold.version == "live-feed-v1.1"
+    article = next(item for item in gold.articles if "f1242440" in item.article_ref)
+
+    assert article.relevant is False
+    assert article.quotes == []
 
 
 def test_load_real_fixture() -> None:

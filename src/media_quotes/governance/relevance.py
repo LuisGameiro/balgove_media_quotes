@@ -238,6 +238,7 @@ def evaluate_topic(rule: Mapping[str, Any], article: Mapping[str, Any]) -> Topic
     anchor_hits = 0
     support_hits = 0
     exclusion_hits = 0
+    headline_exclusion_hits = 0
     matched: list[str] = []
     reasons: list[str] = []
 
@@ -263,12 +264,17 @@ def evaluate_topic(rule: Mapping[str, Any], article: Mapping[str, Any]) -> Topic
         for term in exclusions:
             if _matches(term, text, folded_text):
                 exclusion_hits += 1
+                if field in {"title", "url"}:
+                    headline_exclusion_hits += 1
                 record(term, field, "exclusion")
 
     score = round(score, 4)
     if exclusion_hits and (anchor_hits == 0 or score < accept_threshold):
         status: TopicStatus = "rejected"
         reasons.append("exclusion_rejects")
+    elif headline_exclusion_hits:
+        status = "rejected"
+        reasons.append("exclusion_in_headline_rejects")
     elif exclusion_hits:
         status = "uncertain"
         reasons.append("exclusion_downgrades")

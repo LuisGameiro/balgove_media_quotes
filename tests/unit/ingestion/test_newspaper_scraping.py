@@ -179,7 +179,9 @@ def test_rss_and_sitemap_adapters_enforce_t0_gate_before_xml_discovery() -> None
     )
     assert len(discovered) == 1
 
-    sitemap_row = ROWS["ap"].model_copy(update={"enabled": True, "discovery_method": "sitemap"})
+    sitemap_row = ROWS["aljazeera"].model_copy(
+        update={"enabled": True, "discovery_method": "sitemap"}
+    )
     sitemap_adapter = build_adapter(sitemap_row)
     assert isinstance(sitemap_adapter, SitemapAdapter)
     sitemap_discovered = sitemap_adapter.discover_from_xml(
@@ -314,7 +316,7 @@ def test_validate_single_source_and_t0_safety() -> None:
     assert reuters_card["fixtures"]["count"] >= 1
     assert "ok" in reuters_card["fixtures"]["replay_status"]
 
-    # 2. Permitted source BBC (Tier 2 Guardian is disabled by operator choice)
+    # 2. Permitted source BBC
     bbc_card = validate_single_source("bbc")
     assert bbc_card["tier"] == 1
     assert bbc_card["t0_permitted"] is True
@@ -324,8 +326,9 @@ def test_validate_single_source_and_t0_safety() -> None:
 def test_validate_all_sources_summary() -> None:
     summary = validate_all_sources()
     assert summary["total_sources"] == 28
-    assert summary["t0_blocked_sources"] == 26
-    assert summary["t0_permitted_sources"] == 2
+    expected_permitted = sum(row.usable for row in ROWS.values())
+    assert summary["t0_blocked_sources"] == len(ROWS) - expected_permitted
+    assert summary["t0_permitted_sources"] == expected_permitted
     assert len(summary["sources"]) == 28
 
 

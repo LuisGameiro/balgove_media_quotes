@@ -16,7 +16,7 @@
   "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
-  "enabled": false,
+  "enabled": true,
   "notes": "Enabled by the owner for all-source validation on 2026-11-24. State-controlled material remains claim-only perspective and never establishes facts.",
   "routes": [
     {

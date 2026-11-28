@@ -15,7 +15,7 @@ STRICT = ConfigDict(strict=True, extra="forbid")
 
 # Bump when metric definitions or their computation change, so a re-eval writes a new
 # eval_runs row instead of silently keeping stale metrics for the same gold set and date.
-EVAL_CONTRACT_VERSION = "eval-contract-v3"
+EVAL_CONTRACT_VERSION = "eval-contract-v4"
 
 
 class AcceptanceThresholds(BaseModel):

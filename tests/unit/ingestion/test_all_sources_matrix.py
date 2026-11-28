@@ -228,8 +228,7 @@ def test_all_sources_summary_has_required_matrix_fields() -> None:
     summary = scraper.validate_all_sources(context=CONTEXT)
     assert summary["total_sources"] == len(SOURCE_IDS) == 28
     assert summary["approved_routes"] + summary["blocked_routes"] == 28
-    # Only the two Tier-1 routes are enabled for validation now.
-    assert summary["approved_routes"] == 2
+    assert summary["approved_routes"] == sum(row.usable for row in ROWS.values())
     assert summary["sources_with_fixtures"] == sum(
         bool(scraper.fixture_html_files(source_id)) for source_id in SOURCE_IDS
     )

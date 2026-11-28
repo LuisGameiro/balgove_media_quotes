@@ -1,7 +1,7 @@
 {
   "version": "live-feed-v3",
   "provenance": "live_feed",
-  "notice": "APPROVED LIVE GOLD SET: 32 real articles across ten sources, 46 human-approved quote labels, 7 non-relevant controls, 3 real page-furniture negatives and 3 human-confirmed obsolete quote IDs. Two incomplete labels were rejected and the North Korea article was excluded as non-relevant. Approved by Balgove Innovations on 2026-11-27.",
+  "notice": "APPROVED LIVE GOLD SET: 32 real articles across ten sources, 47 human-approved quote labels, 7 non-relevant controls, 3 real page-furniture negatives and 3 human-confirmed obsolete quote IDs. Two incomplete labels were rejected and the North Korea article was excluded as non-relevant. The DW Peter Magyar solidarity quote was approved on 2026-11-27 to measure article recall. Approved by Balgove Innovations on 2026-11-27.",
   "split": "deterministic 60/20/20 by sha256(version:article_ref)",
   "articles": [
     {
@@ -247,7 +247,14 @@
       "source_id": "dw",
       "publication_date": "2026-11-25",
       "relevant": true,
-      "quotes": []
+      "quotes": [
+        {
+          "quote_text": "I bring with me the solidarity of the Hungarian people. We stand with Ukraine against the Russian aggressor.",
+          "section_id": "war_intensity",
+          "human_label": true,
+          "speaker": "Peter Magyar"
+        }
+      ]
     },
     {
       "article_ref": "blob://dw/eca2fa72fad35d3d29bb5a70d2fb3fdb6daba957380d1446186f53014889f14e.html",

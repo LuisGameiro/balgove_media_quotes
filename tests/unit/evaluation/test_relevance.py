@@ -68,7 +68,27 @@ def test_production_rule_accepts_war_specific_support(body: str) -> None:
         "Wildlife researchers lost satellite tracking.",
     ],
 )
-def test_production_rule_downgrades_approved_off_topic_themes(off_topic: str) -> None:
+def test_production_rule_rejects_approved_off_topic_headlines(off_topic: str) -> None:
+    body = (
+        "Ukraine and Russia. Sanctions and peace talks. "
+        "Ukraine and Russia. Sanctions and peace talks."
+    )
+
+    decision = evaluate_topic(_production_rule(), _article(off_topic, body=body))
+
+    assert decision.status == "rejected"
+    assert "exclusion_in_headline_rejects" in decision.reasons
+
+
+@pytest.mark.parametrize(
+    "off_topic",
+    [
+        "North Korea expels the Swiss envoy.",
+        "Kazakhstan boosts AI cooperation with Russia.",
+        "Wildlife researchers lost satellite tracking.",
+    ],
+)
+def test_production_rule_downgrades_body_only_off_topic_mentions(off_topic: str) -> None:
     body = (
         "Ukraine and Russia. Sanctions and peace talks. "
         "Ukraine and Russia. Sanctions and peace talks. "
@@ -79,6 +99,18 @@ def test_production_rule_downgrades_approved_off_topic_themes(off_topic: str) ->
 
     assert decision.status == "uncertain"
     assert "exclusion_downgrades" in decision.reasons
+
+
+def test_production_rule_rejects_exclusion_in_url() -> None:
+    body = "Ukraine and Russia. Sanctions and peace talks. " * 2
+
+    decision = evaluate_topic(
+        _production_rule(),
+        _article("Ukraine update", body=body, url="https://example.invalid/ai"),
+    )
+
+    assert decision.status == "rejected"
+    assert "exclusion_in_headline_rejects" in decision.reasons
 
 
 def test_accepted_article_records_evidence(tmp_path: Path) -> None:
