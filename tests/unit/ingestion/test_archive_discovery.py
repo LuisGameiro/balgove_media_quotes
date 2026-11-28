@@ -14,12 +14,13 @@ import pytest
 
 from media_quotes.adapters import BlobCache
 from media_quotes.exceptions import SourceNotPermitted
+from media_quotes.ingestion import archive as archive_module
 from media_quotes.ingestion.archive import (
     ArchiveDiscoveryResult,
     HistoricalArticle,
     discover_historical_articles,
 )
-from media_quotes.ingestion.fetch import FetchPolicy
+from media_quotes.ingestion.fetch import FetchPolicy, TokenBucket
 from media_quotes.ingestion.live import fetch_url_documents
 from media_quotes.source_configs import SourceConfig, SourceRouteConfig
 
@@ -819,6 +820,34 @@ def test_injected_page_fetcher_is_used_for_discovery() -> None:
         "https://www.example.com/sitemap/2026-10/01/2/",
         "https://www.example.com/sitemap/2026-10/01/3/",
     ]
+
+
+def test_discovery_uses_supplied_shared_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[object] = []
+    rss = _rss(("https://www.example.com/news/a", "A", "2026-10-15")).encode("utf-8")
+
+    async def fake_fetch_bytes(url: str, **kwargs: object) -> tuple[bytes, str]:
+        seen.append(kwargs["bucket"])
+        return rss, "abc"
+
+    monkeypatch.setattr(archive_module, "fetch_bytes", fake_fetch_bytes)
+    bucket = TokenBucket(rate_per_second=1000.0)
+    feed = "https://feeds.example.com/archive.xml"
+    config = _config([_route("rss-main", feed)])
+
+    result = discover_historical_articles(
+        config.to_registry_row(),
+        config,
+        start=START,
+        end=END,
+        topic_id="ukraine",
+        policy=POLICY,
+        transport=_transport({}),
+        bucket=bucket,
+    )
+
+    assert [c.url for c in result.candidates] == ["https://www.example.com/news/a"]
+    assert seen and all(item is bucket for item in seen)
 
 
 def test_injected_page_fetcher_is_used_for_article_bodies(tmp_path: Path) -> None:

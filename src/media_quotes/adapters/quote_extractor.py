@@ -39,7 +39,8 @@ def extract_quotes(
 
 # Match curly quotes (“...”), straight quotes ("..."), or guillemets («...» / „...“)
 _QUOTE_RE = re.compile(
-    r"(?:[\u201c\"]((?:(?!\n\s*\n)[^\u201d\"]){20,4000})[\u201d\"]"
+    r"(?:\u201c((?:(?!\n\s*\n)[^\u201d\"]){20,4000})[\u201d\"]"
+    r'|(?<!\w)"((?:(?!\n\s*\n)[^"]){20,4000})"(?!\w)'
     r"|[\u00ab]((?:(?!\n\s*\n)[^\u00bb]){20,4000})[\u00bb]"
     r"|[\u201e]((?:(?!\n\s*\n)[^\u201c\u201d]){20,4000})[\u201c\u201d])"
 )
@@ -47,8 +48,8 @@ _QUOTE_RE = re.compile(
 _ATTRIBUTION_VERBS = (
     r"said|says|has said|have said|had said|told|tells|has told|saying"
     r"|added|adds|claimed|claims|argued|argues|insisted|emphasised|emphasized"
-    r"|stated|notes|noted|warned|announced|stressed|explained|declared|reported|replied"
-    r"|according to|заявив|заявила|сказав|сказала|зазначив|зазначила|повідомив|наголосив"
+    r"|stated|notes|noted|warned|announced|stressed|explained|declared|reported|replied|described"
+    r"|[Aa]ccording to|заявив|заявила|сказав|сказала|зазначив|зазначила|повідомив|наголосив"
 )
 _NAME_TOKEN = (
     r"[A-Z\u0410-\u042f\u0404\u0406\u0407\u0490]"  # noqa: S105 - name regex
@@ -73,6 +74,8 @@ _SPEAKER_ROLE_PREFIXES = (
     "Dame",
 )
 _ROLE_PREFIX_WORDS = frozenset(prefix.casefold() for prefix in _SPEAKER_ROLE_PREFIXES)
+# A single wrapped line may separate name tokens; a blank line (byline) may not.
+_NAME_GAP = r"(?:[ \t]*\n[ \t]*|[ \t]+)"
 
 # 1) Verb-first: "said Volodymyr Zelenskyy", "according to Denys Shmyhal".
 # Bare dashes are deliberately excluded: page furniture such as "- Published" was being
@@ -81,6 +84,13 @@ _ATTRIBUTION_VERB_FIRST_RE = re.compile(rf"(?:{_ATTRIBUTION_VERBS})\s+{_SPEAKER_
 
 # 2) Speaker-first: "Volodymyr Zelenskyy said", "President Biden told", "Dmytro Kuleba stated"
 _ATTRIBUTION_SPEAKER_FIRST_RE = re.compile(rf"{_SPEAKER_NAME}\s+(?:{_ATTRIBUTION_VERBS})\b")
+
+# A relative clause may separate the named speaker from the attribution verb:
+# "Kushner, who is also the president's son-in-law, said ...".
+_ATTRIBUTION_RELATIVE_CLAUSE_RE = re.compile(
+    rf"{_SPEAKER_NAME},\s+(?:who|which)\b[^,.;!?]{{0,200}},\s+"
+    rf"(?:{_ATTRIBUTION_VERBS})\b"
+)
 
 # Explicit organisation attributions may contain lowercase descriptors, e.g.
 # "Finnish border officials said". Proper-noun organisations such as "Police" still
@@ -259,7 +269,7 @@ def infer_section(text: str, *, topic_pack: TopicPack | None = None) -> str:
 
 def _match_quote_group(match: re.Match[str]) -> tuple[str, int, int]:
     """Return (inner_quote_text, start_offset, end_offset) for whichever quote delimiter matched."""
-    for group_idx in (1, 2, 3):
+    for group_idx in (1, 2, 3, 4):
         val = match.group(group_idx)
         if val is not None:
             return val, match.start(group_idx), match.end(group_idx)
@@ -445,12 +455,15 @@ def normalise_speaker_name(name: str, article_text: str = "") -> str:
     if article_text and len(tokens) == 1 and tokens[0].casefold() not in _EXPANSION_STOPWORDS:
         short_token = tokens[0]
         short = re.escape(short_token)
-        first_name = re.search(rf"\b{short}\s+([A-Z][a-z]+(?:-[A-Z][a-z]+)?)\b", article_text)
+        first_name = re.search(
+            rf"\b{short}{_NAME_GAP}([A-Z][a-z]+(?:-[A-Z][a-z]+)?)\b", article_text
+        )
         if first_name and first_name.group(1).casefold() not in _EXPANSION_STOPWORDS:
             cleaned = f"{short_token} {first_name.group(1)}"
         else:
             for match in re.finditer(
-                rf"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){{0,2}})\s+{short}\b", article_text
+                rf"\b([A-Z][a-z]+(?:{_NAME_GAP}[A-Z][a-z]+){{0,2}}){_NAME_GAP}{short}\b",
+                article_text,
             ):
                 candidate = match.group(1)
                 for prefix in _SPEAKER_ROLE_PREFIXES:
@@ -487,16 +500,18 @@ def _find_attribution(prefix: str, suffix: str) -> tuple[str | None, str]:
     """Search suffix then prefix for verb-first or speaker-first attribution."""
     suffix_matches: list[re.Match[str]] = (
         list(_ATTRIBUTION_SPEAKER_FIRST_RE.finditer(suffix))
+        + list(_ATTRIBUTION_RELATIVE_CLAUSE_RE.finditer(suffix))
         + list(_ATTRIBUTION_ORG_RE.finditer(suffix))
         + list(_ATTRIBUTION_VERB_FIRST_RE.finditer(suffix))
     )
-    for match in suffix_matches:
+    for match in sorted(suffix_matches, key=lambda item: item.start()):
         if _valid_speaker(match):
             return match.group(1), match.group(0)
     prefix_matches: list[re.Match[str]] = (
-        list(_ATTRIBUTION_VERB_FIRST_RE.finditer(prefix))
-        + list(_ATTRIBUTION_SPEAKER_FIRST_RE.finditer(prefix))
+        list(_ATTRIBUTION_SPEAKER_FIRST_RE.finditer(prefix))
+        + list(_ATTRIBUTION_RELATIVE_CLAUSE_RE.finditer(prefix))
         + list(_ATTRIBUTION_ORG_RE.finditer(prefix))
+        + list(_ATTRIBUTION_VERB_FIRST_RE.finditer(prefix))
     )
     valid_prefix = [match for match in prefix_matches if _valid_speaker(match)]
     if valid_prefix:
@@ -535,6 +550,13 @@ def _extract_quotes(
         suffix = text[match.end() : min(clause_end, match.end() + 240)]
         prefix = text[max(clause_start, match.start() - 240) : match.start()]
         speaker, attr_span = _find_attribution(prefix, suffix)
+        if not speaker:
+            prefix_pronoun = re.search(
+                rf"\b(?:he|she|they)\s+(?:{_ATTRIBUTION_VERBS})\b\s*:?\s*$", prefix, re.I
+            )
+            if prefix_pronoun:
+                speaker, _named_attr = _find_attribution(prefix[: prefix_pronoun.start()], "")
+                attr_span = prefix_pronoun.group(0) if speaker else ""
         if not speaker and found:
             between = text[int(found[-1]["char_end"]) : match.start()]
             if re.search(

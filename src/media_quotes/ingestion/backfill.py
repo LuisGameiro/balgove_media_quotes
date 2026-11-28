@@ -174,6 +174,7 @@ def _collect_source(
             limit=settings.archive_article_limit,
             topic_pack=topic_pack,
             page_fetcher=page_fetcher,
+            bucket=bucket,
         )
         issues.extend(f"{source_id}: {error}" for error in result.errors)
         discovered += len(result.candidates)

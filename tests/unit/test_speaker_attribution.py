@@ -111,6 +111,77 @@ def test_extract_quotes_recognises_speaker_first_attribution() -> None:
     assert spans[0]["speaker"] == "Defence Minister Andrii Kovalenko"
 
 
+def test_extract_quotes_recognises_attribution_across_relative_clause() -> None:
+    text = (
+        "US envoy Jared Kushner said a prisoner exchange was expected. "
+        + ("Background detail. " * 20)
+        + "In an interview, Kushner, who is also US President Donald Trump's son-in-law, "
+        'said the "goal of the trilateral talks was to accomplish a big humanitarian '
+        'prisoner exchange."'
+    )
+    spans = extract_quotes(text)
+
+    assert len(spans) == 1
+    assert spans[0]["speaker"] == "Kushner"
+    assert normalise_speaker_name(spans[0]["speaker"], text) == "Jared Kushner"
+
+
+def test_extract_quotes_resolves_prefix_pronoun_to_named_speaker() -> None:
+    text = (
+        "Hungarian Prime Minister Peter Magyar and Ukrainian President Volodymyr Zelenskyy "
+        'visited Uzhhorod. Magyar described his visit as a "historic day" in a Facebook post. '
+        'Before the ceremony, he said: "I bring with me the solidarity of the Hungarian '
+        'people. We stand with Ukraine against the Russian aggressor."'
+    )
+    spans = extract_quotes(text)
+
+    assert len(spans) == 1
+    assert spans[0]["quote_text"] == (
+        "I bring with me the solidarity of the Hungarian people. "
+        "We stand with Ukraine against the Russian aggressor."
+    )
+    assert spans[0]["speaker"] == "Magyar"
+    assert normalise_speaker_name(spans[0]["speaker"], text) == "Peter Magyar"
+
+
+def test_extract_quotes_chooses_closest_prefix_attribution() -> None:
+    """A later 'According to Jane Doe' wins over the earlier 'John Smith said'."""
+    text = (
+        "John Smith said the delegation had arrived. According to Jane Doe, "
+        '"the humanitarian corridor will open tomorrow morning."'
+    )
+    spans = extract_quotes(text)
+
+    assert len(spans) == 1
+    assert spans[0]["speaker"] == "Jane Doe"
+
+
+def test_extract_quotes_does_not_inherit_speaker_after_new_subject() -> None:
+    """A pronoun cue must not carry the first quote's speaker past a new subject."""
+    text = (
+        '"The talks were productive," Jared Kushner said. '
+        + ("The delegation reviewed unrelated regional reports. " * 8)
+        + "Angela Merkel met the delegation on Tuesday. "
+        + '"We are not going to decide anything without agreement," he said.'
+    )
+    spans = extract_quotes(text)
+
+    assert len(spans) == 2
+    assert spans[0]["speaker"] == "Jared Kushner"
+    assert not spans[1]["speaker"]
+
+
+def test_extract_quotes_prefers_closest_suffix_attribution() -> None:
+    text = (
+        '"First quote is long enough," says Jared Kushner. '
+        "Later, Kushner, who is also the president's son-in-law, said "
+        '"Second quote is also long enough."'
+    )
+    spans = extract_quotes(text)
+
+    assert spans[0]["speaker"] == "Jared Kushner"
+
+
 def test_extract_quotes_reuses_explicit_conjoined_attribution() -> None:
     text = (
         'Xi said both countries would "move forward steadily and boldly" and that the '
@@ -168,6 +239,21 @@ def test_extract_quotes_recognises_saying_attribution() -> None:
 
     assert len(spans) == 1
     assert spans[0]["speaker"] == "Klitschko"
+
+
+def test_speaker_normalisation_does_not_expand_into_byline() -> None:
+    text = '"Deliveries continue," says Jared Kushner\n\nMerve Aydogan\n\n26 November 2026'
+
+    assert normalise_speaker_name("Kushner", text) == "Jared Kushner"
+
+
+def test_speaker_normalisation_expands_across_single_newline() -> None:
+    text = (
+        "Officials described the talks as productive. "
+        "Jared\nKushner told reporters the deal was close."
+    )
+
+    assert normalise_speaker_name("Kushner", text) == "Jared Kushner"
 
 
 def test_speaker_normalisation_strips_roles_and_expands_short_names() -> None:

@@ -25,3 +25,16 @@ def test_weekday_is_not_mistaken_for_speaker() -> None:
 
     assert len(quotes) == 1
     assert quotes[0]["speaker"] == "Ryabkov"
+
+
+def test_german_quotes_produce_text_and_offsets() -> None:
+    text = (
+        "„Die Regierung hat eine wichtige Entscheidung getroffen,“ sagte Angela Merkel am Dienstag."
+    )
+
+    quotes = extract_quotes(text)
+
+    assert len(quotes) == 1
+    quote = quotes[0]
+    assert quote["quote_text"] == "Die Regierung hat eine wichtige Entscheidung getroffen,"
+    assert text[quote["char_start"] : quote["char_end"]] == quote["quote_text"]

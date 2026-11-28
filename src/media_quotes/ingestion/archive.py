@@ -109,6 +109,7 @@ def discover_historical_articles(
     transport: httpx.AsyncBaseTransport | None = None,
     topic_pack: TopicPack | None = None,
     page_fetcher: Callable[[str], bytes] | None = None,
+    bucket: TokenBucket | None = None,
 ) -> ArchiveDiscoveryResult:
     """Discover historical article URLs from approved RSS/sitemap routes for ``topic_id``."""
     if not row.usable:
@@ -182,9 +183,11 @@ def discover_historical_articles(
                 )
             )
 
+    # Reuse a caller-supplied bucket so discovery and download share one global rate.
+    effective_bucket = bucket if bucket is not None else TokenBucket(policy.requests_per_second)
+
     async def run() -> None:
         nonlocal sitemaps_fetched
-        bucket = TokenBucket(policy.requests_per_second)
         client_kwargs = policy.client_kwargs()
         if transport is not None:
             client_kwargs["transport"] = transport
@@ -210,7 +213,7 @@ def discover_historical_articles(
                     row=row,
                     policy=policy,
                     track_a_approved=track_a_approved,
-                    bucket=bucket,
+                    bucket=effective_bucket,
                     allowed_hosts=allowed_hosts,
                     client=client,
                     check_dns=True,
