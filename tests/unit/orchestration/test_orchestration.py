@@ -1063,6 +1063,8 @@ def test_manual_source_assets_default_to_plan_only(
     assert probe_out["status"] == "plan-only; no network calls"
     assert probe_out["orchestrator_run_id"]
 
+
+def test_backfill_config_validators() -> None:
     from pydantic import ValidationError
 
     from media_quotes.orchestration import BackfillConfig
@@ -1077,6 +1079,44 @@ def test_manual_source_assets_default_to_plan_only(
         BackfillConfig(inference="paid")
     with pytest.raises(ValidationError, match="max_calls must be positive"):
         BackfillConfig(max_calls=0)
+
+
+def test_archive_backfill_preserves_paid_controls(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.ingestion.backfill as backfill_module
+
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    seen_caps: list[int] = []
+
+    class FakeMeter:
+        def __init__(self, max_calls: int) -> None:
+            seen_caps.append(max_calls)
+
+        def stats(self) -> dict[str, int]:
+            return {}
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
+        del settings_arg
+        captured.update(kwargs)
+        return _backfill_summary(kwargs["start"], kwargs["end"])
+
+    monkeypatch.setattr(orchestration, "CallMeter", FakeMeter)
+    monkeypatch.setattr(backfill_module, "run_historical_backfill", fake_run)
+    defs = build_definitions()
+    job = defs.resolve_job_def("archive_backfill_job")
+    result = job.execute_in_process(
+        run_config=_backfill_run_config(
+            _backfill_config(execute=True, max_cost=10, allow_paid=True, max_calls=7)
+        )
+    )
+
+    assert result.success
+    assert seen_caps == [7]
+    assert captured["allow_paid"] is True
 
 
 def test_archive_backfill_plan_is_batched_and_makes_no_calls(
