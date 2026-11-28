@@ -104,6 +104,22 @@ def _legacy_provenance(payload: dict[str, Any]) -> bool:
     return payload.get("provenance") in (None, "fixture")
 
 
+def _mode_description(audit: Mapping[str, Any], settings: Settings) -> str:
+    """Describe the selected audit's provenance, not just the configured database."""
+    provenance = str(audit.get("provenance") or "")
+    source_mode = str(audit.get("source_mode") or "")
+    if provenance == "live_feed":
+        base = f"live_feed ({source_mode})" if source_mode else "live_feed"
+        return f"{base} + Postgres" if settings.persist_to_postgres else base
+    if provenance == "fixture":
+        return "synthetic fixture replay (no live evidence)"
+    if settings.persist_to_postgres and settings.llm_provider == "openrouter":
+        return "live Postgres + OpenRouter"
+    if settings.persist_to_postgres:
+        return "Postgres persistent"
+    return "blocked/degraded (synthetic fixture replay)"
+
+
 st: Any
 try:
     st = import_module("streamlit")
@@ -166,6 +182,23 @@ def _topic_artifact_dirs(root: Path, topic_id: str | None) -> list[Path]:
     if topic_id and (root / topic_id).is_dir():
         dirs.append(root / topic_id)
     return dirs
+
+
+def run_scopes(settings: Any) -> list[str]:
+    """Discover scoped run folders across artifact roots, newest first."""
+    found: dict[str, float] = {}
+    for root in (settings.audit_dir, settings.export_dir, settings.digest_dir):
+        runs_root = root / "runs"
+        if not runs_root.is_dir():
+            continue
+        for path in runs_root.iterdir():
+            if path.is_dir():
+                try:
+                    modified = path.stat().st_mtime
+                except OSError:
+                    continue
+                found[path.name] = max(found.get(path.name, 0.0), modified)
+    return [name for name, _ in sorted(found.items(), key=lambda item: (-item[1], item[0]))]
 
 
 def latest_digests(
@@ -414,6 +447,51 @@ def browse_quotes(
     return rows
 
 
+def browse_all_quotes(export_dir: Path, topic_id: str | None = None) -> list[dict[str, Any]]:
+    """Canonical and every scoped run, deduplicated by id and newest first."""
+    roots = [export_dir]
+    runs_root = export_dir / "runs"
+    if runs_root.is_dir():
+        roots.extend(path for path in sorted(runs_root.iterdir()) if path.is_dir())
+    rows: dict[str, dict[str, Any]] = {}
+    for root in roots:
+        for row in browse_quotes(root, topic_id=topic_id, limit=None):
+            quote_id = str(row.get("quote_id") or "")
+            if not quote_id or quote_id in rows:
+                continue
+            rows[quote_id] = {**row, "run": "canonical" if root == export_dir else root.name}
+    return sorted(
+        rows.values(), key=lambda row: str(row.get("publication_date") or ""), reverse=True
+    )
+
+
+def collected_articles(blob_dir: Path) -> list[dict[str, str]]:
+    """Collected article metadata from blob sidecars, deduplicated and newest first."""
+    roots = (blob_dir, blob_dir.parent / "proof" / "raw")
+    rows: dict[str, dict[str, str]] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.rglob("*.meta"):
+            try:
+                meta = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(meta, dict):
+                continue
+            url = str(meta.get("url") or "")
+            if not url or url in rows:
+                continue
+            rows[url] = {
+                "source_id": str(meta.get("source_id") or path.parent.name),
+                "published": str(meta.get("published") or ""),
+                "title": str(meta.get("title") or ""),
+                "url": url,
+                "run": "proof" if root != blob_dir else "raw",
+            }
+    return sorted(rows.values(), key=lambda row: row["published"], reverse=True)
+
+
 def filter_quotes(
     rows: list[dict[str, Any]],
     *,
@@ -523,7 +601,14 @@ def registered_sources(
         return [dict(row) for row in csv.DictReader(handle)]
 
 
-def _db_counts(database_url: str) -> dict[str, int | str]:  # pragma: no cover
+def _db_counts(
+    database_url: str,
+    *,
+    connect_timeout: int = 10,
+    statement_timeout_ms: int = 30_000,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+) -> dict[str, int | str]:  # pragma: no cover
     """Read-only row counts; audit_events uses a cheap pg_class estimate."""
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
@@ -533,7 +618,13 @@ def _db_counts(database_url: str) -> dict[str, int | str]:  # pragma: no cover
     else:
         from media_quotes.db.engine import create_db_engine_from_url
 
-    engine = create_db_engine_from_url(database_url)
+    engine = create_db_engine_from_url(
+        database_url,
+        connect_timeout=connect_timeout,
+        statement_timeout_ms=statement_timeout_ms,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
+    )
     try:
         counts_sql = {
             "sources": text("SELECT count(*) FROM sources"),
@@ -581,7 +672,13 @@ def _db_counts_by_hash(url_digest: str) -> dict[str, int | str]:
     database_url = settings.database_url_value
     if hashlib.sha256(database_url.encode()).hexdigest() != url_digest:
         return {"error": "DatabaseUrlMissing"}
-    return _db_counts(database_url)
+    return _db_counts(
+        database_url,
+        connect_timeout=settings.postgres_connect_timeout,
+        statement_timeout_ms=settings.postgres_statement_timeout_ms,
+        pool_size=settings.postgres_pool_size,
+        max_overflow=settings.postgres_pool_max_overflow,
+    )
 
 
 def _make_db_counts_cached(cached_by_hash: Any) -> Any:
@@ -610,24 +707,27 @@ def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
     try:
         if __package__:
             from .graph import (
-                check_graph_connectivity,
                 fetch_sync_metadata,
                 get_driver,
+                graph_connectivity_error,
                 graph_session,
             )
         else:
             from media_quotes.graph import (
-                check_graph_connectivity,
                 fetch_sync_metadata,
                 get_driver,
+                graph_connectivity_error,
                 graph_session,
             )
 
         driver = get_driver(cfg)
-        if not check_graph_connectivity(driver):
-            return {"status": "unreachable", "uri": cfg.neo4j_uri}
+        error = graph_connectivity_error(driver)
+        if error is not None:
+            return {"status": "unreachable", "uri": cfg.neo4j_uri, "error": error}
         with graph_session(driver, cfg.neo4j_database) as session:
-            node_rows = session.run("MATCH (n) RETURN count(n) AS node_count").data()
+            node_rows = session.run(
+                "MATCH (n) WHERE NOT n:ProjectionMetadata RETURN count(n) AS node_count"
+            ).data()
             edge_rows = session.run("MATCH ()-[r]->() RETURN count(r) AS rel_count").data()
             node_count = node_rows[0]["node_count"] if node_rows else 0
             edge_count = edge_rows[0]["rel_count"] if edge_rows else 0
@@ -659,30 +759,31 @@ def graph_views(
     try:
         if __package__:
             from .graph import (
-                check_graph_connectivity,
                 fetch_cross_tier_divergence,
                 fetch_graphrag_subgraph,
                 fetch_speaker_timeline,
                 fetch_supersession_lineage,
                 fetch_sync_metadata,
                 get_driver,
+                graph_connectivity_error,
                 graph_session,
             )
         else:
             from media_quotes.graph import (
-                check_graph_connectivity,
                 fetch_cross_tier_divergence,
                 fetch_graphrag_subgraph,
                 fetch_speaker_timeline,
                 fetch_supersession_lineage,
                 fetch_sync_metadata,
                 get_driver,
+                graph_connectivity_error,
                 graph_session,
             )
 
         driver = get_driver(cfg)
-        if not check_graph_connectivity(driver):
-            return {"status": "unreachable", "uri": cfg.neo4j_uri}
+        error = graph_connectivity_error(driver)
+        if error is not None:
+            return {"status": "unreachable", "uri": cfg.neo4j_uri, "error": error}
         with graph_session(driver, cfg.neo4j_database) as session:
             return {
                 "status": "connected",
@@ -709,7 +810,8 @@ if st is not None and hasattr(st, "cache_data"):
     _latest_audit_cached = st.cache_data(ttl="30s", max_entries=32)(_latest_audit)
     latest_digests_cached = st.cache_data(ttl="30s", max_entries=32)(latest_digests)
     daily_source_coverage_cached = st.cache_data(ttl="30s", max_entries=32)(daily_source_coverage)
-    browse_quotes_cached = st.cache_data(ttl="30s", max_entries=16)(browse_quotes)
+    browse_all_quotes_cached = st.cache_data(ttl="30s", max_entries=16)(browse_all_quotes)
+    collected_articles_cached = st.cache_resource(ttl="300s", max_entries=4)(collected_articles)
     _db_counts_cached = _make_db_counts_cached(
         st.cache_data(ttl=300, max_entries=8)(_db_counts_by_hash)
     )
@@ -717,7 +819,8 @@ else:  # pragma: no cover - Streamlit is optional for CLI imports
     _latest_audit_cached = _latest_audit
     latest_digests_cached = latest_digests
     daily_source_coverage_cached = daily_source_coverage
-    browse_quotes_cached = browse_quotes
+    browse_all_quotes_cached = browse_all_quotes
+    collected_articles_cached = collected_articles
     _db_counts_cached = _make_db_counts_cached(_db_counts_by_hash)
 
 
@@ -796,6 +899,7 @@ def _render_coverage(
     coverage: list[dict[str, Any]],
     gaps: list[dict[str, Any]],
     sources: list[dict[str, str]],
+    audit_root: Path,
 ) -> None:
     with st.container(border=True):
         st.subheader("Per-source coverage")
@@ -821,7 +925,7 @@ def _render_coverage(
             "Window", options=(7, 14, 30), default=default_days, key="coverage_window"
         )
         daily = daily_source_coverage_cached(
-            cfg.audit_dir,
+            audit_root,
             topic_id=topic,
             report_window_days=int(window_days or default_days),
         )
@@ -853,10 +957,10 @@ def _render_coverage(
             st.write("No gap report yet; run `mq run --date …`.")
 
 
-def _render_digests(cfg: Settings, topic: str) -> None:
+def _render_digests(topic: str, digest_root: Path) -> None:
     with st.container(border=True):
         st.subheader("Latest digests")
-        digests = latest_digests_cached(cfg.digest_dir, topic_id=topic)
+        digests = latest_digests_cached(digest_root, topic_id=topic)
         if digests:
             for day, markdown in digests:
                 with st.expander(day):
@@ -888,7 +992,7 @@ def _render_logs(cfg: Settings) -> None:
 def _render_quotes(export_dir: Path, topic: str) -> None:
     with st.container(border=True):
         st.subheader("Browse quotes (read-only)")
-        rows = browse_quotes_cached(export_dir, topic_id=topic)
+        rows = browse_all_quotes_cached(export_dir, topic_id=topic)
         if not rows:
             st.caption("No JSONL quote files found. Run `mq run --date ...` first.")
             return
@@ -955,8 +1059,51 @@ def _render_quotes(export_dir: Path, topic: str) -> None:
             **dataframe_options,
         )
         st.caption(
-            f"Showing {len(filtered)} of {len(rows)} quotes. "
+            f"Showing {len(filtered)} of {len(rows)} quotes across all runs. "
             "Data is read-only; article bodies are not exported."
+        )
+
+
+def _render_articles(blob_dir: Path) -> None:
+    with st.container(border=True):
+        st.subheader("Collected articles")
+        rows = collected_articles_cached(blob_dir)
+        if not rows:
+            st.write("No collected article metadata found.")
+            return
+        with st.expander("Filters", expanded=True):
+            text = st.text_input("Title or URL contains", key="art_text", type="search")
+            sources = st.multiselect(
+                "Sources", sorted({row["source_id"] for row in rows}), key="art_sources"
+            )
+            date_range = st.date_input("Publication date", value=(), key="art_dates")
+            start = date_range[0].isoformat() if date_range else ""
+            end = date_range[-1].isoformat() if date_range else ""
+            page_size = int(
+                st.selectbox("Rows per page", (50, 100, 200, 500), index=2, key="art_page_size")
+            )
+        needle = text.strip().casefold()
+        selected = {value.casefold() for value in sources}
+        filtered = [
+            row
+            for row in rows
+            if (not needle or needle in f"{row['title']} {row['url']}".casefold())
+            and (not selected or row["source_id"].casefold() in selected)
+            and (not start or not row["published"] or row["published"] >= start)
+            and (not end or not row["published"] or row["published"] <= end)
+        ]
+        pages = max(1, (len(filtered) + page_size - 1) // page_size)
+        page = int(st.number_input("Page", min_value=1, max_value=pages, value=1, key="art_page"))
+        offset = (page - 1) * page_size
+        shown = filtered[offset : offset + page_size]
+        dataframe_options: dict[str, Any] = {}
+        if hasattr(st, "column_config"):
+            dataframe_options["column_config"] = {"url": st.column_config.LinkColumn("Article")}
+        st.dataframe(shown, hide_index=True, alt="Collected article metadata", **dataframe_options)
+        st.caption(
+            f"Page {page} of {pages} — showing {offset + 1 if shown else 0}"
+            f"-{offset + len(shown)} of {len(filtered)} matching articles "
+            f"({len(rows)} collected overall). Metadata only; article bodies are not exported."
         )
 
 
@@ -1277,6 +1424,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
 
     # Authenticated sidebar controls
     selected_topic = cfg.active_topic
+    selected_run = "Canonical (latest)"
     if hasattr(st, "sidebar"):
         with st.sidebar:
             st.subheader("Session")
@@ -1297,20 +1445,32 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
                         available_topics.append(path.stem)
             selected_topic = st.selectbox("Active topic", available_topics, index=0)
 
-    if cfg.persist_to_postgres and cfg.llm_provider == "openrouter":
-        mode_desc = "live Postgres + OpenRouter"
-    elif cfg.persist_to_postgres:
-        mode_desc = "Postgres persistent"
-    else:
-        mode_desc = "blocked/degraded (synthetic fixture replay)"
+            st.subheader("Run")
+            selected_run = st.selectbox(
+                "Artifacts", ["Canonical (latest)", *run_scopes(cfg)], key="mq_run_scope"
+            )
+            if st.button("Refresh data", key="mq_refresh"):
+                if hasattr(st, "cache_data") and hasattr(st.cache_data, "clear"):
+                    st.cache_data.clear()
+                if hasattr(st, "rerun"):
+                    st.rerun()
+
+    scope = None if selected_run == "Canonical (latest)" else selected_run
+    audit_root = cfg.audit_dir if scope is None else cfg.audit_dir / "runs" / scope
+    digest_root = cfg.digest_dir if scope is None else cfg.digest_dir / "runs" / scope
+
+    audit = _latest_audit_cached(audit_root, topic_id=selected_topic)
+    mode_desc = _mode_description(audit, cfg)
     st.title("Media quotes — operational dashboard")
     if hasattr(st, "badge"):
         st.badge(f"Mode: {mode_desc}")
     else:  # pragma: no cover - older Streamlit
         st.info(f"Mode: {mode_desc}")
-    st.caption(f"Active topic: {selected_topic}")
+    st.caption(
+        f"Active topic: {selected_topic} · Snapshot: {selected_run} "
+        "(overview/digests) · Quotes: all runs"
+    )
 
-    audit = _latest_audit_cached(cfg.audit_dir, topic_id=selected_topic)
     coverage_rows = audit.get("coverage", [])
     coverage = (
         [row for row in coverage_rows if isinstance(row, dict)]
@@ -1333,6 +1493,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
             ":material/description: Digests",
             ":material/terminal: Logs",
             ":material/format_quote: Quotes",
+            ":material/article: Articles",
             ":material/database: Data",
             ":material/graph: Graph",
         ],
@@ -1344,6 +1505,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
         digests_tab,
         logs_tab,
         quotes_tab,
+        articles_tab,
         data_tab,
         graph_tab,
     ) = tabs
@@ -1355,20 +1517,23 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
                 gaps,
                 queue,
                 len(sources),
-                latest_quotes(browse_quotes_cached(cfg.export_dir, topic_id=selected_topic)),
+                latest_quotes(browse_all_quotes_cached(cfg.export_dir, topic_id=selected_topic)),
             )
     if sources_tab.open:
         with sources_tab:
-            _render_coverage(cfg, selected_topic, coverage, gaps, sources)
+            _render_coverage(cfg, selected_topic, coverage, gaps, sources, audit_root)
     if digests_tab.open:
         with digests_tab:
-            _render_digests(cfg, selected_topic)
+            _render_digests(selected_topic, digest_root)
     if logs_tab.open:
         with logs_tab:
             _render_logs(cfg)
     if quotes_tab.open:
         with quotes_tab:
             _render_quotes(cfg.export_dir, selected_topic)
+    if articles_tab.open:
+        with articles_tab:
+            _render_articles(cfg.blob_dir)
     if data_tab.open:
         with data_tab:
             _render_data(cfg, schema_sql, queue)
@@ -1381,7 +1546,9 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
 
 
 __all__ = [
+    "browse_all_quotes",
     "browse_quotes",
+    "collected_articles",
     "coverage_by_day_matrix",
     "coverage_heatmap_option",
     "daily_source_coverage",
@@ -1396,6 +1563,7 @@ __all__ = [
     "main",
     "recent_logs",
     "registered_sources",
+    "run_scopes",
     "schema_summary",
 ]
 

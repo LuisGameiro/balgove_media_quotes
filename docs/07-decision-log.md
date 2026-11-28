@@ -63,6 +63,6 @@ paths and in-process materialization still exist, and manual fetch/probe assets 
 | CHK-03 | Gold-set metrics meet the acceptance contract | Synthetic v1/v2, live v2 and live v3 pass |
 | CHK-15 | Obsolescence flags have evidence, verdict and SLA | Policy wired; production evidence pending |
 | CHK-16 | Backfill estimate, cache and budget controls | Estimate works; three metered runs completed, accuracy pending |
-| CHK-17 | Retention, partition, transaction and restore controls | Partial; load and cold-partition checks pending |
+| CHK-17 | Retention, partition, transaction and restore controls | Restore drill passes with an identical exported reference; load and cold-partition checks pending |
 | CHK-19 | Rights limits reject over-length or unattributed quotes | Original and translated text enforced |
 | CHK-20 | Live validation uses the registered URL and content parser | Regression tests pass; route health varies |

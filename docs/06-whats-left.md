@@ -76,26 +76,32 @@ while offline fixture/blob runs remain available from the CLI.
 ### FR-2.4 — digest fidelity
 
 - Enable the review SLA sensor deliberately (export the process flag and use `-EnableSensor`, or
-  start it in the UI; [how](05d-operations.md#dagster-automation)) and prove the 24-hour SLA.
+  start it in the UI; [how](05d-operations.md#dagster-automation)). The sensor is running and its
+  alert path is tested; a live 24-hour breach drill remains an operational rehearsal.
 - Expand the three confirmed obsolete labels into a larger held-out set; current precision is 1.0
   but the sample is too small.
 - Keep judge calibration under review: `nvidia/nemotron-3.5-lightning:free` with the task-specific
-  relevance rubric currently scores kappa 1.0 on 12 labels with zero escalations. Revalidate on the
-  expanded gold set without lowering the 0.70 threshold.
-- Attribution, section and speaker extraction now pass the approved gold-set checks: quote/span/
-  metadata accuracy 1.0, section accuracy 0.9524 and speaker accuracy 0.9048. Preserve these
-  regressions as tests and recheck on the expanded candidate.
+  relevance rubric currently scores kappa 0.7962 on 32 labelled articles with zero escalations.
+  Revalidate on any expanded gold set without lowering the 0.70 threshold.
+- Attribution, section and speaker extraction pass the approved v3 gold-set checks: quote/span/
+  metadata accuracy 1.0, section accuracy 0.9787 and speaker accuracy 0.9149 (informational).
+  Preserve these regressions as tests and recheck on the expanded candidate.
 
 ### OUT-3 and Q-4 — dashboard and quality
 
-- Deploy the dashboard with its password secret and confirm MD, logs and coverage render.
-- Infer the dashboard mode label from the selected audit provenance rather than Postgres alone.
-- Capture `quote_html` for text-only live extraction, or document the remaining formatting gap.
+- Deploy the dashboard with its password secret and HTTPS reverse proxy; confirm Markdown, logs and
+  coverage render in the target environment.
+- The dashboard mode label now follows the selected audit's `provenance` and `source_mode`, not only
+  the Postgres provider configuration.
+- `quote_html` is not captured for text-only live extraction; the formatting gap is documented and
+  remains open.
 - Confirm whether pending obsolescence proposals should persist with `is_obsolete=false` before
   human sign-off.
 - Measure cleaning, relevance and metadata accuracy on real mandatory-source articles.
 - Run a live load test with no transaction over 60 seconds.
-- Check cold-partition detachment, tombstone hashes and a quarterly restore drill.
+- Cold-partition detachment and tombstone-hash restore tests exist; the workspace `restore-drill`
+  needs a genuine second export rather than a different day's export, and a quarterly rehearsal is
+  still pending.
 
 ### Production operations
 
@@ -109,7 +115,8 @@ while offline fixture/blob runs remain available from the CLI.
 - Replace local Dagster SQLite storage with Postgres-backed storage and run `dagster-daemon` for
   schedules and the sensor.
 - Add distributed locking or move backfill manifests to Postgres before allowing multiple hosts.
-- Standardise browser setup on the locked `render` dependency group.
+- Browser setup is standardised on the locked `render` dependency group:
+  `uv sync --frozen --all-extras --group render`.
 - Register scheduled tombstone-gated `mq maintenance prune --tombstones PATH --execute` runs using
   `scripts/ops/blob_prune_scheduled.ps1` (helper added; scheduler registration pending).
 

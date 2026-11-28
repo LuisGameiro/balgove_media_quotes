@@ -93,8 +93,9 @@ that gap is disclosed rather than hidden.
 - **Reuters**: the dated HTML sitemap walk is backfill-only. It filters `/world/`, `/business/` and
   `/markets/` paths, applies the compiled topic screen, caps at 100 matches per day, ends a day when
   a page adds no new article URL, and retries one later part after a blocked page. Plain HTTP gets
-  the DataDome challenge, so add `--browser`; Playwright is in the `render` dependency group and if
-  installed with `uv pip install playwright`, use `uv run --no-sync` so `uv run` does not prune it.
+  the DataDome challenge, so add `--browser`; Playwright is in the locked `render` dependency group.
+  Install it with `uv sync --frozen --all-extras --group render`; an ad-hoc `uv pip install playwright`
+  requires `uv run --no-sync` so `uv run` does not prune it.
   Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_empty: true`); see
   [05b — Collection](05b-collection.md#dagster-batch-backfill). Blocked pages stay in the manifest
   as gaps; only source-wide discovery breakdowns fail a batch.
