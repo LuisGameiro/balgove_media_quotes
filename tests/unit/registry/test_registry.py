@@ -38,6 +38,8 @@ def test_load_registry():
     assert by_id["ap"].rights_status == "pending_counsel_review"
     assert by_id["ap"].tier_block is True
     assert by_id["ap"].availability_status == "blocked"
+    assert by_id["anadolu"].tier == 5
+    assert by_id["yonhap"].tier == 5
     assert by_id["thehindu"].availability_status == "partial_body"
     assert by_id["indianexpress"].availability_status == "partial_body"
     assert by_id["anadolu"].availability_status == "blocked"

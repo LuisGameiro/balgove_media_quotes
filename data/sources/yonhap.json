@@ -3,7 +3,7 @@
   "source_name": "Yonhap News Agency",
   "homepage_url": "https://en.yna.co.kr",
   "feed_url": "https://en.yna.co.kr/RSS/news.xml",
-  "tier": 3,
+  "tier": 5,
   "cadence_hours": 24,
   "country_region": "South Korea",
   "source_type": "independent",

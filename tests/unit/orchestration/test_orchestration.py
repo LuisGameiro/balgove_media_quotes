@@ -98,6 +98,7 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
         "gold_set_evaluation",
         "manual_source_fetch",
         "retention_readiness_report",
+        "scheduled_blob_prune",
         "source_admission_probe",
     ]
     assert sorted(job.name for job in defs.jobs or []) == [
@@ -105,6 +106,7 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
         "daily_quotes_digest_job",
         "governance_audit_job",
         "manual_source_fetch_job",
+        "scheduled_blob_prune_job",
         "source_admission_probe_job",
     ]
     assert [schedule.name for schedule in defs.schedules or []] == [
@@ -123,7 +125,9 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
         "t0_rights_boundary_enforced",
     ]
     assert PARTITION_START == "2026-10-01"
-    assert CODE_VERSION == "c4-daily-pipeline-v2"
+    assert CODE_VERSION == "c4-daily-pipeline-v3"
+    assert orchestration.COLLECTION_CODE_VERSION == "c4-collection-actions-v1"
+    assert orchestration.GOVERNANCE_CODE_VERSION == "c4-governance-v1"
 
 
 def test_schedule_runs_daily_at_0600_utc() -> None:
@@ -235,28 +239,18 @@ def test_schedules_request_live_collection_but_stay_stopped(
         assert run_config.get("tier") == expected_tier
 
 
-def test_automation_default_statuses_follow_settings_flags(
+def test_automation_default_statuses_are_always_stopped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     import dagster as dg
 
-    base = _make_settings(tmp_path)
-    monkeypatch.setattr(orchestration, "get_settings", lambda: base)
-    stopped = build_definitions()
-    assert all(
-        s.default_status == dg.DefaultScheduleStatus.STOPPED for s in stopped.schedules or []
-    )
-    assert all(s.default_status == dg.DefaultSensorStatus.STOPPED for s in stopped.sensors or [])
-
-    enabled = base.model_copy(
+    base = _make_settings(tmp_path).model_copy(
         update={"enable_tier1_schedules": True, "enable_review_sla_sensor": True}
     )
-    monkeypatch.setattr(orchestration, "get_settings", lambda: enabled)
-    running = build_definitions()
-    assert all(
-        s.default_status == dg.DefaultScheduleStatus.RUNNING for s in running.schedules or []
-    )
-    assert all(s.default_status == dg.DefaultSensorStatus.RUNNING for s in running.sensors or [])
+    monkeypatch.setattr(orchestration, "get_settings", lambda: base)
+    defs = build_definitions()
+    assert all(s.default_status == dg.DefaultScheduleStatus.STOPPED for s in defs.schedules or [])
+    assert all(s.default_status == dg.DefaultSensorStatus.STOPPED for s in defs.sensors or [])
 
 
 def test_daily_pipeline_config_rejects_unknown_source_mode() -> None:
@@ -338,6 +332,7 @@ def test_pipeline_status_controls_materialization_success(
 
         return run
 
+    real_run = orchestration.run_daily_pipeline
     defs = build_definitions()
     job = defs.resolve_job_def("daily_quotes_digest_job")
 
@@ -346,7 +341,13 @@ def test_pipeline_status_controls_materialization_success(
         job.execute_in_process(partition_key="2026-11-19")
 
     # Disclosed gaps are "partial" and must remain a successful materialization.
-    monkeypatch.setattr(orchestration, "run_daily_pipeline", fake_pipeline("partial"))
+    # Use the real pipeline for artifacts, then override only the status so checks still pass.
+    from dataclasses import replace
+
+    def partial_run(*args: Any, **kwargs: Any) -> Any:
+        return replace(real_run(*args, **kwargs), status="partial")
+
+    monkeypatch.setattr(orchestration, "run_daily_pipeline", partial_run)
     assert job.execute_in_process(partition_key="2026-11-19").success
 
 
@@ -420,6 +421,7 @@ def test_materialize_governance_job_in_process(
     job = defs.resolve_job_def("governance_audit_job")
 
     result = job.execute_in_process(
+        raise_on_error=False,
         run_config={
             "ops": {
                 "gold_set_evaluation": {"config": {"gold_set": "synthetic-v1", "full": False}},
@@ -427,9 +429,10 @@ def test_materialize_governance_job_in_process(
                     "config": {"gold_set": "synthetic-v1"}
                 },
             }
-        }
+        },
     )
-    assert result.success
+    # Index bloat is unmeasured in this offline test, so the blocking check fails the job.
+    assert not result.success
     assert eval_kwargs["gold_set"] == "synthetic-v1"
     assert eval_kwargs["full"] is False
     assert (tmp_path / "audit" / "eval-synthetic-v1.json").is_file()
@@ -528,8 +531,7 @@ def test_retention_uses_observed_months_when_persisting(
     monkeypatch.setattr(restore_drill, "retention_readiness", spy_readiness)
 
     defs = build_definitions()
-    result = defs.resolve_job_def("governance_audit_job").execute_in_process()
-    assert result.success
+    result = defs.resolve_job_def("governance_audit_job").execute_in_process(raise_on_error=False)
 
     ret_out = result.output_for_node("retention_readiness_report")
     assert ret_out["partitions_to_detach"] == ["audit_events_2026_10"]
@@ -963,7 +965,9 @@ def test_materialize_closes_neo4j_driver_on_success_and_failure(
     monkeypatch.setattr(
         graph_module,
         "project_records_to_graph",
-        lambda records, session: SimpleNamespace(quotes_projected=len(records)),
+        lambda records, session, **_kwargs: SimpleNamespace(
+            quotes_projected=len(records), fixture_records_skipped=0
+        ),
     )
 
     defs = build_definitions()
@@ -972,7 +976,7 @@ def test_materialize_closes_neo4j_driver_on_success_and_failure(
     assert len(drivers) == 1
     assert drivers[0].closed == 1
 
-    def fail_projection(records: object, session: object) -> object:
+    def fail_projection(records: object, session: object, **_kwargs: object) -> object:
         raise RuntimeError("graph projection failed")
 
     monkeypatch.setattr(graph_module, "project_records_to_graph", fail_projection)
@@ -1148,6 +1152,33 @@ def test_archive_backfill_preserves_paid_controls(
     assert result.success
     assert seen_caps == [7]
     assert captured["allow_paid"] is True
+
+
+def test_scheduled_blob_prune_defaults_to_plan_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    tombstones = tmp_path / "tombstones.json"
+    tombstones.write_text(json.dumps(["0" * 64]), encoding="utf-8")
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("scheduled_blob_prune_job")
+    result = job.execute_in_process(
+        run_config={
+            "ops": {
+                "scheduled_blob_prune": {
+                    "config": {"tombstones_path": str(tombstones), "execute": False}
+                }
+            }
+        }
+    )
+
+    assert result.success
+    out = result.output_for_node("scheduled_blob_prune")
+    assert out["execute"] is False
+    assert out["exit_code"] == 0
+    assert out["orchestrator_run_id"]
 
 
 def test_archive_backfill_plan_is_batched_and_makes_no_calls(

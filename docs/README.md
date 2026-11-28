@@ -21,6 +21,7 @@ and never edited; [01 — Requirements](01-requirements.md) traces it to the imp
 | [06 — What is left](06-whats-left.md) | Open work and completed milestones |
 | [07 — Decision log](07-decision-log.md) | Why the design is this way |
 | [08 — Capabilities and operations](08-capabilities-and-operations.md) | What the repo can do today: commands, scripts, sources, Postgres/Neon, Streamlit, Dagster, limits and current evidence |
+| [09 — Review required](09-review-required.md) | Single register of operator approvals, evidence and recommendations |
 
 ## Interview tour
 
@@ -35,6 +36,7 @@ For a reviewer with limited time, this is the shortest path through the evidence
 5. [06 — What is left](06-whats-left.md) — what is deliberately still open.
 6. [08 — Capabilities and operations](08-capabilities-and-operations.md) — the full command surface,
    runbooks and audit backlog.
+7. [09 — Review required](09-review-required.md) — every open operator decision in one register.
 
 Follow a concern guide ([05a — Basic run](05a-basic-run.md) for the first data run) when you want to
 trace a command through the code.

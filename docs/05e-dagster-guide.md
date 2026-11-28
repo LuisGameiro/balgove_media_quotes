@@ -11,8 +11,8 @@ You already have a pipeline that collects quotes, verifies rights, writes a dige
 - **Asset** — a thing that gets produced (a daily digest, a backfill, an evaluation report).
 - **Check** — a test against the produced artifact (rights gates, schema, thresholds).
 - **Job** — a bundle of assets you can run together.
-- **Schedule / sensor** — an automatic trigger. Both default to stopped in code and
-  `.env.example`; local environment values or persisted Dagster state can override that default.
+- **Schedule / sensor** — an automatic trigger. Both always default to stopped in code;
+  only persisted Dagster state, the UI, or `enable_automation.ps1` can start them.
 
 The CLI and Dagster call the same `run_daily_pipeline` service. A fix in the pipeline fixes both paths; they cannot drift.
 
@@ -77,6 +77,7 @@ concurrency and termination.
 | `archive_backfill` | Walks a date range in **5-day batches** collecting historical articles. No network calls unless you set `execute: true` and a positive `max_cost`. |
 | `manual_source_fetch` | Fetches one source; defaults to plan-only and requires `live: true` for network work. |
 | `source_admission_probe` | Probes one source for admission evidence; a probe never grants rights. |
+| `scheduled_blob_prune` | Tombstone-gated blob prune; plan-only unless `execute: true`. |
 | `gold_set_evaluation` | Gold-set metrics against acceptance thresholds. Defaults to approved `live-feed-v3` in full/fail-closed mode; `synthetic-v1` remains available for regression checks. |
 | `retention_readiness_report` | Plans monthly partition detach and blob/log cutoffs. Audit rows are never dropped. |
 
@@ -86,7 +87,7 @@ concurrency and termination.
 
 ## 5. Checks — what they protect
 
-Checks run automatically when an asset is materialized, and can be executed individually in the UI (Assets → asset → **Checks** → Execute). Each check's metadata includes the `topic_id` it validated, so you can tell which topic you are looking at.
+Checks run automatically when an asset is materialized, and can be executed individually in the UI (Assets → asset → **Checks** → Execute). ERROR-severity checks are blocking, so a failed gate fails the job. Each check's metadata includes the `topic_id` it validated, so you can tell which topic you are looking at.
 
 | Check | Plain-English meaning |
 | --- | --- |
@@ -103,14 +104,13 @@ If the pipeline ends in `status=failed` (for example, failed audit gates), the a
 
 ## 6. Automation — the two-step safety switch
 
-The code defaults are STOPPED. A local `.env` can set the flags to `true`, and Dagster persists
-running/stopped state. Check **Automation** before starting the daemon; do not assume a closed UI
-means automation is off.
+The code defaults are always STOPPED. `ENABLE_*` values no longer change `default_status`; Dagster
+persists running/stopped state. Check **Automation** before starting the daemon; do not assume a
+closed UI means automation is off.
 
 Follow [Dagster automation](05d-operations.md#dagster-automation) for the canonical PowerShell
-procedure. The script refuses to start anything without both the matching process flag and switch.
-Setting a flag before `dagster dev` can still make definitions load with `default_status=RUNNING`,
-so the UI and persisted state remain the source of truth.
+procedure. The script requires both the matching process flag and switch, and starts only existing
+schedules/sensor through Dagster's persisted state. The UI and persisted state remain authoritative.
 
 | Automation | Timing | Request |
 | --- | --- | --- |
@@ -198,3 +198,4 @@ $env:PERSIST_TO_POSTGRES = 'true'
 - `archive_backfill` is a single asset with internal batches, not per-batch Dagster partitions. Completed batches no-op, so finer partitions would add machinery without changing behaviour.
 - SLA alerts are a durable JSON file, an ERROR log and a UI skip reason. There is no Slack/email/webhook sink in this codebase.
 - Runs that previously showed green with failed gates now show as failed — expected after the fail-closed change.
+ — expected after the fail-closed change.

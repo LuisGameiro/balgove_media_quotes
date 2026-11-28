@@ -3,7 +3,7 @@
   "source_name": "Anadolu Agency",
   "homepage_url": "https://www.aa.com.tr",
   "feed_url": "https://aa.com.tr/en/rss/default?cat=live",
-  "tier": 3,
+  "tier": 5,
   "cadence_hours": 24,
   "country_region": "Turkey",
   "source_type": "state-controlled",

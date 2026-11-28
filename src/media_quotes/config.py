@@ -72,6 +72,7 @@ class Settings(BaseSettings):
     database_url: SecretStr = Field(
         default=SecretStr("postgresql+psycopg://news:news@127.0.0.1:5432/news")
     )
+    dagster_database_url: SecretStr | None = None
     log_level: str = "INFO"
     log_json: bool = True
     otel_enabled: bool = False

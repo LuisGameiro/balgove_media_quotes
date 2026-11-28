@@ -39,20 +39,16 @@ CREATE EXTENSION IF NOT EXISTS pgstattuple;
 
 ### Dagster automation
 
-Schedules and the review sensor default to stopped in code and `.env.example`. Two things can
-override that safe default:
-
-1. A local `.env` can set `ENABLE_TIER1_SCHEDULES=true` and/or
-   `ENABLE_REVIEW_SLA_SENSOR=true`; `build_definitions()` maps those flags to
-   `DefaultScheduleStatus.RUNNING`.
-2. Dagster persists schedule/sensor state in `DAGSTER_HOME`. A schedule that was explicitly
-   started remains `RUNNING` across daemon restarts until it is explicitly stopped.
+Schedules and the review sensor always default to stopped in code. `ENABLE_*` variables no longer
+change `default_status`. Dagster persists schedule/sensor state in `DAGSTER_HOME`; a schedule that was
+explicitly started remains `RUNNING` across daemon restarts until it is explicitly stopped.
 
 Check **Automation** in the UI before starting the daemon. Flags alone are not a safe way to prove
-automation is off.
+automation is off; only persisted state or the UI is authoritative.
 
 When enabled, the daily and Tier-1 schedules request `source_mode=live`; a manual asset run still
-uses fixtures unless configured otherwise. The daily digest runs at **07:00 UTC** and Tier-1 at
+uses fixtures unless configured otherwise. The launcher scripts export `.env` values so Dagster's
+Postgres instance config can read `DAGSTER_DATABASE_URL`. The daily digest runs at **07:00 UTC** and Tier-1 at
 00/06/12/18 UTC. The gap is deliberate: both schedules target the same partition, so an overlapping
 06:00 launch would run two live collections that write the same artifacts. A pipeline ending in
 `status=failed` fails the asset instead of recording a green materialization with `failed` in its

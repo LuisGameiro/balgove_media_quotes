@@ -53,6 +53,7 @@ dev = [
     "build>=1.2",
     # Keep the orchestration tooling installed for the common dev sync command.
     "dagster>=1.8",
+    "dagster-postgres>=0.29",
     "dagster-webserver>=1.8",
 ]
 # Optional: only install when EXTRACTION_FALLBACK=rendered is used.
@@ -66,6 +67,7 @@ media_quotes = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra --strict-markers --strict-config"
 filterwarnings = [
     "error",
