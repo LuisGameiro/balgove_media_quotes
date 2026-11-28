@@ -17,14 +17,15 @@ a checklist to maintain.
   some article pages intermittently and the strict topic gate rejects many fetched articles. Supply
   a licensed Reuters endpoint or authorised samples for fully reliable coverage.
 - Clear AP's 401 and complete its rights review before enabling it; provide a Guardian API key and licensed NYT full-text route.
-- Twelve Tier 1–3 sources are enabled. Anadolu and Yonhap are rights-approved but operationally
-  blocked; AP is Tier 5 pending counsel review; Tier 4–5 remain disabled. The 2026-11-27..28
+- Twelve Tier 1–3 sources are enabled. AP, Anadolu and Yonhap are Tier 5; Tier 4 remains disabled. The 2026-11-27..28
   DB-backed canary for the five newly enabled sources produced 20 quotes from 334 discovered / 328
   fetched articles, with 63 gaps: Kyiv Independent 8, The Hindu 6, The Indian Express 6, Anadolu 0
   and Yonhap 0. Anadolu article fetches failed with multiple `Transfer-Encoding` headers; The Hindu
   had an out-of-window article; Kyiv Independent and Indian Express failed archive-depth readiness.
-  Anadolu and Yonhap are now blocked from collection. Fix the remaining gaps before widening the
-  canary; see [Other sources and languages](03-sources.md#other-sources-and-languages).
+  Anadolu and Yonhap are Tier 5 and blocked from collection. The duplicate `Transfer-Encoding`
+  failure is fixed by requesting identity encoding; a fresh canary is required before either is
+  re-enabled. Fix the remaining gaps before widening the canary; see
+  [Other sources and languages](03-sources.md#other-sources-and-languages).
 - Open possibility: collect non-English sources (fr, uk, ru) with original text preserved verbatim
   and English in a separate field. Translation rights need sign-off per route; `TRANSLATION_MODE`
   must stay behind the pinned provider/model boundary, and models never choose or verify quotes.

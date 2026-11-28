@@ -76,12 +76,12 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | Ukrainska Pravda | 4 | no | uk | no | live | sitemap |
 | Suspilne | 4 | no | uk | no | live | sitemap |
 | Interfax-Ukraine | 2 | yes | en | no | live | sitemap |
-| Anadolu Agency | 3 | no | en | yes | blocked | RSS |
+| Anadolu Agency | 5 | no | en | yes | blocked | RSS |
 | The Hindu | 3 | yes | en | no | partial_body | RSS |
 | The Indian Express | 3 | yes | en | no | partial_body | RSS |
 | SCMP | 5 | no | en | no | partial_body | RSS |
 | Kyodo News | 5 | no | en | no | accessible_no_quotes | RSS |
-| Yonhap | 3 | no | en | no | blocked | RSS |
+| Yonhap | 5 | no | en | no | blocked | RSS |
 | GDELT | 5 | no | en | no | discovery_only | licensed_database |
 | Guardian Open Platform | 5 | no | en | no | discovery_only | API |
 | New York Times APIs | 5 | no | en | no | blocked | RSS |
@@ -339,6 +339,11 @@ uv run python -m media_quotes graph init
 uv run python -m media_quotes graph sync --from-db
 uv run python -m media_quotes graph context --max-tokens 4000
 ```
+
+Postgres graph sync excludes fixture quotes unless `--include-fixtures` is supplied. Quote nodes
+carry `provenance`; analytical queries and context packs exclude fixtures. Sync metadata is scoped
+by topic, provenance, scope, and report date, with run id and skipped-fixture counts. Legacy
+singleton metadata is removed on the next sync.
 
 ### Governance and maintenance
 

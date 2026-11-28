@@ -157,7 +157,9 @@ class FetchPolicy(BaseModel):
                 max_connections=self.max_connections,
                 max_keepalive_connections=self.max_keepalive,
             ),
-            "headers": {"User-Agent": self.user_agent},
+            # Some publishers send malformed duplicate Transfer-Encoding headers when
+            # compression is negotiated; identity keeps the h11 parser on the safe path.
+            "headers": {"User-Agent": self.user_agent, "Accept-Encoding": "identity"},
             "follow_redirects": False,
         }
 

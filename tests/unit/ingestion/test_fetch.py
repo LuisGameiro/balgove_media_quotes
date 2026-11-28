@@ -50,6 +50,7 @@ def test_policy_is_strict_and_generates_client_kwargs() -> None:
     assert isinstance(kwargs["timeout"], httpx.Timeout)
     assert kwargs["limits"].max_connections == policy.max_connections
     assert kwargs["headers"]["User-Agent"].startswith("MediaQuotesBot/")
+    assert kwargs["headers"]["Accept-Encoding"] == "identity"
     assert kwargs["follow_redirects"] is False
     with pytest.raises(ValidationError):
         FetchPolicy.model_validate({"timeout_seconds": "10"})

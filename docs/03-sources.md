@@ -13,8 +13,8 @@ and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
 The registry has **28 sources**. Twenty-seven record `rights_status=license_held`; AP is
 `pending_counsel_review`. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
 Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
-Anadolu and Yonhap are rights-approved but operationally blocked; AP is Tier 5 with its route
-disabled, and Tier 4–5 (14 sources) remain disabled. The grant scope is operator-attested; this
+Anadolu and Yonhap are rights-approved but Tier 5 after failed canaries; AP is Tier 5 with its
+route disabled, and Tier 4 (3 sources) remains disabled. The grant scope is operator-attested; this
 checkout cannot verify the legal grants. Reuters and BBC still mark translation rights as
 unconfirmed. Of 30 route rows, 29 are approved; AP's route is disabled pending review. Approval is
 separate from runtime health.
@@ -33,9 +33,9 @@ Tiers are **category labels**, not priority or cadence. The mapping is:
 | --- | --- | --- |
 | 1 | 2 | Mandatories: Reuters, BBC |
 | 2 | 2 | English sitemap/other: Al Jazeera, Interfax-Ukraine |
-| 3 | 10 | English RSS-only outlets |
+| 3 | 8 | English RSS-only outlets |
 | 4 | 3 | Non-English (French/Ukrainian) |
-| 5 | 11 | Non-usable: blocked, paywalled/partial, discovery-only or no-quotes |
+| 5 | 13 | Non-usable: blocked, paywalled/partial, discovery-only or no-quotes |
 
 `cadence_hours` is independent metadata: tier 1 declares 6 hours, all other tiers 24. It is not a
 scheduler setting. Tier 5 groups every `availability_status` that cannot supply verified full text;
@@ -102,12 +102,12 @@ that gap is disclosed rather than hidden.
 
 ### Other sources and languages
 
-Most Tier 2 and 3 sources are **enabled**. Anadolu and Yonhap are rights-approved but operationally
-blocked after canary failures; AP is Tier 5 pending counsel review, and Tier 4 and 5 remain disabled
-by operator choice. Several enabled sources have live-verified routes (Guardian, DW, Al Jazeera,
-Interfax-Ukraine and Global Times); Anadolu's archive canary is blocked by multiple
-`Transfer-Encoding` headers, Yonhap produced no canary quotes, and Xinhua still has a known access
-gap. To enable another source after rights review: set `enabled: true` and an approved route in
+Most Tier 2 and 3 sources are **enabled**. AP, Anadolu and Yonhap are Tier 5; AP awaits counsel
+review, Anadolu's duplicate `Transfer-Encoding` fetch failure is fixed in the identity-encoding
+fetch policy but still needs a fresh canary, and Yonhap produced no canary quotes. Tier 4 remains
+disabled by operator choice. Several enabled sources have live-verified routes (Guardian, DW,
+Al Jazeera, Interfax-Ukraine and Global Times); Xinhua still has a known access gap. To enable
+another source after rights review: set `enabled: true` and an approved route in
 `data/sources/<id>.json`, run `mq sources --action sync-csv` and `mq doctor`, probe with
 `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill before
 widening the range. Approval and runtime health are separate facts; a probe grants no rights.
