@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -23,6 +25,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 def _empty_article_index(monkeypatch: Any) -> None:
     """Unit tests must never scan the real 20k-file blob cache."""
     monkeypatch.setattr(dashboard, "collected_articles_cached", lambda blob_dir: [])
+
+
+@pytest.fixture(autouse=True)
+def _dashboard_token_secret(monkeypatch: Any) -> None:
+    """Every view test builds Settings from the env; give them the required secret."""
+    monkeypatch.setenv("DASHBOARD_TOKEN_SECRET", "test-token-secret")
 
 
 class MockSt:
@@ -472,22 +480,70 @@ def test_dashboard_st_none(monkeypatch: Any, capsys: Any) -> None:
     assert "Dashboard not launched in blocked mode" in captured.out
 
 
-def test_auth_token_is_signed_and_expires(monkeypatch: Any) -> None:
-    token = dashboard._make_auth_token("secret")
-    assert dashboard._verify_auth_token(token, "secret")
-    assert not dashboard._verify_auth_token(token, "other-secret")
-    assert not dashboard._verify_auth_token("not-a-token", "secret")
+def _sign(message: str, key: str) -> str:
+    return hmac.new(key.encode("utf-8"), message.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def _decode_payload(encoded: str) -> Any:
+    return json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+
+
+def _v1_token(password: str, expiry: float) -> str:
+    """Old password-derived token; no version and no password binding."""
+    payload = json.dumps({"exp": expiry, "nonce": "legacy"}, separators=(",", ":"))
+    encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
+    return f"{encoded}.{_sign(encoded, password)}"
+
+
+def test_auth_token_v2_verifies_only_with_correct_secret_and_password(monkeypatch: Any) -> None:
+    password, secret = "secret", "token-secret"
+    token = dashboard._make_auth_token(password, secret)
+    encoded, signature = token.split(".", 1)
+    payload = _decode_payload(encoded)
+
+    assert dashboard._verify_auth_token(token, password, secret)
+    assert payload["v"] == 2
+    assert payload["nonce"]
+    assert payload["auth"] == _sign(password, secret)  # HMAC(key=secret, msg=password)
+    assert signature == _sign(encoded, secret)
+
+    assert not dashboard._verify_auth_token(token, password, "wrong-secret")
+    assert not dashboard._verify_auth_token(token, "wrong-password", secret)
+    assert not dashboard._verify_auth_token("not-a-token", password, secret)
 
     now = time.time()
-    monkeypatch.setattr(dashboard.time, "time", lambda: now + 31 * 24 * 60 * 60)
-    assert not dashboard._verify_auth_token(token, "secret")
+    monkeypatch.setattr(dashboard.time, "time", lambda: now + 8 * 24 * 60 * 60)
+    assert not dashboard._verify_auth_token(token, password, secret)
+
+
+def test_auth_token_rejects_legacy_shape_and_tampering() -> None:
+    password, secret = "secret", "token-secret"
+    now = time.time()
+    assert not dashboard._verify_auth_token(
+        _v1_token(password, now + 7 * 24 * 60 * 60), password, secret
+    )
+
+    encoded, _ = dashboard._make_auth_token(password, secret).split(".", 1)
+    payload = _decode_payload(encoded)
+    payload["auth"] = "0" * 64  # valid signature, broken password binding
+    tampered = (
+        base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    assert not dashboard._verify_auth_token(
+        f"{tampered}.{_sign(tampered, secret)}", password, secret
+    )
+    assert not dashboard._verify_auth_token(f"{encoded}.{'0' * 64}", password, secret)
+    assert not dashboard._verify_auth_token(_v1_token(password, now - 1), password, secret)
 
 
 def test_auth_token_fails_closed_on_non_ascii_input() -> None:
     # A hostile cookie must never raise out of the auth gate.
-    assert dashboard._verify_auth_token("café.signature", "secret") is False
-    assert dashboard._verify_auth_token("encoded.café", "secret") is False
-    assert dashboard._verify_auth_token("☃", "secret") is False
+    assert dashboard._verify_auth_token("café.signature", "secret", "token-secret") is False
+    assert dashboard._verify_auth_token("encoded.café", "secret", "token-secret") is False
+    assert dashboard._verify_auth_token("☃", "secret", "token-secret") is False
+    assert dashboard._verify_auth_token("a.b.c", "secret", "token-secret") is False
 
 
 def test_log_event_parses_json_and_keeps_bad_lines() -> None:

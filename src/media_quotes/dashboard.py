@@ -59,42 +59,57 @@ def _attribution_label(speaker: str, byline: str) -> str:
 AUTH_TTL_SECONDS = 8 * 60 * 60
 AUTH_MAX_ATTEMPTS = 5
 AUTH_LOCK_SECONDS = 15 * 60
-REMEMBER_DAYS = 30
+REMEMBER_DAYS = 7
 COOKIE_BRIDGE_KEY = "mq_auth_cookie"
 COOKIE_WRITE_KEY = "mq_cookie_write"
 COOKIE_DISABLED_KEY = "mq_cookie_disabled"
 FIXTURE_DIGEST_MARKER = "OFFLINE FIXTURE REPLAY"
 
+# v2 tokens are signed with the token secret and bound to the password via `auth`.
+TOKEN_VERSION = 2
 
-def _make_auth_token(password: str) -> str:
-    """Sign a short-lived bearer token with the dashboard password."""
+
+def _make_auth_token(password: str, token_secret: str) -> str:
+    """Sign a v2 bearer token with the token secret, bound to the current password."""
+    key = token_secret.encode("utf-8")
     payload = json.dumps(
-        {"exp": time.time() + REMEMBER_DAYS * 24 * 60 * 60, "nonce": secrets.token_hex(16)},
+        {
+            "exp": time.time() + REMEMBER_DAYS * 24 * 60 * 60,
+            "nonce": secrets.token_hex(16),
+            "v": TOKEN_VERSION,
+            "auth": hmac.new(key, password.encode("utf-8"), hashlib.sha256).hexdigest(),
+        },
         separators=(",", ":"),
     )
     encoded = base64.urlsafe_b64encode(payload.encode("utf-8")).decode("ascii").rstrip("=")
-    signature = hmac.new(password.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256)
+    signature = hmac.new(key, encoded.encode("ascii"), hashlib.sha256)
     return f"{encoded}.{signature.hexdigest()}"
 
 
-def _verify_auth_token(token: str, password: str) -> bool:
-    """Check the token signature and expiry; a changed password invalidates it."""
+def _verify_auth_token(token: str, password: str, token_secret: str) -> bool:
+    """Verify a v2 token's signature, password binding and expiry; fail closed."""
     try:
         encoded, signature = token.split(".", 1)
         # Fail closed on non-ASCII before encoding or compare_digest can raise.
         encoded_bytes = encoded.encode("ascii")
         signature.encode("ascii")
-    except (UnicodeError, ValueError):
+        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    except (UnicodeError, ValueError, TypeError):
         return False
-    expected = hmac.new(password.encode("utf-8"), encoded_bytes, hashlib.sha256).hexdigest()
+    if not isinstance(payload, dict) or payload.get("v") != TOKEN_VERSION:
+        return False
+    key = token_secret.encode("utf-8")
+    expected = hmac.new(key, encoded_bytes, hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature, expected):
         return False
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-    except (ValueError, UnicodeDecodeError):
+    auth = payload.get("auth")
+    expected_auth = hmac.new(key, password.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not isinstance(auth, str) or not hmac.compare_digest(auth, expected_auth):
         return False
-    expiry = payload.get("exp") if isinstance(payload, dict) else None
-    return isinstance(expiry, (int, float)) and time.time() < expiry
+    expiry = payload.get("exp")
+    return (
+        isinstance(expiry, (int, float)) and not isinstance(expiry, bool) and time.time() < expiry
+    )
 
 
 def _legacy_provenance(payload: dict[str, Any]) -> bool:
@@ -143,7 +158,7 @@ export default function (component) {
   if (typeof write === "string" && write.length > 0) {
     const secure = window.location.protocol === "https:" ? "; Secure" : ""
     document.cookie = name + "=" + encodeURIComponent(write) +
-      "; Max-Age=" + (30 * 24 * 60 * 60) + "; Path=/; SameSite=Lax" + secure
+      "; Max-Age=" + __REMEMBER_MAX_AGE__ + "; Path=/; SameSite=Lax" + secure
     setStateValue("token", write)
     return
   }
@@ -151,7 +166,7 @@ export default function (component) {
   const found = document.cookie.split(";").map((c) => c.trim()).find((c) => c.startsWith(prefix))
   setStateValue("token", found ? decodeURIComponent(found.slice(prefix.length)) : "")
 }
-""",
+""".replace("__REMEMBER_MAX_AGE__", str(REMEMBER_DAYS * 24 * 60 * 60)),
     )
 
 
@@ -1002,11 +1017,11 @@ def _render_coverage(
                 source_rows = [
                     row
                     for row in source_rows
-                    if int(row.get("quotes", row.get("quotes_found", 0)) or 0) > 0
+                    if int(str(row.get("quotes", row.get("quotes_found", 0)) or 0)) > 0
                 ]
             source_rows.sort(
                 key=lambda row: (
-                    -int(row.get("quotes", row.get("quotes_found", 0)) or 0),
+                    -int(str(row.get("quotes", row.get("quotes_found", 0)) or 0)),
                     str(row.get("source_name") or ""),
                 )
             )
@@ -1433,12 +1448,29 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
         except Exception:
             password_val = None
 
+    # Token secret extraction: configuration first, Streamlit secrets fallback
+    token_secret_val: str | None = None
+    if cfg.dashboard_token_secret and cfg.dashboard_token_secret.get_secret_value():
+        token_secret_val = cfg.dashboard_token_secret.get_secret_value().strip()
+    else:
+        try:
+            if hasattr(st, "secrets") and "DASHBOARD_TOKEN_SECRET" in st.secrets:
+                val = st.secrets.get("DASHBOARD_TOKEN_SECRET")
+                if val is not None:
+                    token_secret_val = str(val).strip()
+        except Exception:
+            token_secret_val = None
+
     if not password_val:
         st.error("DASHBOARD_PASSWORD is not set; refusing to render internal material.")
         st.stop()
         return
+    if not token_secret_val:
+        st.error("DASHBOARD_TOKEN_SECRET is not set; refusing to render internal material.")
+        st.stop()
+        return
 
-    # Authentication gate: per-session lockout and optional 30-day remembered cookie
+    # Authentication gate: per-session lockout and optional 7-day remembered cookie
     if hasattr(st, "session_state"):
         state = st.session_state
         now = time.time()
@@ -1447,7 +1479,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
 
         def _on_cookie_change() -> None:
             token = (st.session_state.get(COOKIE_BRIDGE_KEY) or {}).get("token") or ""
-            if token and _verify_auth_token(str(token), password_val or ""):
+            if token and _verify_auth_token(str(token), password_val or "", token_secret_val or ""):
                 st.session_state["authenticated"] = True
                 st.session_state["auth_time"] = time.time()
                 if hasattr(st, "rerun"):
@@ -1456,7 +1488,9 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
         _mount_auth_cookie(str(write_cookie), _on_cookie_change)
         cookie_state = state.get(COOKIE_BRIDGE_KEY) or {}
         cookie_token = "" if clear_cookie else str(cookie_state.get("token") or "")
-        if cookie_token and _verify_auth_token(cookie_token, password_val or ""):
+        if cookie_token and _verify_auth_token(
+            cookie_token, password_val or "", token_secret_val or ""
+        ):
             state["authenticated"] = True
             state["auth_time"] = now
 
@@ -1495,7 +1529,9 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
                     state["authenticated"] = True
                     state["auth_time"] = now
                     if remember:
-                        state[COOKIE_WRITE_KEY] = _make_auth_token(password_val)
+                        state[COOKIE_WRITE_KEY] = _make_auth_token(
+                            password_val, token_secret_val or ""
+                        )
                     if hasattr(st, "rerun"):
                         st.rerun()
                 else:

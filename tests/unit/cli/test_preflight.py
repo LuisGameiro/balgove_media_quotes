@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 import media_quotes.cli.preflight as preflight
 from conftest import llm_settings, settings_for
@@ -42,7 +43,8 @@ class _Engine:
 def test_default_profile_needs_no_services(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _do_preflight(settings_for(tmp_path), probe=False) == EXIT_OK
+    settings = settings_for(tmp_path, dashboard_token_secret=SecretStr("test-token-secret"))
+    assert _do_preflight(settings, probe=False) == EXIT_OK
     out = capsys.readouterr().out
     assert "data files" in out and "ok" in out
     assert "postgres" in out and "disabled" in out
@@ -56,7 +58,9 @@ def test_postgres_probe_success_and_failure(
     import media_quotes.db.engine as engine_module
 
     monkeypatch.setattr(preflight, "_check_docker", lambda _settings, _probe: ("disabled", "test"))
-    settings = settings_for(tmp_path, persist_to_postgres=True)
+    settings = settings_for(
+        tmp_path, persist_to_postgres=True, dashboard_token_secret=SecretStr("test-token-secret")
+    )
     monkeypatch.setattr(engine_module, "create_db_engine", lambda _settings: _Engine())
 
     assert _do_preflight(settings, probe=True) == EXIT_OK
@@ -119,6 +123,7 @@ def test_docker_and_llm_live_probes(
         persist_to_postgres=True,
         otel_enabled=True,
         otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+        dashboard_token_secret=SecretStr("test-token-secret"),
     )
     assert _do_preflight(settings, probe=True) == EXIT_OK
     out = capsys.readouterr().out
@@ -147,6 +152,7 @@ def test_docker_subprocesses_run_from_project_root(
         tmp_path,
         otel_enabled=True,
         otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+        dashboard_token_secret=SecretStr("test-token-secret"),
     )
     assert _do_preflight(settings, probe=True) == EXIT_OK
     assert seen == [PROJECT_ROOT, PROJECT_ROOT]
@@ -193,3 +199,20 @@ def test_chat_probe_uses_one_completion(monkeypatch: pytest.MonkeyPatch) -> None
     )
     assert status == "ok"
     assert "chat reply in" in detail
+
+
+def test_dashboard_token_secret_is_a_preflight_blocker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("DASHBOARD_TOKEN_SECRET", raising=False)
+    missing = settings_for(tmp_path, dashboard_token_secret=None)
+    assert _do_preflight(missing, probe=False) == EXIT_FAILURE
+    out = capsys.readouterr().out
+    assert "dashboard token secret" in out
+    assert "misconfigured" in out and "DASHBOARD_TOKEN_SECRET" in out
+
+    configured = settings_for(tmp_path, dashboard_token_secret=SecretStr("test-token-secret"))
+    assert _do_preflight(configured, probe=False) == EXIT_OK
+    assert "DASHBOARD_TOKEN_SECRET is set" in capsys.readouterr().out

@@ -52,6 +52,42 @@ def test_dashboard_refuses_to_render_without_password(monkeypatch) -> None:
     assert fake.messages and "DASHBOARD_PASSWORD" in fake.messages[0]
 
 
+def test_dashboard_refuses_to_render_without_token_secret(monkeypatch) -> None:
+    import pytest
+    from pydantic import SecretStr
+
+    import media_quotes.dashboard as dashboard
+    from media_quotes.config import Settings
+
+    class Stop(Exception):
+        pass
+
+    class FakeSt:
+        def __init__(self) -> None:
+            self.messages: list[str] = []
+
+        def set_page_config(self, **kwargs: object) -> None:
+            pass
+
+        def error(self, msg: str) -> None:
+            self.messages.append(str(msg))
+
+        def stop(self) -> None:
+            raise Stop
+
+    fake = FakeSt()
+    monkeypatch.setattr(dashboard, "st", fake)
+    monkeypatch.delenv("DASHBOARD_TOKEN_SECRET", raising=False)
+    settings = Settings(
+        _env_file=None,
+        dashboard_password=SecretStr("password-is-set"),
+        dashboard_token_secret=None,
+    )
+    with pytest.raises(Stop):
+        dashboard.main(settings=settings)
+    assert fake.messages and "DASHBOARD_TOKEN_SECRET" in fake.messages[0]
+
+
 def test_dashboard_script_starts_main_when_run_directly(monkeypatch) -> None:
     import importlib
     from types import SimpleNamespace
@@ -98,8 +134,10 @@ def test_database_summary_imports_engine_when_run_as_script(monkeypatch) -> None
     engine = MagicMock()
     engine.connect.side_effect = SQLAlchemyError("unreachable")
     monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url, **_kwargs: engine)
+    settings = Settings(_env_file=None)
+    monkeypatch.setattr("media_quotes.config.get_settings", lambda: settings)
     namespace = runpy.run_path(str(DASHBOARD_SCRIPT), run_name="dashboard_script_test")
-    assert namespace["database_summary"](Settings(_env_file=None)) == {"error": "SQLAlchemyError"}
+    assert namespace["database_summary"](settings) == {"error": "SQLAlchemyError"}
 
 
 def test_database_summary_passes_hashable_url_to_db_counts(monkeypatch) -> None:
@@ -114,5 +152,6 @@ def test_database_summary_passes_hashable_url_to_db_counts(monkeypatch) -> None:
 
     monkeypatch.setattr(dashboard, "_db_counts_cached", fake_counts)
     settings = Settings(_env_file=None)
+    monkeypatch.setattr(dashboard, "get_settings", lambda: settings)
     assert dashboard.database_summary(settings) == {"sources": 1}
     assert seen == [settings.database_url_value]

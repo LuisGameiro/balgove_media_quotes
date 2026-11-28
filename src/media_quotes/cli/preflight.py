@@ -110,6 +110,18 @@ def _check_dashboard(settings: Settings) -> Status:
     return "check", "no DASHBOARD_PASSWORD in .env; Streamlit secrets fallback may supply it"
 
 
+def _check_dashboard_token_secret(settings: Settings) -> Status:
+    # Stricter than the password check: the dashboard refuses to start without this.
+    secret = settings.dashboard_token_secret
+    if secret is not None and secret.get_secret_value().strip():
+        return "ok", "DASHBOARD_TOKEN_SECRET is set"
+    return (
+        "misconfigured",
+        "DASHBOARD_TOKEN_SECRET is not set; the dashboard refuses to start without it "
+        "(unless st.secrets supplies it)",
+    )
+
+
 def _check_otel(settings: Settings) -> Status:
     if not settings.otel_enabled:
         return _disabled("OTEL_ENABLED=false")
@@ -229,6 +241,7 @@ def _do_preflight(settings: Settings, *, probe: bool = True, chat_probe: bool = 
         ("neo4j", lambda: _check_graph(settings, probe)),
         ("llm / openrouter", lambda: llm_status),
         ("dashboard", lambda: _check_dashboard(settings)),
+        ("dashboard token secret", lambda: _check_dashboard_token_secret(settings)),
         ("otel", lambda: _check_otel(settings)),
         ("dagster", lambda: _check_dagster(settings)),
     ]
