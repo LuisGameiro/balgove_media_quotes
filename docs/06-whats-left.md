@@ -13,7 +13,11 @@ work below should not silently resolve them.
 - Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
   export the process flags and use `-EnableSchedules` or start them in the UI; check persisted
   state first. See [Dagster automation](05d-operations.md#dagster-automation).
-- Prove Reuters and BBC are checked on every required day; record failures as coverage gaps.
+- Prove Reuters and BBC are checked on every required day; record failures as coverage gaps. The
+  latest 12:00 UTC Tier-1 Dagster run (`e7e1b0a4`) failed with zero quotes: Reuters has no daily feed
+  but was still sent into feed-host validation, while BBC's feed returned 25 valid general-news
+  items and zero Ukraine-relevant headlines. Fix the feedless-source bug and resolve the
+  checked-but-zero-quotes policy in RV-21 before proving the 18:00 UTC run succeeds.
 - Reuters archive backfill walks the dated HTML sitemap pages only (2026-11-26), with a compiled
   keyword prefilter, one retry after a blocked page and a 100-article daily cap. The opt-in headful
   Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
