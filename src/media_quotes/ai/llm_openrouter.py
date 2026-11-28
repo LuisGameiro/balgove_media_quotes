@@ -116,7 +116,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
             user_prompt=user_prompt,
             decoding_params={"temperature": 0.0},
         )
-        meter = record_call()
+        meter = record_call(cache_key=cache_key)
         try:
             decision = self.client.respond(request)
         except Exception:

@@ -30,8 +30,8 @@ def estimate_backfill(
         raise ValueError("all rates/counts must be finite")
     if min(rates) <= 0:
         raise ValueError("all rates/counts must be positive")
-    if not math.isfinite(expected_cache_hit_rate) or not 0.0 <= expected_cache_hit_rate < 1.0:
-        raise ValueError("cache hit rate must be in [0, 1)")
+    if not math.isfinite(expected_cache_hit_rate) or not 0.0 <= expected_cache_hit_rate <= 1.0:
+        raise ValueError("cache hit rate must be in [0, 1]")
     articles = round(articles_per_source_day * sources * days)
     billed_calls = round(articles * calls_per_article * (1.0 - expected_cache_hit_rate))
     return BackfillEstimate(

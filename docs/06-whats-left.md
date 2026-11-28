@@ -40,16 +40,15 @@ a checklist to maintain.
 
 ### FR-2.3 — live collection and backfill
 
-- Review and sign off the completed 57-day both-source backfill: 1,200 quotes across all days,
-  429 gaps and zero fatal discovery issues; see
-  `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`.
-- Calibrate the estimate against real cache reuse: three identical metered runs printed 16 billed
-  calls but actually made 2, 1 and 0; ±20% is not met.
-- Confirm zero duplicate billed calls with a direct metric; current evidence is indirect (paid calls
-  fell 2 → 1 → 0 on identical repeats).
-- Cache-hit target is met for inference decisions (run 3: 0 paid calls against 16 estimated); add an
-  explicit cache-hit metric if blob-cache reuse must also be proven.
-- Obtain human first-hand sign-off for every newly scaffolded source.
+- Operator sign-off for the completed 57-day both-source backfill is still deferred. The evidence
+  remains in `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`: 1,200 quotes, 429 gaps
+  and zero fatal discovery issues.
+- The estimator now calibrates `expected_cache_hit_rate` from the prior identical run's paid calls.
+  Re-run a metered window to confirm the ±20% target with the direct counters.
+- `CallMeter` now reports attempted calls, billed calls, cache hits and duplicate billed calls in
+  backfill manifests, replacing the earlier indirect duplicate-call evidence.
+- Human first-hand sign-off is recorded for all 12 enabled sources. TASS, Xinhua and Global Times
+  remain claim-only; AP is not signed off while counsel review is pending.
 
 ### FR-2.3b — Dagster-only live control plane
 
@@ -57,21 +56,22 @@ The current checkout still allows live collection from direct CLI commands and i
 `dagster asset materialize` runs. The intended end state is UI/daemon-managed live acquisition,
 while offline fixture/blob runs remain available from the CLI.
 
-- Add Dagster assets/jobs for manual source fetch and live admission probes; daily collection and
-  archive backfill already have assets.
-- Guard `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions so they fail
-  with guidance instead of starting unsupervised work.
-- Tag all collection jobs with one shared concurrency limit so daily runs, fetches and backfills
-  cannot overlap across launchers.
-- Show effective schedule/sensor state before daemon startup: code defaults, process flags, local
-  `.env` values and Dagster's persisted state can disagree.
-- Preserve paid backfill controls in Dagster config (`allow_paid` and `max_calls`) before removing
-  the CLI live path.
-- Add cooperative cancellation and bounded browser shutdown. The 2026-11-27 full-window run hit a
-  Chrome profile lock when a separate metered run overlapped it.
-- Record the real Dagster run ID in manifests and fetch/probe metadata for UI-to-artifact tracing.
-- Document and rehearse the shutdown order: terminate runs, stop schedules/sensor, then stop the
-  daemon terminal. Closing the browser UI is not a shutdown action.
+- Dagster now exposes `manual_source_fetch_job` and `source_admission_probe_job`. Both default to
+  plan-only; `live: true` is required for network work.
+- Guarding `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions is deferred
+  pending the operator decision on strictness.
+- Daily, manual fetch, probe and archive jobs share the `collection=media_quotes` concurrency tag
+  with limit 1; the existing archive-specific tag also remains.
+- `mq dagster` now reports code defaults, process flags, `.env` flags and persisted schedule/sensor
+  state before daemon startup.
+- `BackfillConfig` now preserves `allow_paid` and `max_calls` and passes them into the backfill
+  service with a bound call meter.
+- The archive loop supports cooperative cancellation via `cancel_check`; browser teardown already
+  has a bounded shutdown deadline.
+- Manifests and fetch/probe results now carry `orchestrator_run_id` from Dagster while preserving
+  the deterministic `run_id` used for resume.
+- Shutdown order is documented in [05d — Operations](05d-operations.md#shutdown-order): terminate
+  runs, stop schedules/sensor, then stop the daemon terminal. Closing the browser UI is not shutdown.
 
 ### FR-2.4 — digest fidelity
 

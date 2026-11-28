@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from typing import Any, cast
 
-from ..config import Settings
+from ..config import PROJECT_ROOT, Settings
 from .common import EXIT_FAILURE, EXIT_OK
 
 
@@ -54,6 +55,36 @@ def _do_dagster(settings: Settings) -> int:  # pragma: no cover - operator guida
             for automation in [*schedules, *sensors]
         )
     )
+    flag_keys = ("ENABLE_TIER1_SCHEDULES", "ENABLE_REVIEW_SLA_SENSOR")
+    print("Process flags: " + ", ".join(f"{key}={os.getenv(key, 'unset')}" for key in flag_keys))
+    env_values: dict[str, str] = {}
+    env_path = PROJECT_ROOT / ".env"
+    if env_path.is_file():
+        for line in env_path.read_text(encoding="utf-8").splitlines():
+            if line.startswith(flag_keys):
+                key, _, value = line.partition("=")
+                env_values[key] = value.strip()
+    print(
+        "Dotenv flags: " + ", ".join(f"{key}={env_values.get(key, 'unset')}" for key in flag_keys)
+    )
+    os.environ.setdefault("DAGSTER_HOME", str((PROJECT_ROOT / "var" / "dagster").resolve()))
+    try:
+        import dagster as dg
+
+        instance = dg.DagsterInstance.get()
+        states = {
+            str(getattr(state, "name", "")): str(getattr(state.status, "value", state.status))
+            for state in instance.all_instigator_state()
+        }
+        print(
+            "Persisted automation: "
+            + ", ".join(
+                f"{automation.name}={states.get(automation.name, 'not found')}"
+                for automation in [*schedules, *sensors]
+            )
+        )
+    except Exception as exc:  # operator guidance must not crash on a missing instance
+        print(f"Persisted automation: unavailable ({type(exc).__name__})")
     print("Start UI: uv run dagster dev -m media_quotes.orchestration")
     print(
         "Set DAGSTER_HOME to the absolute path of var/dagster to use var/dagster/dagster.yaml "

@@ -15,3 +15,7 @@ run_coordinator:
       - key: "work"
         value: "archive_backfill"
         limit: 1
+      # Shared across daily, manual fetch and probe jobs: one live collection at a time.
+      - key: "collection"
+        value: "media_quotes"
+        limit: 1

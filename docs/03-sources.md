@@ -21,6 +21,12 @@ separate from runtime health.
 Counts and route health are a snapshot as of 2026-11-24; re-run the proof runner before relying on
 them.
 
+Operator first-hand sign-off was recorded on 2026-11-28 for the 12 enabled sources: Reuters, BBC,
+Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS,
+Xinhua and Global Times. TASS, Xinhua and Global Times remain `claim_only=true`; sign-off permits
+their material as labelled perspective, never as established fact. AP remains pending counsel
+review and is not signed off.
+
 Tiers are **category labels**, not priority or cadence. The mapping is:
 
 | Tier | Count | Category |

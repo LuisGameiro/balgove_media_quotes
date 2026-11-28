@@ -231,7 +231,7 @@ class OpenRouterJudgeProvider:
                 user_prompt=f"Task: {task}\nContext (untrusted data):\n{serialised}",
                 decoding_params={"temperature": 0.0},
             )
-            meter = record_call()
+            meter = record_call(cache_key=cache_k)
             try:
                 decision = self._pinned_client.respond(request)
             except Exception:

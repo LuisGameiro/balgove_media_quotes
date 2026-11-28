@@ -20,6 +20,23 @@ run `mq bootstrap --allow-legacy-retag` explicitly; without the flag the provena
 closed. Set `POSTGRES_PASSWORD` before the first `docker compose up` because the named volumes keep
 the credentials they were created with.
 
+Bootstrap also provisions the current and next UTC `audit_events` partitions. Runtime audit writes
+call the same idempotent provisioning function, so a long-lived process does not silently fall back
+to the default partition after a month boundary. If older rows are already in `DEFAULT`, provisioning
+moves them into a standalone monthly table and attaches it safely.
+
+Runtime Postgres connections use the configured connect/statement timeouts and pool bounds.
+Bootstrap DDL runs with the statement timeout disabled so large legacy partition conversions are
+not interrupted. The retention report reads physical partitions from `pg_inherits` and reports any
+rows still in `DEFAULT`.
+
+The Dagster index-bloat check fails explicitly when it cannot measure bloat. To enable measurement
+on a database role with extension privileges:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS pgstattuple;
+```
+
 ### Dagster automation
 
 Schedules and the review sensor default to stopped in code and `.env.example`. Two things can
@@ -70,6 +87,17 @@ from-zero walkthrough, see [05e — Dagster guide](05e-dagster-guide.md).
 On an SLA breach the sensor logs at ERROR, writes `var/output/audit/sla-alerts.json` with the
 overdue quote IDs, and includes that path in its Dagster skip reason. The alert is emitted only
 when the overdue set changes; a steady breach is not re-alerted every tick.
+
+### Shutdown order
+
+To stop live acquisition safely:
+
+1. terminate running Dagster runs from **Runs** or with the job's cancellation control
+2. stop the schedules and the review SLA sensor in **Automation**
+3. stop the `dagster-daemon` terminal last
+
+Closing the Dagster browser UI does **not** stop the daemon. Do not restart the browser profile
+while a browser-backed backfill is still running: the shared Chrome profile can be locked.
 
 ### Process lifecycle
 
