@@ -7,33 +7,42 @@ implementation step.
 
 ## Decisions already recorded
 
-- `live-feed-v3` is approved: 32 real articles, 47 human-approved quote labels, seven non-relevant
-  controls, three negatives and three obsolete IDs. All acceptance checks pass.
+- `live-feed-v3` remains approved: 32 real articles, 47 human-approved quote labels, seven
+  non-relevant controls, three negatives and three obsolete IDs. The Anadolu article and its two
+  approved labels remain in the gold set; its config is archived for evaluation only. The approved
+  historical run passed, but a fresh offline lane rerun on 2026-11-28 remains red under RV-20.
 - Human first-hand sign-off is recorded for the 12 enabled sources. TASS, Xinhua and Global Times
   remain `claim_only=true`.
-- AP, Anadolu and Yonhap are Tier 5. AP awaits counsel review; Anadolu and Yonhap are blocked after
-  failed canaries. Anadolu's duplicate `Transfer-Encoding` fetch failure is fixed by requesting
-  identity encoding.
+- The active registry now has 26 sources. Anadolu is retired from collection and archived under
+  `data/retired_sources/`; Yonhap is deleted. AP remains Tier 5 and disabled pending counsel review.
+- Translation rights were approved on 2026-11-28 for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk
+  and RIA/ru. Original text stays verbatim and English is stored separately. `TRANSLATION_MODE=off`
+  remains a separate runtime choice.
+- Tier 2 and Tier 3 Dagster schedules are confirmed to remain running.
+- Live CLI commands remain available and print a non-blocking recommendation to use Dagster.
 - Dagster instance storage uses a separate Postgres `dagster` database. The launcher scripts export
   `.env` values. The shared collection concurrency limit is 1.
+- RV-10 review is complete for all five live flags: the three confirmed labels remain confirmed,
+  and the operator rejected `Q-20261126-0343` and `Q-20261126-6050` as non-superseding same-interview
+  pairs. Gold-set IDs and thresholds are unchanged.
 - The 2026-11-27..28 canary produced 20 quotes: Kyiv Independent 8, The Hindu 6, The Indian Express 6,
-  Anadolu 0 and Yonhap 0.
+  Anadolu 0 and Yonhap 0. This is retained as historical evidence, not active source state.
 
 ## Decision register
 
 | ID | Decision | State | Recommendation | Evidence |
 | --- | --- | --- | --- | --- |
 | RV-01 | Sign off the completed 57-day backfill: 1,200 quotes, 429 gaps, zero fatal discovery issues | Deferred | Accept the evidence with disclosed gaps, or order a fresh run | `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` |
-| RV-02 | Decide strictness for guarding `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions | Deferred | Guard all live CLI paths in production while keeping a local opt-in; do not remove CLI paths yet | [06 — What is left](06-whats-left.md#fr-23b--dagster-only-live-control-plane) |
-| RV-03 | Confirm whether Tier 2 and Tier 3 Dagster schedules should remain running | Open | Keep them only if source coverage and rights are approved; otherwise stop them in the UI | `src/media_quotes/orchestration.py`, Dagster **Automation** |
+| RV-02 | Decide strictness for guarding `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions | Approved | Keep CLI paths available and print soft Dagster guidance | `src/media_quotes/cli/app.py`, [06 — What is left](06-whats-left.md#fr-23b--dagster-only-live-control-plane) |
+| RV-03 | Confirm whether Tier 2 and Tier 3 Dagster schedules should remain running | Confirmed | Keep both schedules running | `src/media_quotes/orchestration.py`, Dagster **Automation** |
 | RV-04 | AP counsel review and HTTP 401 remediation | Deferred | Keep Tier 5 and disabled until rights and full-text access are proven | `data/sources/ap.json`, [03 — Sources](03-sources.md) |
 | RV-05 | Provide a Guardian API key and licensed NYT full-text route | Deferred | Keep Guardian RSS and NYT partial until credentials or a licensed route exist | [03 — Sources](03-sources.md) |
 | RV-06 | Supply a licensed Reuters daily endpoint or authorised samples | Deferred | Keep the browser backfill route and disclose the daily gap until supplied | [03 — Sources](03-sources.md) |
-| RV-07 | Re-canary Anadolu after the identity-encoding fix, then decide whether to re-enable | Open | Run a fresh two-day canary first; keep Tier 5 until it produces verified quotes | `data/sources/anadolu.json`, canary manifest in `var/output/audit/backfills/` |
-| RV-08 | Fix Yonhap's zero-quote canary, then decide whether to re-enable | Open | Keep Tier 5 until a canary produces verified quotes; review route and topic yield | `data/sources/yonhap.json`, canary manifest in `var/output/audit/backfills/` |
-| RV-09 | Translation-rights sign-off for non-English routes: Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk, RIA/ru | Open | Approve per route before collection; original text stays verbatim and English goes in a separate field | [03 — Sources](03-sources.md#other-sources-and-languages) |
-| RV-10 | Expand the three confirmed obsolete labels into a larger held-out set | Open | Supply human labels; do not invent or auto-confirm obsolete IDs | [05c — Governance](05c-governance.md#review) |
-| RV-11 | Add an approved quote to Le Monde or Suspilne | Optional | Only if broader gold-set coverage is wanted; governance already passes | `data/gold_set/live-feed-v3-review.md` |
+| RV-07 | Decide whether to re-canary or delete Anadolu | Approved — retired | Remove from active collection and routes; archive the config only for approved v3 evaluation | `data/retired_sources/anadolu.json`, `data/gold_set/live-feed-v3-review.md` |
+| RV-08 | Decide whether to fix or delete Yonhap | Approved — deleted | Remove the source config, routes and synthetic fixtures | Canary manifest in `var/output/audit/backfills/` |
+| RV-09 | Translation-rights sign-off for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk and RIA/ru | Approved | Preserve original text and store English separately; runtime translation still requires `TRANSLATION_MODE=translate` | Four route configs in `data/sources/`, [03 — Sources](03-sources.md#other-sources-and-languages) |
+| RV-10 | Expand the three confirmed obsolete labels into a larger held-out set | Reviewed — expansion open | Both same-interview false positives were rejected by the operator; reconcile canonical IDs and obtain more human labels before expanding | [09a — Obsolescence review](09a-obsolescence-review.md) |
+| RV-11 | Add an approved quote to Le Monde or Suspilne | Optional | Only if broader gold-set coverage is wanted; this does not close RV-20 | `data/gold_set/live-feed-v3-review.md` |
 | RV-12 | Decide whether pending obsolescence proposals persist with `is_obsolete=false` before sign-off | Open | Keep proposals stored but excluded until human verdict, unless you require deletion | [05c — Governance](05c-governance.md#review) |
 | RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | Open | Deploy behind HTTPS with real access control; keep it read-only | [05d — Operations](05d-operations.md) |
 | RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Open | Document the gap for now; code capture only if rendered formatting is required | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
@@ -42,6 +51,7 @@ implementation step.
 | RV-17 | Provision a durable production OTLP exporter | Open | Deploy the collector and durable exporter before treating traces as production evidence | `docker-compose.yml`, `OTEL_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | RV-18 | Approve multi-host Dagster operation design | Open | Keep single-host for now; use distributed locking or Postgres-backed manifests before multiple hosts | `var/dagster/dagster.yaml`, [06 — What is left](06-whats-left.md#production-operations) |
 | RV-19 | Authorise `scheduled_blob_prune` with `execute: true` and a tombstone manifest | Open | Keep plan-only until an operator supplies a reviewed tombstone manifest and explicitly approves deletion | `scheduled_blob_prune_job`, `scripts/ops/blob_prune_scheduled.ps1` |
+| RV-20 | Resolve the current offline v3 evaluation regression before claiming governance passes | Open — blocker | Investigate article/quote/metadata extraction with all 32 blobs present; preserve all 47 labels and every threshold | `var/output/audit/eval-live-feed-v3.json`, `src/media_quotes/adapters/quote_extractor.py`, `src/media_quotes/processing/verification.py` |
 
 ## Review commands
 
@@ -60,11 +70,10 @@ For rights and source-state review:
 
 ```bash
 mq sources --action list
-mq sources --action probe --source-id anadolu --live
-mq sources --action probe --source-id yonhap --live
 ```
 
-Probes do not grant rights and must not be treated as approval.
+Probes do not grant rights and must not be treated as approval. Anadolu and Yonhap are no longer
+active sources and must not be probed through the active registry.
 
 ## Decision template
 

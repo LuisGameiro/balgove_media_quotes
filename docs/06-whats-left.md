@@ -20,27 +20,26 @@ work below should not silently resolve them.
   some article pages intermittently and the strict topic gate rejects many fetched articles. Supply
   a licensed Reuters endpoint or authorised samples for fully reliable coverage.
 - Clear AP's 401 and complete its rights review before enabling it; provide a Guardian API key and licensed NYT full-text route.
-- Twelve Tier 1–3 sources are enabled. AP, Anadolu and Yonhap are Tier 5; Tier 4 remains disabled. The 2026-11-27..28
-  DB-backed canary for the five newly enabled sources produced 20 quotes from 334 discovered / 328
-  fetched articles, with 63 gaps: Kyiv Independent 8, The Hindu 6, The Indian Express 6, Anadolu 0
-  and Yonhap 0. Anadolu article fetches failed with multiple `Transfer-Encoding` headers; The Hindu
-  had an out-of-window article; Kyiv Independent and Indian Express failed archive-depth readiness.
-  Anadolu and Yonhap are Tier 5 and blocked from collection. The duplicate `Transfer-Encoding`
-  failure is fixed by requesting identity encoding; a fresh canary is required before either is
-  re-enabled. Fix the remaining gaps before widening the canary; see
+- Twelve Tier 1–3 sources are enabled. AP remains Tier 5 and Tier 4 remains disabled. Anadolu is
+  retired from active collection and archived only for approved gold-set evaluation; Yonhap is
+  deleted. The historical 2026-11-27..28 canary produced 20 quotes from 334 discovered / 328 fetched
+  articles, with 63 gaps: Kyiv Independent 8, The Hindu 6, The Indian Express 6, Anadolu 0 and Yonhap
+  0. Fix the remaining enabled-source gaps before widening the canary; see
   [Other sources and languages](03-sources.md#other-sources-and-languages).
-- Open possibility: collect non-English sources (fr, uk, ru) with original text preserved verbatim
-  and English in a separate field. Translation rights need sign-off per route; `TRANSLATION_MODE`
-  must stay behind the pinned provider/model boundary, and models never choose or verify quotes.
+- Translation rights are approved for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk and RIA/ru.
+  Original text stays verbatim and English is stored separately. `TRANSLATION_MODE=off` remains the
+  runtime default; enabling translation still requires the pinned provider/model boundary, and
+  models never choose or verify quotes.
 - Fix RT timeout and Xinhua's stale HTTP-only feed; improve TASS/RIA quote yield.
 - Keep GDELT discovery-only and Bloomberg/FT/Economist explicitly partial without full-text routes.
 - Approved `live-feed-v3` (32 real articles across ten sources, 47 human-approved labels, seven
-  non-relevant controls and six held-out test articles). Topic rule 1.3.1 accepts all 25
-  relevant articles and rejects all seven controls. Exclusions in titles/URLs reject; body-only
-  exclusions remain uncertain. All acceptance checks pass, including `article_recall=0.92`.
-  The Le Monde and Suspilne articles still have no approved quote labels; adding one in either
-  is optional coverage expansion, not required for governance. Blob replay does not enable
-  disabled sources or grant collection rights.
+  non-relevant controls and six held-out test articles). Topic rule 1.3.1 accepts all 25 relevant
+  articles and rejects all seven controls. The approved historical run measured
+  `article_recall=0.92`; a fresh offline lane rerun on 2026-11-28 remains red at
+  `article_recall=0.60`, quote/span/metadata accuracy `0.4894`, and speaker accuracy `0.7872`, with
+  judge calibration disabled. See RV-20 in [09 — Review required](09-review-required.md). The Le
+  Monde and Suspilne articles still have no approved quote labels; adding one in either is optional
+  coverage expansion. Blob replay does not enable disabled sources or grant collection rights.
 
 ### FR-2.3 — live collection and backfill
 
@@ -62,8 +61,8 @@ while offline fixture/blob runs remain available from the CLI.
 
 - Dagster now exposes `manual_source_fetch_job` and `source_admission_probe_job`. Both default to
   plan-only; `live: true` is required for network work.
-- Guarding `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions is deferred
-  pending the operator decision on strictness.
+- `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions remain available and
+  print a non-blocking recommendation to use Dagster. No strict CLI guard was added.
 - Daily, manual fetch, probe and archive jobs share the `collection=media_quotes` concurrency tag
   with limit 1; the existing archive-specific tag also remains.
 - `mq dagster` now reports code defaults, process flags, `.env` flags and persisted schedule/sensor
@@ -82,8 +81,11 @@ while offline fixture/blob runs remain available from the CLI.
 - Enable the review SLA sensor deliberately (export the process flag and use `-EnableSensor`, or
   start it in the UI; [how](05d-operations.md#dagster-automation)). The sensor is running and its
   alert path is tested; a live 24-hour breach drill remains an operational rehearsal.
-- Expand the three confirmed obsolete labels into a larger held-out set; current precision is 1.0
-  but the sample is too small.
+- Expand the three confirmed obsolete labels into a larger held-out set. The RV-10 review is
+  complete for all five flags: the operator rejected both same-interview false positives, and the
+  three confirmed labels remain unchanged. Canonical-ID reconciliation and more human labels are
+  still required before expansion. Current precision is 1.0 but the sample is too small; see
+  [09a — Obsolescence review](09a-obsolescence-review.md).
 - Keep judge calibration under review: `nvidia/nemotron-3.5-lightning:free` with the task-specific
   relevance rubric currently scores kappa 0.7962 on 32 labelled articles with zero escalations.
   Revalidate on any expanded gold set without lowering the 0.70 threshold.
