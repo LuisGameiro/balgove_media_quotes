@@ -112,14 +112,17 @@ class _FakeNeo4jSession:
         self._count = count
         self.statements: list[tuple[str, dict[str, object]]] = []
         self.last_result: _FakeCypherResult | None = None
+        self.results: list[_FakeCypherResult] = []
 
     def run(self, cypher: str, **params: object) -> _FakeCypherResult:
         self.statements.append((cypher, params))
         if "DETACH DELETE" in cypher:
-            self.last_result = _FakeCypherResult([])
+            result = _FakeCypherResult([])
         else:
-            self.last_result = _FakeCypherResult([{"count": self._count}])
-        return self.last_result
+            result = _FakeCypherResult([{"count": self._count}])
+        self.last_result = result
+        self.results.append(result)
+        return result
 
     def close(self) -> None:
         return None
@@ -193,9 +196,11 @@ def test_execute_issues_deletes_in_fk_order_and_detaches(
     assert sql.commits == 1
     assert report["deleted"] == report["planned"]
     detach = [(cypher, params) for cypher, params in graph.statements if "DETACH DELETE" in cypher]
-    assert len(detach) == 1
+    assert len(detach) == 6
     assert detach[0][0] == _NEO4J_DELETE_CYPHER
     assert detach[0][1]["ids"] == IDS
+    assert all("WHERE NOT" in cypher for cypher, _ in detach[1:])
+    assert sum(result.consumed for result in graph.results) == 6
     assert graph.last_result is not None and graph.last_result.consumed
 
 
@@ -338,8 +343,10 @@ def test_graph_cleanup_precedes_postgres_delete(
     class TrackedGraphSession(_FakeNeo4jSession):
         def run(self, cypher: str, **params: object) -> _FakeCypherResult:
             result = super().run(cypher, **params)
-            if "DETACH DELETE" in cypher:
-                events.append("graph-delete")
+            if "DETACH DELETE" in cypher and "canonical_quote_id IN $ids" in cypher:
+                events.append("graph-quote-delete")
+            elif "DETACH DELETE" in cypher:
+                events.append("graph-orphan-delete")
             return result
 
     sql = TrackedSqlSession(COUNTS, IDS)
@@ -355,9 +362,11 @@ def test_graph_cleanup_precedes_postgres_delete(
 
     assert _do_purge_fixtures(_graph_settings(tmp_path), execute=True) == EXIT_OK
     capsys.readouterr()
-    assert events.count("graph-delete") == 1
+    assert events.count("graph-quote-delete") == 1
+    assert events.count("graph-orphan-delete") == 5
     assert events.count("postgres-delete") == len(_FIXTURE_DELETE_SQL)
-    assert events.index("graph-delete") < events.index("postgres-delete")
+    assert events.index("graph-quote-delete") < events.index("graph-orphan-delete")
+    assert events.index("graph-orphan-delete") < events.index("postgres-delete")
     assert events.index("postgres-delete") < events.index("postgres-commit")
 
 

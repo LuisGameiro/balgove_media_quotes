@@ -16,7 +16,7 @@ from sqlalchemy.exc import NoInspectionAvailable
 
 from .config import PROJECT_ROOT, get_settings
 from .db.engine import create_db_engine, make_session_factory
-from .db.repository import sync_sources
+from .db.repository import sync_sources, sync_storage_partitions
 from .db.tables import metadata
 from .observability import configure_logging
 from .source_configs import load_registry_rows
@@ -128,13 +128,14 @@ def initialize_database(
 def main(*, allow_legacy_retag: bool = False) -> None:
     settings = get_settings()
     configure_logging(settings)
-    engine = create_db_engine(settings)
+    engine = create_db_engine(settings, statement_timeout_ms=0)
     try:
         scripts = initialize_database(engine, allow_legacy_retag=allow_legacy_retag)
         rows = load_registry_rows(settings.sources_dir, fallback_csv=settings.sources_csv)
 
         with make_session_factory(engine)() as session:
             synced = sync_sources(session, rows)
+            partitions = sync_storage_partitions(session)
     except Exception as exc:
         msg = str(exc).lower()
         if (
@@ -152,7 +153,10 @@ def main(*, allow_legacy_retag: bool = False) -> None:
     finally:
         engine.dispose()
 
-    print(f"Bootstrap complete: {scripts} schema script, {synced} sources synced")
+    print(
+        f"Bootstrap complete: {scripts} schema script, {synced} sources synced, "
+        f"{partitions} audit partition(s) registered"
+    )
 
 
 if __name__ == "__main__":

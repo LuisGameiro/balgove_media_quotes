@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -250,28 +250,26 @@ def test_retention_dry_run_never_opens_db(tmp_path: Path, monkeypatch) -> None:
     assert _do_retention(settings, dry_run=True) == 0
 
 
-def test_retention_live_uses_observed_months(
+def test_retention_live_uses_physical_partitions(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    class _MonthRows:
-        def __init__(self, months: list[datetime]) -> None:
-            self._months = months
-
-        def scalars(self) -> _MonthRows:
-            return self
-
-        def all(self) -> list[datetime]:
-            return self._months
-
-    class _ObservedSession:
-        def execute(self, statement: object) -> _MonthRows:
-            return _MonthRows([datetime(2026, 10, 6, 9, 0), datetime(2026, 11, 3, 9, 0)])
-
     @contextmanager
     def fake_session_context(_settings: Settings):  # type: ignore[no-untyped-def]
-        yield _ObservedSession()
+        yield object()
 
     monkeypatch.setattr("media_quotes.pipeline.default_session_context", fake_session_context)
+    monkeypatch.setattr(
+        "media_quotes.db.repository.audit_partition_health",
+        lambda _session: {
+            "partition_months": [date(2026, 10, 1), date(2026, 11, 1)],
+            "default_partition_rows": 0,
+            "default_partition_months": [],
+        },
+    )
+    monkeypatch.setattr(
+        "media_quotes.db.repository.measure_longest_transaction_seconds", lambda _s: 0.0
+    )
+    monkeypatch.setattr("media_quotes.db.repository.measure_index_bloat_ratio", lambda _s: 0.10)
     settings = settings_for(tmp_path).model_copy(
         update={"persist_to_postgres": True, "report_date": date(2026, 11, 19)}
     )
@@ -281,6 +279,7 @@ def test_retention_live_uses_observed_months(
     assert report["partitions_to_detach"] == ["audit_events_2026_10"]
     assert report["partitions_hot"] == ["audit_events_2026_11"]
     assert report["partition_months_observed"] is True
+    assert report["index_bloat_ratio"] == 0.10
 
 
 def test_restore_drill_needs_two_exports(

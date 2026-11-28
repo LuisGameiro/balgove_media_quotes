@@ -66,7 +66,7 @@ def retention_readiness(
     partitions: Sequence[date],
     *,
     longest_txn_seconds: float,
-    measured_index_bloat_ratio: float = 0.0,
+    measured_index_bloat_ratio: float | None = None,
 ) -> dict[str, Any]:
     """Machine-readable readiness report for the live retention job / load test."""
     plan = retention_plan(policy, today, partitions)
@@ -79,5 +79,9 @@ def retention_readiness(
         "audit_rows_dropped": policy.audit_rows_dropped,
         "max_index_bloat_ratio": policy.max_index_bloat_ratio,
         "index_bloat_ratio": measured_index_bloat_ratio,
-        "index_bloat_ok": policy.index_bloat_ok(measured_index_bloat_ratio),
+        "index_bloat_ok": (
+            None
+            if measured_index_bloat_ratio is None
+            else policy.index_bloat_ok(measured_index_bloat_ratio)
+        ),
     }

@@ -46,10 +46,13 @@ def test_main_runs_full_bootstrap_pipeline(monkeypatch, capsys) -> None:
     sync_sources = MagicMock(return_value=3)
     monkeypatch.setattr(bootstrap, "sync_sources", sync_sources)
 
+    sync_storage_partitions = MagicMock(return_value=2)
+    monkeypatch.setattr(bootstrap, "sync_storage_partitions", sync_storage_partitions)
+
     bootstrap.main()
 
     configure_logging.assert_called_once_with(settings)
-    create_db_engine.assert_called_once_with(settings)
+    create_db_engine.assert_called_once_with(settings, statement_timeout_ms=0)
     initialize_database.assert_called_once_with(engine, allow_legacy_retag=False)
     load_registry_rows.assert_called_once_with(
         settings.sources_dir, fallback_csv=settings.sources_csv
@@ -60,6 +63,7 @@ def test_main_runs_full_bootstrap_pipeline(monkeypatch, capsys) -> None:
     session.__enter__.assert_called_once_with()
     session.__exit__.assert_called_once()
     sync_sources.assert_called_once_with(session.__enter__.return_value, rows)
+    sync_storage_partitions.assert_called_once_with(session.__enter__.return_value)
     assert "Bootstrap complete: 1 schema script, 3 sources synced" in capsys.readouterr().out
 
 
@@ -88,6 +92,7 @@ def test_main_passes_allow_legacy_retag_through(monkeypatch, capsys) -> None:
         bootstrap, "make_session_factory", MagicMock(return_value=MagicMock(return_value=session))
     )
     monkeypatch.setattr(bootstrap, "sync_sources", MagicMock(return_value=0))
+    monkeypatch.setattr(bootstrap, "sync_storage_partitions", MagicMock(return_value=0))
 
     bootstrap.main(allow_legacy_retag=True)
 

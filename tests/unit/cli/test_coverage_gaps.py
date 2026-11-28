@@ -848,14 +848,28 @@ def test_retention_offline_dry_run_and_live(
 
     monkeypatch.setattr("media_quotes.pipeline.default_session_context", _rows_session)
     monkeypatch.setattr(
-        "media_quotes.db.repository.observed_audit_months",
-        lambda _session: [datetime(2026, 10, 6, 9, 0)],
+        "media_quotes.db.repository.audit_partition_health",
+        lambda _session: {
+            "partition_months": [date(2026, 10, 1)],
+            "default_partition_rows": 0,
+            "default_partition_months": [],
+        },
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "media_quotes.db.repository.measure_longest_transaction_seconds",
+        lambda _session: 0.0,
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "media_quotes.db.repository.measure_index_bloat_ratio",
+        lambda _session: 0.10,
         raising=False,
     )
     live = settings_for(tmp_path, persist_to_postgres=True, report_date=date(2026, 11, 19))
     assert _do_retention(live, dry_run=False) == EXIT_OK
     out = capsys.readouterr().out
-    assert "Observed 1 audit month(s) in Postgres." in out
+    assert "Observed 1 physical audit partition(s) in Postgres." in out
     report = json.loads(out[out.index("{") : out.rindex("}") + 1])
     assert report["partition_months_observed"] is True
 

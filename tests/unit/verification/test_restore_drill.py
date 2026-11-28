@@ -115,8 +115,8 @@ def test_retention_readiness() -> None:
     assert report["blob_cutoff"] == "2026-05-24"
     assert any(name.endswith("2026_10") for name in report["partitions_to_detach"])
     assert any(name.endswith("2026_11") for name in report["partitions_hot"])
-    assert report["index_bloat_ratio"] == 0.0
-    assert report["index_bloat_ok"] is True
+    assert report["index_bloat_ratio"] is None
+    assert report["index_bloat_ok"] is None
 
     measured = retention_readiness(
         RetentionPolicy(),

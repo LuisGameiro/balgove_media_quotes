@@ -304,23 +304,50 @@ def _do_retention(settings: Settings, *, dry_run: bool) -> int:
     today: date = settings.report_date
     live = bool(settings.persist_to_postgres and not dry_run)
     months: list[date] = []
+    longest_txn_seconds = 0.0
+    index_bloat_ratio: float | None = None
+    default_partition_rows = 0
+    default_partition_months: list[date] = []
     if live:
-        from ..db.repository import observed_audit_months
+        from ..db.repository import (
+            audit_partition_health,
+            measure_index_bloat_ratio,
+            measure_longest_transaction_seconds,
+        )
         from ..pipeline import default_session_context
 
         with default_session_context(settings) as session:
-            months = observed_audit_months(session)
-    report = retention_readiness(RetentionPolicy(), today, months, longest_txn_seconds=0)
-    report.pop("longest_txn_ok", None)  # no live measurement exists in offline mode
-    report["partition_months_observed"] = live
+            health = audit_partition_health(session)
+            months = list(health["partition_months"])
+            default_partition_rows = int(health["default_partition_rows"])
+            default_partition_months = list(health["default_partition_months"])
+            longest_txn_seconds = measure_longest_transaction_seconds(session)
+            index_bloat_ratio = measure_index_bloat_ratio(session)
+    report = retention_readiness(
+        RetentionPolicy(),
+        today,
+        months,
+        longest_txn_seconds=longest_txn_seconds,
+        measured_index_bloat_ratio=index_bloat_ratio,
+    )
+    if not live:
+        report.pop("longest_txn_ok", None)
+    report["partition_months_observed"] = bool(months)
+    report["default_partition_rows"] = default_partition_rows
+    report["default_partition_months"] = [month.isoformat() for month in default_partition_months]
     if live:
-        print(f"Observed {len(months)} audit month(s) in Postgres.")
+        print(f"Observed {len(months)} physical audit partition(s) in Postgres.")
+        print(f"Audit rows still in DEFAULT: {default_partition_rows}.")
     else:
         print(
             "Partition months are unobserved in offline/dry-run mode; no detach plan is fabricated."
         )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
-    print("Lock duration is not measured in offline mode.")
+    print(
+        "Lock duration is not measured in offline mode."
+        if not live
+        else f"Longest active transaction: {longest_txn_seconds:.1f}s."
+    )
     if not dry_run:
         print("Live retention job is not available in blocked/degraded mode; no rows were touched.")
     return EXIT_OK
@@ -414,6 +441,14 @@ _PURGE_TABLES = (
 _NEO4J_COUNT_CYPHER = "MATCH (q:Quote) WHERE q.canonical_quote_id IN $ids RETURN count(q) AS count"
 _NEO4J_DELETE_CYPHER = "MATCH (q:Quote) WHERE q.canonical_quote_id IN $ids DETACH DELETE q"
 
+_NEO4J_ORPHAN_CYPHERS = (
+    "MATCH (a:Article) WHERE NOT (a)--() DETACH DELETE a",
+    "MATCH (sp:Speaker) WHERE NOT (sp)--() DETACH DELETE sp",
+    "MATCH (tm:Term) WHERE NOT (tm)--() DETACH DELETE tm",
+    "MATCH (sec:Section) WHERE NOT (sec)--() DETACH DELETE sec",
+    "MATCH (s:Source) WHERE NOT (s)--() DETACH DELETE s",
+)
+
 
 def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
     """Plan by default; with --execute irreversibly delete fixture rows and Quote nodes."""
@@ -464,6 +499,8 @@ def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
                     # a server-reported failure must abort with no Postgres deletion.
                     consume_write(graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids))
                     deleted["neo4j_quotes"] = planned["neo4j_quotes"]
+                    for orphan_cypher in _NEO4J_ORPHAN_CYPHERS:
+                        consume_write(graph.run(orphan_cypher))
             neo4j = "ok"
         except Exception as exc:
             issues.append(f"neo4j unavailable: {exc}")

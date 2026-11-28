@@ -38,7 +38,9 @@ downloaded by `fetch`) and `--tier 1` (mandatory sources only). Live runs fetch 
 `LIVE_ARTICLE_LIMIT` articles per source, default 5. `--topic ID` selects a topic pack; `--date` always
 uses `YYYY-MM-DD`. `audit --provenance` selects the report to read; fixture evaluation anchors its
 14-day check to the gold set's labelled dates, while live/blob evaluation uses the reporting window.
-`eval --full` fails closed without held-out human labels. Re-runs are idempotent.
+`eval --full` fails closed without held-out human labels. Re-runs are idempotent. When Postgres
+persistence is enabled, rerunning an evaluation for the same gold set, split, report date, and
+contract version updates that evaluation row so a fixed failure does not remain stale.
 
 The audit JSON's `events` array has one `topic_gate` event per article, with `article_url`,
 `article_name`, `publication_date`, `topic_status`, `reasons`, `matched_terms` and `topic_score`.

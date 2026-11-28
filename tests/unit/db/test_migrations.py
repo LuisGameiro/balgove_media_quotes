@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
-from media_quotes.db.tables import metadata
+from sqlalchemy.dialects import postgresql
+
+from media_quotes import bootstrap
+from media_quotes.db.tables import articles_table, metadata
 
 ROOT = Path(__file__).resolve().parents[3]
 MIGRATIONS = ROOT / "migrations"
@@ -55,6 +60,46 @@ def test_schema_converts_audit_events_partitioning_idempotently() -> None:
     assert "PARTITION BY RANGE (created_at)" in sql
     assert "audit_events_default PARTITION OF audit_events DEFAULT" in sql
     assert "DROP TABLE audit_events_legacy" in sql
+
+
+def test_schema_provisions_future_partitions_without_losing_default_rows() -> None:
+    sql = _sql()
+    assert "CREATE OR REPLACE FUNCTION public.provision_audit_partitions" in sql
+    assert "pg_advisory_xact_lock" in sql
+    assert "FROM public.audit_events_default" in sql
+    assert "ATTACH PARTITION public.%I" in sql
+    assert "generate_series" in sql
+    assert "SELECT public.provision_audit_partitions(1)" in sql
+
+
+def test_speaker_backfill_only_runs_when_column_is_first_added() -> None:
+    sql = _sql()
+    assert "DO $speaker_resolved$" in sql
+    assert "information_schema.columns" in sql
+    assert "ALTER TABLE quotes ADD COLUMN speaker_resolved" in sql
+    assert sql.count("UPDATE quotes SET speaker_resolved = true") == 1
+
+
+def test_missing_nullable_timestamp_does_not_get_an_invalid_empty_default(
+    monkeypatch,
+) -> None:
+    inspector = MagicMock()
+    inspector.get_table_names.return_value = ["articles"]
+    inspector.get_columns.return_value = []
+    monkeypatch.setattr(bootstrap, "inspect", lambda _connection: inspector)
+    monkeypatch.setattr(
+        bootstrap,
+        "metadata",
+        SimpleNamespace(tables={"articles": articles_table}),
+    )
+    connection = MagicMock()
+    connection.dialect = postgresql.dialect()
+
+    bootstrap._add_missing_columns(connection)
+
+    statements = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
+    created_at = next(sql for sql in statements if "created_at" in sql)
+    assert "DEFAULT" not in created_at
 
 
 def test_schema_has_no_revision_or_alembic_markers() -> None:
