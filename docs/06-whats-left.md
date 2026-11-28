@@ -18,11 +18,12 @@ a checklist to maintain.
   a licensed Reuters endpoint or authorised samples for fully reliable coverage.
 - Clear AP's 401 and complete its rights review before enabling it; provide a Guardian API key and licensed NYT full-text route.
 - Fourteen Tier 1–3 sources are enabled. AP is Tier 5 pending counsel review; Tier 4–5 remain
-  disabled. The 2026-11-28 one-day file-only canary for the five newly enabled sources failed
-  closed: 17 discovered, 7 fetched, 0 quotes and 9 gaps. Anadolu article fetches failed with
-  multiple `Transfer-Encoding` headers; The Hindu had an out-of-window article; Kyiv Independent
-  and Indian Express failed archive-depth readiness. Fix those gaps before widening the canary.
-  Canary each source before widening the range; see
+  disabled. The 2026-11-27..28 DB-backed canary for the five newly enabled sources produced 20
+  quotes from 334 discovered / 328 fetched articles, with 63 gaps: Kyiv Independent 8, The Hindu 6,
+  The Indian Express 6, Anadolu 0 and Yonhap 0. Anadolu article fetches failed with multiple
+  `Transfer-Encoding` headers; The Hindu had an out-of-window article; Kyiv Independent and Indian
+  Express failed archive-depth readiness. Fix those gaps before widening the canary. Canary each
+  source before widening the range; see
   [Other sources and languages](03-sources.md#other-sources-and-languages).
 - Open possibility: collect non-English sources (fr, uk, ru) with original text preserved verbatim
   and English in a separate field. Translation rights need sign-off per route; `TRANSLATION_MODE`
