@@ -79,7 +79,7 @@ concurrency and termination.
 
 **Default:** `source_mode: "fixtures"` — a safe replay of synthetic files under `var/output/fixtures`. Live collection requires explicit config (`source_mode: live`). The schedules request live; a manual asset run does not.
 
-**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 46 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. Governance can still fail on measured quality thresholds; a red check is not replaced by a synthetic pass. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
+**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. All acceptance checks currently pass; governance can still fail on future measured quality regressions. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
 
 ## 5. Checks — what they protect
 

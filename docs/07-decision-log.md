@@ -30,10 +30,10 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-19 | Partition audit events and bound retention                             | Control growth without losing evidence              | `migrations/schema.sql`, `retention.py`           | Partitioning live; drill pending                     |
 | DEC-20 | Source JSON configs are authoritative; CSV is a mirror                 | One structured source of truth                      | `source_configs.py`                               | Active                                               |
 | DEC-21 | Default to offline fixtures and local JSONL                            | Safe deterministic development                      | `pipeline.py`, `src/media_quotes/processing/export.py`                        | Active                                               |
-| DEC-22 | Versioned topic rules and deterministic dedupe                         | Explainable selection                               | `src/media_quotes/governance/relevance.py`, `src/media_quotes/processing/curation.py`                     | Active; rule 1.3.0 passes all v3 topic labels                |
+| DEC-22 | Versioned topic rules and deterministic dedupe                         | Explainable selection                               | `src/media_quotes/governance/relevance.py`, `src/media_quotes/processing/curation.py`                     | Active; rule 1.3.1 passes all v3 topic labels                |
 | DEC-23 | Dashboard is read-only and password-gated                              | Reduce exposure of internal quotes                  | `dashboard.py`                                    | Active                                               |
 | DEC-24 | Probe registered URLs; approval is not health                          | Avoid false failures from homepages                 | `scripts/diagnostics/test_scraper.py`             | Active; 11 live-verified on 2026-11-24               |
-| DEC-25 | Enable all tiers for validation, claim-only where required             | Owner asked for all-source validation               | Source configs, validation rules                  | Superseded; 2 Tier-1 enabled, 26 disabled by choice  |
+| DEC-25 | Enable validated tiers for validation, claim-only where required        | Owner asked for all-source validation               | Source configs, validation rules                  | Superseded; 9 Tier 1–3 enabled; five await rights review; AP and 14 Tier 4–5 disabled |
 | DEC-26 | Proof runner uses fixtures or supplied samples when a live route fails | Maximise proof coverage without keys                | `scripts/diagnostics/source_proof.py`             | Active; proof reports label evidence                 |
 | DEC-27 | Pipelines stamp provenance and never use fixtures as live fallback     | Fixtures must not be mistaken for live evidence     | `enums.py`, schema, `src/media_quotes/processing/export.py`                   | Active                                               |
 | DEC-28 | Registered official archives are the history source                    | Reconstruct from enumerable feeds, not guessed URLs | `src/media_quotes/ingestion/archive.py`, `src/media_quotes/ingestion/backfill.py`                       | Implemented; 57-day local backfill completed 2026-11-27 |
@@ -60,7 +60,7 @@ paths and in-process materialization still exist, and manual fetch/probe assets 
 | ID | Check | Current state |
 | --- | --- | --- |
 | CHK-01 | Doctor validates config, registry, schema and versions | Implemented |
-| CHK-03 | Gold-set metrics meet the acceptance contract | Synthetic v1/v2 and live v2 pass; live v3 topic metrics pass, article recall 0.88 awaits label review |
+| CHK-03 | Gold-set metrics meet the acceptance contract | Synthetic v1/v2, live v2 and live v3 pass |
 | CHK-15 | Obsolescence flags have evidence, verdict and SLA | Policy wired; production evidence pending |
 | CHK-16 | Backfill estimate, cache and budget controls | Estimate works; three metered runs completed, accuracy pending |
 | CHK-17 | Retention, partition, transaction and restore controls | Partial; load and cold-partition checks pending |

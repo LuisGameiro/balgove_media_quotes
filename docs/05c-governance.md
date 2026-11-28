@@ -7,7 +7,7 @@ paths are in [05a — Basic run](05a-basic-run.md).
 ## Gold-set evaluation
 
 Dagster defaults to the approved `live-feed-v3` set with `full: true`. It references 32 real
-articles across ten sources, 46 human-approved quote labels, seven non-relevant controls, three
+articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three
 real negatives and three human-confirmed obsolete IDs. Full evaluation can still fail on measured
 quality thresholds; those failures are intentional. See
 [the review record](../data/gold_set/live-feed-v3-review.md) for the approval history. Run the
@@ -15,9 +15,10 @@ command below for current measured results.
 
 Blob evaluation replays rights-cleared cached articles with an evaluation-only enabled adapter
 row. This lets disabled sources count against their approved labels without changing the source
-registry, enabling live collection or granting translation rights. Topic rule 1.3.0 passes all
-v3 topic labels; `article_recall=0.88` remains red because three relevant articles have no
-approved quote labels.
+registry, enabling live collection or granting translation rights. Topic rule 1.3.1 passes all
+v3 topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain.
+All acceptance checks pass, including `article_recall=0.92`; two relevant articles still have no
+approved quote labels, which is optional coverage expansion rather than a governance blocker.
 
 ```bash
 uv run python -m media_quotes eval --gold-set live-feed-v3 --full

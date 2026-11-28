@@ -133,8 +133,11 @@ to one registered source. `mq audit`, `mq digest`,
 - A complete 57-day local backfill exists, but no production deployment has proved ongoing
   completeness, rights sign-off or operational readiness.
 - Live collection is not yet Dagster-only: direct CLI paths and in-process materialization remain.
-- Only the 2 Tier-1 sources are enabled for collection; tiers 2–5 (26 of 28 sources) are disabled by
-  operator choice. Route approval is not runtime health. Reuters returned
+- Nine of 28 sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
+  Interfax-Ukraine, TASS, Xinhua and Global Times); Anadolu, Kyiv Independent, The Hindu,
+  The Indian Express and Yonhap await rights review. AP is Tier 5 pending counsel review, and
+  Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is not runtime health.
+  Reuters returned
   HTTP 401 on 2026-11-24; several other routes are stale or partial. The dated-sitemap walk and
   opt-in headful Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).
 - Obsolescence proposals need held-out human labels and a proven review SLA.

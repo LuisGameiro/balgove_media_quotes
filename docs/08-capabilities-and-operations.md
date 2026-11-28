@@ -56,7 +56,7 @@ Key safety defaults:
 - `run_all.ps1` is a thin demo wrapper, not a production scheduler.
 ## Sources and rights
 
-There are 28 registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only Reuters and BBC are enabled. Approval is not independently verified legal proof, and route approval is separate from runtime health.
+There are 28 registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only nine are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, TASS, Xinhua and Global Times. Anadolu, Kyiv Independent, The Hindu, The Indian Express and Yonhap await rights review; AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
 
 The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it is enabled, has approved rights and a licence reference, has a permitted access mode, and uses an enumerable discovery method other than `web`. `availability_status` and `tier_block` are informational fields; they do not change the `usable` result. Reuters is therefore T0-usable despite its blocked route.
 
@@ -64,18 +64,18 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | --- | --- | --- | --- | --- | --- | --- |
 | Reuters | 1 | yes | en | no | blocked | dated sitemap walk |
 | BBC News | 1 | yes | en | no | live | RSS daily, sitemap index archive |
-| AP | 3 | no | en | no | live | RSS |
+| AP | 5 | no | en | no | blocked | RSS |
 | Bloomberg | 5 | no | en | no | partial_body | licensed_database |
 | FT | 5 | no | en | no | partial_body | RSS |
 | The Economist | 5 | no | en | no | blocked | RSS |
-| The Guardian | 3 | no | en | no | live | RSS and topic RSS |
-| DW | 3 | no | en | no | live | RSS |
+| The Guardian | 3 | yes | en | no | live | RSS and topic RSS |
+| DW | 3 | yes | en | no | live | RSS |
 | Le Monde | 4 | no | fr | no | live | RSS |
-| Al Jazeera | 2 | no | en | no | live | sitemap |
+| Al Jazeera | 2 | yes | en | no | live | sitemap |
 | Kyiv Independent | 3 | no | en | no | live | RSS |
 | Ukrainska Pravda | 4 | no | uk | no | live | sitemap |
 | Suspilne | 4 | no | uk | no | live | sitemap |
-| Interfax-Ukraine | 2 | no | en | no | live | sitemap |
+| Interfax-Ukraine | 2 | yes | en | no | live | sitemap |
 | Anadolu Agency | 3 | no | en | yes | live | RSS |
 | The Hindu | 3 | no | en | no | live | RSS |
 | The Indian Express | 3 | no | en | no | live | RSS |
@@ -86,14 +86,14 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | Guardian Open Platform | 5 | no | en | no | discovery_only | API |
 | New York Times APIs | 5 | no | en | no | blocked | RSS |
 | RT | 5 | no | en | yes | blocked | RSS |
-| TASS | 3 | no | en | yes | live | RSS |
+| TASS | 3 | yes | en | yes | live | RSS |
 | RIA Novosti | 5 | no | ru | yes | accessible_no_quotes | RSS |
-| Xinhua | 3 | no | en | yes | live | RSS |
-| Global Times | 3 | no | en | yes | live | RSS |
+| Xinhua | 3 | yes | en | yes | live | RSS |
+| Global Times | 3 | yes | en | yes | live | RSS |
 
 Six state-controlled sources are claim-only: Anadolu, RT, TASS, RIA Novosti, Xinhua and Global Times. Their material is labelled perspective and never treated as established fact.
 
-BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Several other sources have live-verified routes but remain disabled by operator choice.
+BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Nine Tier 1–3 sources are enabled; Anadolu, Kyiv Independent, The Hindu, The Indian Express and Yonhap await rights review. AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-paywall gaps; Anadolu remains claim-only.
 
 Translation rights are unconfirmed for all registered routes, including Reuters and BBC. `TRANSLATION_MODE=translate` would currently skip every quote because no route has `translation_rights_confirmed=true`.
 
@@ -362,9 +362,9 @@ The local workspace contains canonical digests, quotes and audits from 2026-10-0
 
 Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, false-quote rate is `0.0`, and `synthetic-v2` also measures topic recall and precision at `1.0`. These are synthetic checks, not proof of real-source completeness.
 
-Dagster now defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 46 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. The final rerun measures quote/span/metadata accuracy at `0.9783`, section accuracy at `0.9778`, speaker accuracy at `0.9130`, and judge kappa at `0.7962` with zero escalations using `nvidia/nemotron-3.5-lightning:free`. Topic rule 1.3.0 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. Governance remains red only on `article_recall=0.88`, because three relevant articles have no approved quote labels. Approved `live-feed-v2` still passes all checks. Cached blobs from disabled sources are replayed with an evaluation-only adapter row; production collection rights remain unchanged.
+Dagster now defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. The final rerun measures article recall at `0.92`, quote/span/metadata accuracy and category coverage at `1.0`, section accuracy at `0.9787`, speaker accuracy at `0.9149`, and judge kappa at `0.7962` with zero escalations using `nvidia/nemotron-3.5-lightning:free`. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. All acceptance checks pass. Approved `live-feed-v2` also still passes. Cached blobs from disabled sources are replayed with an evaluation-only adapter row; production collection rights remain unchanged.
 
-A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The gold sets carry speaker labels and `mq eval` reports `speaker_accuracy=0.9130` for v3 and `0.9048` for v2; this remains informational rather than an acceptance threshold. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
+A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The gold sets carry speaker labels and `mq eval` reports `speaker_accuracy=0.9149` for v3 and `0.9048` for v2; this remains informational rather than an acceptance threshold. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
 
 The completed 57-day run is local point-in-time evidence. It does not establish production
 readiness, legal sign-off or real-source completeness, and the live collection paths are not yet

@@ -16,21 +16,22 @@ a checklist to maintain.
   Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
   some article pages intermittently and the strict topic gate rejects many fetched articles. Supply
   a licensed Reuters endpoint or authorised samples for fully reliable coverage.
-- Clear AP's 401; provide a Guardian API key and licensed NYT full-text route.
-- Enable additional sources after rights review: several have live-verified RSS/sitemap routes but are
-  disabled by operator choice. Probe, canary and widen one at a time; see
-  [Other sources and languages](03-sources.md#other-sources-and-languages).
+- Clear AP's 401 and complete its rights review before enabling it; provide a Guardian API key and licensed NYT full-text route.
+- Nine Tier 1–3 sources are enabled; Anadolu, Kyiv Independent, The Hindu, The Indian Express and
+  Yonhap await rights review. AP is Tier 5 pending counsel review; Tier 4–5 remain disabled. Canary
+  each newly enabled source before widening the range; probe, canary and widen one
+  at a time; see [Other sources and languages](03-sources.md#other-sources-and-languages).
 - Open possibility: collect non-English sources (fr, uk, ru) with original text preserved verbatim
   and English in a separate field. Translation rights need sign-off per route; `TRANSLATION_MODE`
   must stay behind the pinned provider/model boundary, and models never choose or verify quotes.
 - Fix RT timeout and Xinhua's stale HTTP-only feed; improve TASS/RIA quote yield.
 - Keep GDELT discovery-only and Bloomberg/FT/Economist explicitly partial without full-text routes.
-- Approved `live-feed-v3` (32 real articles across ten sources, 46 human-approved labels, seven
-  non-relevant controls and six held-out test articles). Topic rule 1.3.0 now accepts all 25
-  relevant articles and rejects all seven controls. Governance still fails `article_recall`
-  (`0.88`): three relevant articles have no approved quote labels. Review those labels or the
-  metric denominator, and review the breadth of the new `talks`/`ai` rule terms; see
-  [the review record](../data/gold_set/live-feed-v3-review.md). Blob replay does not enable
+- Approved `live-feed-v3` (32 real articles across ten sources, 47 human-approved labels, seven
+  non-relevant controls and six held-out test articles). Topic rule 1.3.1 accepts all 25
+  relevant articles and rejects all seven controls. Exclusions in titles/URLs reject; body-only
+  exclusions remain uncertain. All acceptance checks pass, including `article_recall=0.92`.
+  The Le Monde and Suspilne articles still have no approved quote labels; adding one in either
+  is optional coverage expansion, not required for governance. Blob replay does not enable
   disabled sources or grant collection rights.
 
 ### FR-2.3 — live collection and backfill
