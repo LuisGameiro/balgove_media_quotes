@@ -5,6 +5,9 @@ a checklist to maintain.
 
 ## Open work
 
+Operator decisions are tracked separately in [09 — Review required](09-review-required.md); technical
+work below should not silently resolve them.
+
 ### FR-2.2 — daily source checks
 
 - Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
