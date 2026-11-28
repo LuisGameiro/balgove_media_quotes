@@ -17,7 +17,7 @@
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
   "enabled": false,
-  "notes": "Enabled by the owner for all-source validation on 2026-11-24. State-controlled material remains claim-only perspective and never establishes facts. Archive RSS is configured for broader sampling; translation rights remain unconfirmed.",
+  "notes": "Enabled by the owner for all-source validation on 2026-11-24. State-controlled material remains claim-only perspective and never establishes facts. Archive RSS is configured for broader sampling; translation rights were approved on 2026-11-28, with original Russian text preserved and English stored separately.",
   "routes": [
     {
       "route_id": "route-ria-ukraine-default",
@@ -29,8 +29,8 @@
       "fallback_route_id": "",
       "approved": true,
       "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
-      "translation_rights_confirmed": false,
-      "notes": "Enabled for all-source validation on 2026-11-24; claim-only perspective. Archive RSS configured for broader sampling; translation rights unverified. Full-text retrieval remains rights-gated."
+      "translation_rights_confirmed": true,
+      "notes": "Enabled for all-source validation on 2026-11-24; claim-only perspective. Archive RSS configured for broader sampling; translation rights approved on 2026-11-28. Original Russian text stays verbatim and English is stored separately; TRANSLATION_MODE remains a runtime choice. Full-text retrieval remains rights-gated."
     }
   ],
   "extractor_hints": {

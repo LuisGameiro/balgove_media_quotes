@@ -22,6 +22,7 @@ and never edited; [01 — Requirements](01-requirements.md) traces it to the imp
 | [07 — Decision log](07-decision-log.md) | Why the design is this way |
 | [08 — Capabilities and operations](08-capabilities-and-operations.md) | What the repo can do today: commands, scripts, sources, Postgres/Neon, Streamlit, Dagster, limits and current evidence |
 | [09 — Review required](09-review-required.md) | Single register of operator approvals, evidence and recommendations |
+| [09a — Obsolescence review](09a-obsolescence-review.md) | Evidence packet and recommended verdicts for all five live obsolescence flags |
 
 ## Interview tour
 
@@ -37,6 +38,7 @@ For a reviewer with limited time, this is the shortest path through the evidence
 6. [08 — Capabilities and operations](08-capabilities-and-operations.md) — the full command surface,
    runbooks and audit backlog.
 7. [09 — Review required](09-review-required.md) — every open operator decision in one register.
+8. [09a — Obsolescence review](09a-obsolescence-review.md) — quote-level evidence for RV-10.
 
 Follow a concern guide ([05a — Basic run](05a-basic-run.md) for the first data run) when you want to
 trace a command through the code.

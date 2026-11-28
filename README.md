@@ -61,10 +61,10 @@ Scoped runs (`--tier`, `--from-blobs`, `live_feed`, `manual_sample`) write under
 
 - **Deterministic core.** Discovery, topic relevance, extraction, exact-span verification, section
   assignment and deduplication are rules, not prompts. See [02 — Architecture](docs/02-architecture.md).
-- **Rights before retrieval.** All 28 registered sources carry a licence reference; 9 of the
-  14 Tier 1–3 sources are enabled. Anadolu, Kyiv Independent, The Hindu, The Indian Express and
-  Yonhap await rights review; AP is Tier 5 pending counsel review, and Tier 4–5 (14 sources) remain
-  disabled. The T0 gate runs at the HTTP boundary. See [03 — Sources and rights](docs/03-sources.md).
+- **Rights before retrieval.** All 26 active registered sources carry a licence reference; all 12
+  Tier 1–3 sources are enabled. Anadolu is archived only for approved gold-set evaluation, Yonhap is
+  deleted, AP is Tier 5 pending counsel review, and Tier 4–5 (14 sources) remain disabled. The T0
+  gate runs at the HTTP boundary. See [03 — Sources and rights](docs/03-sources.md).
 - **Provenance travels with the data.** `fixture`, `live_feed` and `manual_sample` tag
   articles, quotes, exports, digests and review queues; fixtures are never promoted to live evidence.
 - **Auditable by construction.** Content hashes, character offsets, audit events replaced per run on
@@ -163,8 +163,8 @@ They never choose quotes, verify them or bypass the source gate. See
 
 ## Status, honestly
 
-- 9 of 28 registered sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
-  Interfax-Ukraine, TASS, Xinhua and Global Times); five Tier 1–3 sources await rights review, and
+- 12 of 26 active registered sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
+  Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times);
   AP plus Tier 4–5 remain disabled. Daily discovery uses BBC's RSS feed; Reuters has no daily feed.
   Enabling a source does not guarantee its route works — Xinhua still has a known access gap.
 - A plain HTTP client still gets HTTP 401 from Reuters behind DataDome. The opt-in `--browser`

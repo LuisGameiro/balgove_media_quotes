@@ -96,7 +96,7 @@ def test_builtin_topic_packs_load_and_evaluate() -> None:
 
 def test_builtin_source_configs_and_multi_topic_feed_resolution() -> None:
     configs = load_source_configs(DATA_DIR / "sources")
-    assert len(configs) == 28
+    assert len(configs) == 26
 
     guardian = load_source_config("guardian", DATA_DIR / "sources")
     assert guardian.discovery_feed_url("ukraine-war") == (
@@ -109,9 +109,21 @@ def test_builtin_source_configs_and_multi_topic_feed_resolution() -> None:
     assert len(guardian.routes_for_topic("ai-policy")) == 1
 
     rows = load_registry_rows(DATA_DIR / "sources", fallback_csv=DATA_DIR / "sources.csv")
-    assert len(rows) == 28
+    assert len(rows) == 26
     routes = load_routes_from_sources(DATA_DIR / "sources")
     assert "guardian" in routes
+
+
+def test_retired_sources_are_not_active_and_translation_routes_are_approved() -> None:
+    active_ids = {config.source_id for config in load_source_configs(DATA_DIR / "sources")}
+    assert "anadolu" not in active_ids
+    assert "yonhap" not in active_ids
+    assert load_source_config("anadolu", DATA_DIR / "retired_sources").enabled is False
+
+    routes = load_routes_from_sources(DATA_DIR / "sources")
+    for source_id in ("lemonde", "ukrainskapravda", "suspilne", "ria"):
+        assert routes[source_id]
+        assert all(route.translation_rights_confirmed for route in routes[source_id])
 
 
 def test_zero_code_extensibility_custom_topic_and_source_end_to_end(tmp_path: Path) -> None:
@@ -309,8 +321,8 @@ def test_sync_sources_to_csv_and_modular_validation(tmp_path: Path) -> None:
         sources_csv=data / "sources.csv",
         routes_csv=data / "source_topic_routes.csv",
     )
-    assert source_count == 28
-    assert route_count >= 28
+    assert source_count == 26
+    assert route_count >= 26
     assert validate_data_dir(data) == []
 
     # Introduce drift between JSON and CSV -> validation catches it

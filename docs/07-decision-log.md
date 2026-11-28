@@ -22,7 +22,7 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-11 | Balgove Innovations owns rights sign-off                               | Clear accountability                                | Registry notes and operator process               | Active                                               |
 | DEC-12 | Calibrate judge agreement on human labels                              | LLM judgement is not ground truth                   | `src/media_quotes/ai/judge.py`, `src/media_quotes/governance/gold_set.py`                         | Active; evidence pending                             |
 | DEC-13 | State-controlled material is claim-only                                 | Prevent perspective becoming fact                   | Registry policy and schema                        | Active; six sources claim-only                       |
-| DEC-14 | Licence risk needs recorded approval                                   | Automated access stays fail-closed                  | `license_reference`, T0 gate                      | All 28 recorded; grants unverified                   |
+| DEC-14 | Licence risk needs recorded approval                                   | Automated access stays fail-closed                  | `license_reference`, T0 gate                      | All 26 active sources recorded; grants unverified      |
 | DEC-15 | One consolidated idempotent SQL schema instead of Alembic              | Reviewable SQL, no chain to drift                   | `bootstrap.py`, `migrations/schema.sql`           | Active; backup/restore is rollback                   |
 | DEC-16 | uv, ruff, strict mypy and 85% branch coverage                          | Consistent engineering baseline                     | `Makefile`, `scripts/ci/check.ps1`, CI            | Active                                               |
 | DEC-17 | Obsolescence needs evidence, review and a 24-hour SLA                  | Avoid hiding quotes on weak judgement               | `risk_controls/obsolescence.py`, `pipeline.py`    | Daily proposals wired; evidence pending              |
@@ -33,7 +33,7 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-22 | Versioned topic rules and deterministic dedupe                         | Explainable selection                               | `src/media_quotes/governance/relevance.py`, `src/media_quotes/processing/curation.py`                     | Active; rule 1.3.1 passes all v3 topic labels                |
 | DEC-23 | Dashboard is read-only and password-gated                              | Reduce exposure of internal quotes                  | `dashboard.py`                                    | Active                                               |
 | DEC-24 | Probe registered URLs; approval is not health                          | Avoid false failures from homepages                 | `scripts/diagnostics/test_scraper.py`             | Active; 11 live-verified on 2026-11-24               |
-| DEC-25 | Enable validated tiers for validation, claim-only where required        | Owner asked for all-source validation               | Source configs, validation rules                  | Superseded; 12 Tier 1–3 enabled; AP/Anadolu/Yonhap Tier 5; 3 Tier 4 disabled |
+| DEC-25 | Enable validated tiers for validation, claim-only where required        | Owner asked for all-source validation               | Source configs, validation rules                  | Superseded; 12 Tier 1–3 enabled; Anadolu archived, Yonhap deleted, AP Tier 5; 3 Tier 4 disabled |
 | DEC-26 | Proof runner uses fixtures or supplied samples when a live route fails | Maximise proof coverage without keys                | `scripts/diagnostics/source_proof.py`             | Active; proof reports label evidence                 |
 | DEC-27 | Pipelines stamp provenance and never use fixtures as live fallback     | Fixtures must not be mistaken for live evidence     | `enums.py`, schema, `src/media_quotes/processing/export.py`                   | Active                                               |
 | DEC-28 | Registered official archives are the history source                    | Reconstruct from enumerable feeds, not guessed URLs | `src/media_quotes/ingestion/archive.py`, `src/media_quotes/ingestion/backfill.py`                       | Implemented; 57-day local backfill completed 2026-11-27 |
@@ -46,14 +46,17 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-35 | Gate Dagster automation behind environment flags                        | Keep live schedules opt-in in every deployment      | `config.py`, `orchestration.py`                    | Active; defaults false, local env/persisted state can override |
 | DEC-36 | Use an opt-in headful Playwright browser for the Reuters route           | Let the site's own JavaScript clear its challenge without injecting scripts or bypassing T0 | `src/media_quotes/ingestion/browser.py`, `src/media_quotes/ingestion/backfill.py` | Active; opt-in, 401 gap remains until a run proves it |
 | DEC-37 | Run archive backfills as operator-launched Dagster batches of 5 days      | Bound articles read at once and make a long range resumable and auditable | `orchestration.py`, `var/dagster/dagster.yaml` | Active; no schedule; 57-day local run completed; CLI materialize remains in-process |
-| DEC-38 | Make Dagster the only live-collection control plane                      | One owner for run status, concurrency, cancellation and audit | `orchestration.py`, `cli/app.py`, `docs/06-whats-left.md` | Proposed; not implemented |
-| DEC-39 | Replay cached blobs with an evaluation-only enabled adapter row         | Measure disabled-source labels without granting collection rights | `cli/eval.py` | Active; production registry and T0 gates unchanged |
+| DEC-38 | Prefer Dagster for live collection without blocking CLI paths             | One owner for run status, concurrency, cancellation and audit | `orchestration.py`, `cli/app.py`, `docs/06-whats-left.md` | Active as soft guidance; strict CLI guard not approved |
+| DEC-39 | Replay cached blobs with evaluation-only source metadata                 | Measure disabled or retired labels without granting collection rights | `cli/eval.py`, `data/retired_sources/` | Active; production registry and T0 gates unchanged |
+| DEC-40 | Retire Anadolu and delete Yonhap from active collection                  | Operator decision after zero-quote canaries            | `data/sources/`, `data/retired_sources/` | Active; approved Anadolu labels remain evaluable |
+| DEC-41 | Approve translation for four non-English routes                         | Preserve original text and store English separately   | `data/sources/lemonde.json`, `ukrainskapravda.json`, `suspilne.json`, `ria.json` | Active; `TRANSLATION_MODE=off` unchanged |
 
 DEC-26 applies only to the proof report. DEC-27 governs the collection pipeline: a live run never
 falls back to fixtures. DEC-36 is a retrieval route only; it grants no rights and skips no verification.
 DEC-37 delegates each batch to the same `run_historical_backfill` service; it adds no retrieval or
-verification path. DEC-38 is the agreed direction but is not implemented in this checkout: live CLI
-paths and in-process materialization still exist, and manual fetch/probe assets are still missing.
+verification path. DEC-38 is the agreed direction, implemented as non-blocking guidance rather than a strict guard:
+live CLI paths and in-process materialization still exist, and manual fetch/probe assets are
+available in Dagster.
 
 ## Referenced checks
 

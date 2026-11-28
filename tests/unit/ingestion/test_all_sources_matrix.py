@@ -1,4 +1,4 @@
-"""Offline source x section matrix diagnostics for all 28 registered sources.
+"""Offline source x section matrix diagnostics for all 26 registered sources.
 
 Every test here is hermetic: ``fetch_bytes`` is replaced with a guard that refuses any
 real request. The only permitted call is the deliberate unapproved probe against
@@ -226,16 +226,16 @@ def test_source_type_and_claim_only_survive_in_reports(source_id: str) -> None:
 
 def test_all_sources_summary_has_required_matrix_fields() -> None:
     summary = scraper.validate_all_sources(context=CONTEXT)
-    assert summary["total_sources"] == len(SOURCE_IDS) == 28
-    assert summary["approved_routes"] + summary["blocked_routes"] == 28
+    assert summary["total_sources"] == len(SOURCE_IDS) == 26
+    assert summary["approved_routes"] + summary["blocked_routes"] == len(SOURCE_IDS)
     assert summary["approved_routes"] == sum(row.usable for row in ROWS.values())
     assert summary["sources_with_fixtures"] == sum(
         bool(scraper.fixture_html_files(source_id)) for source_id in SOURCE_IDS
     )
     assert set(summary["category_coverage"]["sections"]) == set(SECTION_IDS)
-    assert summary["category_coverage"]["total_cells"] == 28 * len(SECTION_IDS)
+    assert summary["category_coverage"]["total_cells"] == len(SOURCE_IDS) * len(SECTION_IDS)
     assert isinstance(summary["failures"], list)
-    assert len(summary["sources"]) == 28
+    assert len(summary["sources"]) == len(SOURCE_IDS)
 
 
 def test_cli_default_audit_stays_offline_and_live_routes_is_opt_in(

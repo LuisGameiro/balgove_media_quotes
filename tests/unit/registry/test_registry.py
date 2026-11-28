@@ -24,31 +24,24 @@ ENABLED_SOURCE_IDS = {
 
 def test_load_registry():
     rows = load_sources_csv(SOURCES_CSV)
-    assert len(rows) == 28
+    assert len(rows) == 26
     by_id = {row.source_id: row for row in rows}
+    assert "anadolu" not in by_id
+    assert "yonhap" not in by_id
     assert by_id["reuters"].rights_status == "license_held"
     assert by_id["reuters"].license_reference
     assert by_id["reuters"].discovery_method == "sitemap"
     assert by_id["bbc"].discovery_method == "rss"
     assert by_id["kyodo"].paywalled is None
-    assert by_id["anadolu"].claim_only is True
+    assert by_id["tass"].claim_only is True
     assert by_id["nyt_api"].paywalled is None
     assert by_id["ap"].tier == 5
     assert by_id["ap"].enabled is False
     assert by_id["ap"].rights_status == "pending_counsel_review"
     assert by_id["ap"].tier_block is True
     assert by_id["ap"].availability_status == "blocked"
-    assert by_id["anadolu"].tier == 5
-    assert by_id["yonhap"].tier == 5
     assert by_id["thehindu"].availability_status == "partial_body"
     assert by_id["indianexpress"].availability_status == "partial_body"
-    assert by_id["anadolu"].availability_status == "blocked"
-    assert by_id["anadolu"].enabled is False
-    assert by_id["anadolu"].rights_status == "license_held"
-    assert by_id["yonhap"].enabled is False
-    assert by_id["yonhap"].tier_block is True
-    assert by_id["yonhap"].availability_status == "blocked"
-    assert by_id["yonhap"].rights_status == "license_held"
     assert {row.source_id for row in rows if row.enabled} == ENABLED_SOURCE_IDS
     assert all(row.claim_only for row in rows if row.source_type == "state-controlled")
     assert all(row.archive_start_date == date(2026, 10, 1) for row in rows)

@@ -127,8 +127,9 @@ An explicit `DATABASE_URL` still overrides the derived one. Set `POSTGRES_PASSWO
 keep the credentials they were created with. Persistence rejects the unconfigured default
 `news:news` local URL; supply a password or explicit `DATABASE_URL`. `REPORT_DATE` defaults to today, `BACKFILL_START` is
 2026-10-01, and the report window is 14 days. Translation also needs route-level
-`translation_rights_confirmed=true`; Reuters and BBC do not have that approval. Never commit a real
-key.
+`translation_rights_confirmed=true`. Le Monde, Ukrainska Pravda, Suspilne and RIA have that approval;
+Reuters, BBC and the remaining routes do not. `TRANSLATION_MODE=off` remains the default. Never
+commit a real key.
 
 ## Scripts
 

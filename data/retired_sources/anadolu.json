@@ -17,7 +17,7 @@
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
   "enabled": false,
-  "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. State-owned; claim-only. Rights approved, but collection is blocked after archive canary article fetches failed with multiple Transfer-Encoding headers.",
+  "notes": "Retired from active collection on 2026-11-28 by operator decision after the zero-quote canary. This archived config exists only to evaluate the approved live-feed-v3 Anadolu article and its two human-approved labels; it grants no collection rights and is excluded from the active registry and routes. State-owned; claim-only.",
   "routes": [
     {
       "route_id": "route-anadolu-ukraine-default",

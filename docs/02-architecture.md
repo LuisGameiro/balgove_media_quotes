@@ -89,7 +89,8 @@ load in `orchestration.py`.
 
 The current checkout exposes live collection through both the CLI and Dagster:
 
-- `mq run --live`, `mq fetch --live` and live CLI backfills execute in the calling process.
+- `mq run --live`, `mq fetch --live` and live CLI backfills execute in the calling process and print
+  a non-blocking recommendation to use Dagster.
 - `dagster dev` starts the webserver **and** daemon. Runs launched from the UI are submitted to the
   daemon and can be inspected or terminated in **Runs**.
 - `dagster asset materialize` is an in-process execution path. It does not become daemon-managed
@@ -134,12 +135,13 @@ to one registered source. `mq audit`, `mq digest`,
 
 - A complete 57-day local backfill exists, but no production deployment has proved ongoing
   completeness, rights sign-off or operational readiness.
-- Live collection is not yet Dagster-only: direct CLI paths and in-process materialization remain.
-- Twelve of 28 sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
+- Live collection is not yet Dagster-only: direct CLI paths and in-process materialization remain,
+  with soft guidance rather than a strict guard.
+- Twelve of 26 active sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
   Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
-  Anadolu and Yonhap are rights-approved but operationally blocked; AP is Tier 5 pending counsel
-  review, and Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is not
-  runtime health.
+  Anadolu is archived only for approved gold-set evaluation, Yonhap is deleted, AP is Tier 5 pending
+  counsel review, and Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is
+  not runtime health.
   Reuters returned
   HTTP 401 on 2026-11-24; several other routes are stale or partial. The dated-sitemap walk and
   opt-in headful Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).

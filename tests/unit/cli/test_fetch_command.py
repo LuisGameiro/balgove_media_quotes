@@ -155,7 +155,11 @@ def test_fetch_live_passes_configured_hosts_as_extra_hosts(
     assert seen["extra_hosts"] == frozenset({"cdn.guardian.test", "redirect.guardian.test"})
 
 
-def test_translation_warning_only_when_translate_is_on(tmp_path: Path) -> None:
+def test_translation_warning_only_when_no_route_is_approved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.cli import common
+
     assert _translation_readiness_warning(_settings(tmp_path)) is None
     configured = _settings(
         tmp_path,
@@ -164,7 +168,14 @@ def test_translation_warning_only_when_translate_is_on(tmp_path: Path) -> None:
         llm_model_snapshot="openai/gpt-4o-mini-2024-07-18",
         openrouter_api_key=SecretStr("test-key"),
     )
-    warning = _translation_readiness_warning(configured)
+    # The 2026-11-28 rollout approved four translation routes, so translation is ready.
+    assert _translation_readiness_warning(configured) is None
+
+    monkeypatch.setattr(common, "_load_source_configs", lambda _settings: {})
+    no_approved_routes = configured.model_copy(
+        update={"source_topics_csv": tmp_path / "missing-routes.csv"}
+    )
+    warning = _translation_readiness_warning(no_approved_routes)
     assert warning is not None
     assert "translation_rights_confirmed" in warning
 

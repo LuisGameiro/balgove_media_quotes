@@ -147,6 +147,7 @@ The final labels are in `data/gold_set/live-feed-v3.json`. This packet records t
 - The North Korea article was excluded as non-relevant.
 - Approved `live-feed-v3.json` was published and is now the Dagster default.
 - The DW quote “I bring with me the solidarity of the Hungarian people. We stand with Ukraine against the Russian aggressor.” was approved with speaker Peter Magyar and section `war_intensity`.
+- Anadolu was retired from active collection on 2026-11-28. Its approved article and two labels remain unchanged; `data/retired_sources/anadolu.json` is evaluation-only.
 
 Final measured results are produced by `mq eval --gold-set live-feed-v3 --full`. All acceptance
 checks pass, including `article_recall=0.92`. The Le Monde and Suspilne articles remain relevant

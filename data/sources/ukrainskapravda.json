@@ -29,8 +29,8 @@
       "fallback_route_id": "",
       "approved": true,
       "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
-      "translation_rights_confirmed": false,
-      "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Ukrainian-language source; translation rights unconfirmed."
+      "translation_rights_confirmed": true,
+      "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Ukrainian-language source; translation rights approved on 2026-11-28. Original Ukrainian text stays verbatim and English is stored separately; TRANSLATION_MODE remains a runtime choice."
     }
   ],
   "extractor_hints": {

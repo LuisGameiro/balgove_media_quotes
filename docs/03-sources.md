@@ -10,16 +10,15 @@ what live access actually does. Approval and runtime health are separate facts.
 and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
 `max_articles_per_day` are JSON-only settings for brute routes and are not mirrored to CSV.
 
-The registry has **28 sources**. Twenty-seven record `rights_status=license_held`; AP is
+The active registry has **26 sources**. Twenty-five record `rights_status=license_held`; AP is
 `pending_counsel_review`. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
 Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
-Anadolu and Yonhap are rights-approved but Tier 5 after failed canaries; AP is Tier 5 with its
-route disabled, and Tier 4 (3 sources) remains disabled. The grant scope is operator-attested; this
-checkout cannot verify the legal grants. Reuters and BBC still mark translation rights as
-unconfirmed. Of 30 route rows, 29 are approved; AP's route is disabled pending review. Approval is
-separate from runtime health.
-Counts and route health are a snapshot as of 2026-11-24; re-run the proof runner before relying on
-them.
+Anadolu is retired from active collection and archived only for approved gold-set evaluation;
+Yonhap is deleted. AP is Tier 5 with its route disabled, and Tier 4 (3 sources) remains disabled.
+The grant scope is operator-attested; this checkout cannot verify the legal grants. Reuters and BBC
+still mark translation rights as unconfirmed. Of 28 route rows, 27 are approved; AP's route is
+disabled pending review. Approval is separate from runtime health.
+Counts are current as of 2026-11-28; route-health observations remain point-in-time evidence.
 
 Operator first-hand sign-off was recorded on 2026-11-28 for the 12 enabled sources: Reuters, BBC,
 Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS,
@@ -35,7 +34,7 @@ Tiers are **category labels**, not priority or cadence. The mapping is:
 | 2 | 2 | English sitemap/other: Al Jazeera, Interfax-Ukraine |
 | 3 | 8 | English RSS-only outlets |
 | 4 | 3 | Non-English (French/Ukrainian) |
-| 5 | 13 | Non-usable: blocked, paywalled/partial, discovery-only or no-quotes |
+| 5 | 11 | Non-usable: blocked, paywalled/partial, discovery-only or no-quotes |
 
 `cadence_hours` is independent metadata: tier 1 declares 6 hours, all other tiers 24. It is not a
 scheduler setting. Tier 5 groups every `availability_status` that cannot supply verified full text;
@@ -73,7 +72,7 @@ baseline is a scoped partial run, not a full run.
 | --- | --- | --- | --- |
 | BBC | Official RSS feed, priority 90 | Archive sitemap index, priority 100, backfill-only | en; translation rights unconfirmed |
 | Reuters | No route — public sitemap 401, disclosed gap | Dated HTML sitemap walk with `--browser` | en; translation rights unconfirmed |
-| Other 26 sources | Ten are enabled alongside BBC/Reuters; 16 are disabled pending translation rights, runtime fixes or operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
+| Other 24 sources | Ten are enabled alongside BBC/Reuters; 14 are disabled pending runtime fixes or operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
 
 ### Daily collection: RSS first
 
@@ -102,13 +101,12 @@ that gap is disclosed rather than hidden.
 
 ### Other sources and languages
 
-Most Tier 2 and 3 sources are **enabled**. AP, Anadolu and Yonhap are Tier 5; AP awaits counsel
-review, Anadolu's duplicate `Transfer-Encoding` fetch failure is fixed in the identity-encoding
-fetch policy but still needs a fresh canary, and Yonhap produced no canary quotes. Tier 4 remains
-disabled by operator choice. Several enabled sources have live-verified routes (Guardian, DW,
-Al Jazeera, Interfax-Ukraine and Global Times); Xinhua still has a known access gap. To enable
-another source after rights review: set `enabled: true` and an approved route in
-`data/sources/<id>.json`, run `mq sources --action sync-csv` and `mq doctor`, probe with
+Most Tier 2 and 3 sources are **enabled**. AP remains Tier 5 and awaits counsel review. Anadolu is
+retired from active collection; Yonhap is deleted. Tier 4 remains disabled by operator choice.
+Several enabled sources have live-verified routes (Guardian, DW, Al Jazeera, Interfax-Ukraine and
+Global Times); Xinhua still has a known access gap. To enable another source after rights review:
+set `enabled: true` and an approved route in `data/sources/<id>.json`, run
+`mq sources --action sync-csv` and `mq doctor`, probe with
 `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill before
 widening the range. Approval and runtime health are separate facts; a probe grants no rights.
 
@@ -117,9 +115,10 @@ language policy. `TRANSLATION_MODE` is `off`, `detect_only` or `translate`; `tra
 pinned `LLM_PROVIDER`/`LLM_MODEL_SNAPSHOT`. The original quote text is preserved verbatim and any
 English rendering is stored in a separate field. Models may suggest translations but never choose
 quotes, verify them or bypass the source gate. Translation is a separate right: Reuters and BBC do
-not confirm it, and non-English sources need that sign-off before English output is published.
-Tier 2 and 3 are all English; the non-English registered sources (`lemonde` fr, `ukrainskapravda` uk,
-`suspilne` uk, `ria` ru) already sit in Tier 4–5 and stay disabled.
+not confirm it. The operator approved translation rights on 2026-11-28 for `lemonde` fr,
+`ukrainskapravda` uk, `suspilne` uk and `ria` ru; those routes now set
+`translation_rights_confirmed=true`. Tier 2 and 3 are all English. The four non-English routes stay
+disabled by operator choice, and `TRANSLATION_MODE=off` remains the runtime default.
 
 ## T0 rights gate
 
@@ -142,6 +141,7 @@ The proof runner tested official public feeds and up to five articles per source
 found 11 live-verified sources, 10 live-partial sources and seven fixture fallbacks; 19 sources
 yielded quotes from live or fixture content. Live-verified sources were BBC, Guardian, DW, Al
 Jazeera, Kyiv Independent, Suspilne, Interfax-Ukraine, Anadolu, The Hindu, Yonhap and Global Times.
+Anadolu and Yonhap are historical entries in that proof report; they are no longer active sources.
 A mandatory-source canary collected two BBC `live_feed` quotes while Reuters returned HTTP 401.
 This is point-in-time evidence, not proof of completeness.
 
@@ -160,11 +160,11 @@ policy is described in [Other sources and languages](#other-sources-and-language
 
 ## Claim-only material
 
-Six state-controlled outlets are claim-only perspective sources: Anadolu, RT, TASS, RIA Novosti,
-Xinhua and Global Times. Their `claim_only` flag is independent of the new tier categories — Anadolu
-and TASS/Xinhua/Global Times are tier 3, RIA is tier 5. Their material may be shown only as attributed
-perspective, never as an established fact. Source type, country, language and claim-only flags travel
-with every quote.
+Five active state-controlled outlets are claim-only perspective sources: RT, TASS, RIA Novosti,
+Xinhua and Global Times. Their `claim_only` flag is independent of the tier categories —
+TASS/Xinhua/Global Times are tier 3, while RT and RIA are tier 5. Their material may be shown only as
+attributed perspective, never as an established fact. Source type, country, language and claim-only
+flags travel with every quote.
 
 ## Admission and onboarding
 
