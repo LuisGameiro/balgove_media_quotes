@@ -8,9 +8,13 @@ pyproject.toml             metadata, dependencies and tool configuration
 uv.lock                    locked dependency resolution
 requirements.txt           generated deployment artifact for Streamlit Cloud
 Makefile                   one-command quality gate (`make check`)
-docker-compose.yml         local Postgres, OTLP collector and optional Neo4j graph profile
-otelcol-config.yaml        collector configuration
-.env.example               operator-facing settings with safe defaults; derived dirs come from OUTPUT_DIR
+docker-compose.yml         local Postgres, OTLP collector, one dagster-daemon and optional Neo4j graph profile
+Dockerfile                 image for the Compose dagster-daemon (no webserver or run worker)
+docker/postgres-init/      first-boot creation of the separate Dagster instance database
+.dockerignore              build-context exclusions for the Dockerfile
+otelcol-config.yaml        collector configuration; forwards traces to the managed OTLP exporter
+.env.example               operator-facing Settings keys with safe defaults; derived dirs come from OUTPUT_DIR
+.env.otel.example          collector-side OTELCOL_* variables; not Settings keys (see 05d)
 my_article.html            optional local sample page for test_scraper.py html --html-file
 data/                      registry, source configs, topic packs, fixtures and gold sets
 docs/                      this document set and the immutable original brief
@@ -27,7 +31,8 @@ var/output/                generated output root
 scripts/ci/           check.ps1 (full gate), validate_data.py, check_env_sync.py,
                       check_requirements.py and docs_qa.py
 scripts/ops/          run_all.ps1 (thin demo wrapper), manual_validate.ps1, run_dagster.ps1,
-                      run_dashboard.ps1, enable_automation.ps1, blob_prune_scheduled.ps1
+                      run_dashboard.ps1, enable_automation.ps1, blob_prune_scheduled.ps1,
+                      backup_restore_rehearsal.ps1 (real scratch pg_dump/pg_restore rehearsal)
 scripts/data/         gold-fixture and topic-matrix generators
 scripts/migrations/   repair_speakers.py, retag_provenance.py and retier_exports.py
 scripts/diagnostics/  source_proof.py, test_scraper.py, brute_discover.py and bbc_coverage.py
@@ -46,7 +51,7 @@ src/media_quotes/
 ├── adapters/               feed sitemap/RSS parsers, HTML/PDF extraction and blob cache
 ├── ai/                     LLM boundary, cache, metering, judge, translation, language and quote audit
 ├── cli/                    argument parsing and command handlers
-├── db/                     engine, table definitions and repository writes
+├── db/                     engine, advisory locks (locking.py), table definitions and repository writes
 ├── governance/             evaluation, gold sets, relevance, rights, restore and blob pruning
 ├── graph/                  optional Neo4j projection and GraphRAG protocol
 ├── ingestion/              neutral collection service, fetch policy, live collection, archive,

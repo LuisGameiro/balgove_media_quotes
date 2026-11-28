@@ -34,6 +34,7 @@ through hidden aliases.
 | `maintenance purge-fixtures` | `--execute`, `--dry-run` | Plan or execute irreversible fixture-row deletion |
 | `maintenance retention` | none | Print observed-month retention and lock-readiness plan |
 | `maintenance restore-drill` | `--date`, `--topic`, `--provenance`, `--reference` | Compare two derived exports |
+| `maintenance reverify` | `--execute` | Re-verify local exports against stored evidence; dry-run by default, quarantine failures |
 | `batch` | `--requests`, `--max-cost`, `--execute`, `--status`, `--apply` | OpenRouter batch plan, submit, status and apply |
 | `graph init` | none | Apply Neo4j constraints and indexes |
 | `graph status` | none | Check Neo4j connectivity and counts |
@@ -98,6 +99,7 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 | `POSTGRES_STATEMENT_TIMEOUT_MS` | `30000` | Runtime statement timeout; bootstrap DDL disables it |
 | `POSTGRES_POOL_SIZE`, `POSTGRES_POOL_MAX_OVERFLOW` | `5`, `10` | SQLAlchemy pool bounds for Postgres |
 | `PERSIST_TO_POSTGRES` | `false` | Enable database writes |
+| `MULTI_HOST` | `false` | Serialize artifact writes with a Postgres advisory lock; requires `PERSIST_TO_POSTGRES=true` and a shared blob volume |
 | `DAGSTER_DATABASE_URL` | empty | Separate Postgres database for Dagster instance storage; keep the credential in `.env` |
 | `OTEL_ENABLED` | `false` | Emit traces to the Compose OTLP collector |
 | `SYNC_TO_NEO4J` | `false` | Enable the derived graph projection (needs `docker compose --profile graph up -d`) |
@@ -113,10 +115,12 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 | `LLM_PROVIDER` | `local` | `local` or `openrouter` |
 | `LLM_MODEL_SNAPSHOT` | empty | Pinned model; required for OpenRouter |
 | `OPENROUTER_API_KEY` | empty | Required for live inference and batch work |
+| `OPENROUTER_MAX_COMPLETION_TOKENS` | `4000` | Completion budget; reasoning models need room to emit final JSON |
 | `TRANSLATION_MODE` | `off` | `off`, `detect_only`, `translate` |
 | `AI_JUDGE_MODE` | `off` | `off`, `shadow`, `advisory`, `decision` |
 | `DASHBOARD_PASSWORD` | empty | Required to view the dashboard |
-| `EXTRACTION_FALLBACK` | `off` | `off`, `static`, `rendered` (`rendered` needs `uv sync --group render`) |
+| `DASHBOARD_TOKEN_SECRET` | empty | Required separate signing key for 7-day dashboard remember-me cookies |
+| `EXTRACTION_FALLBACK` | `off` | `off`, `static`, `rendered` (needs the `render` group and Playwright's bundled Chromium; see [05b — Collection](05b-collection.md#backfill)) |
 | `FETCH_*` | see `.env.example` | Timeout, rate, byte and connection limits |
 | `LIVE_ARTICLE_LIMIT` | `5` | Maximum articles fetched per source in a live run |
 | `ENABLE_TIER1_SCHEDULES` | `false` | Set default status to running for the daily and six-hour Tier-1 Dagster schedules |

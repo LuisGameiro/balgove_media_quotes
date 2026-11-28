@@ -15,13 +15,13 @@ command below for current measured results.
 
 Blob evaluation replays rights-cleared cached articles with evaluation-only source metadata. This
 lets disabled or retired sources count against their approved labels without changing the active
-registry, enabling live collection or granting translation rights. Topic rule 1.3.1 still passes all
-v3 topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain. The
-approved historical run measured `article_recall=0.92`. A fresh offline lane rerun on 2026-11-28
-remains red: `article_recall=0.60`, quote/span/metadata accuracy `0.4894`, and speaker accuracy
-`0.7872`, with judge calibration disabled. See RV-20 in
-[09 — Review required](09-review-required.md). Two relevant articles still have no approved quote
-labels, which is optional coverage expansion rather than the cause of the current failure.
+registry, enabling live collection or granting translation rights. Topic rule 1.3.1 passes all v3
+topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain. RV-20's
+extraction regression is closed: the offline lane rerun measures `article_recall=0.92`,
+quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy
+`0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete
+precision `1.0`; the offline gate disables the judge and does not reproduce those two checks. Two
+relevant articles still have no approved quote labels, which is optional coverage expansion.
 
 ```bash
 uv run python -m media_quotes eval --gold-set live-feed-v3 --full
@@ -74,6 +74,15 @@ There is no downgrade migration: apply `migrations/schema.sql` with `mq bootstra
 database, then run the drill. Add `--allow-legacy-retag` only when the restored database still has
 `live_bing` rows that must be converted.
 
+`restore-drill` only compares two derived exports — it does **not** restore a database. For a genuine
+backup/restore rehearsal, use `scripts/ops/backup_restore_rehearsal.ps1`: it pg_dumps the production
+`DATABASE_URL` and pg_restores into an **empty, distinct** scratch database, then runs `bootstrap`,
+`doctor`, `maintenance reverify --execute` and `restore-drill` against isolated scratch artifacts and
+URLs. It refuses a scratch database that shares the production host/port/database name or is
+non-empty, requires `pg_dump`/`pg_restore`/`psql` on PATH, and keeps legacy `live_bing` retagging
+opt-in via `-AllowLegacyRetag`. The tooling is ready but has **not** been rehearsed against a real
+environment.
+
 ## Blob prune
 
 `maintenance prune` removes old blobs only when a tombstone file is supplied. `--tombstones PATH` is
@@ -84,7 +93,15 @@ uv run python -m media_quotes maintenance prune --tombstones var/tombstones.json
 uv run python -m media_quotes maintenance prune --tombstones var/tombstones.json --execute
 ```
 
-Scheduled runs use `scripts/ops/blob_prune_scheduled.ps1`; scheduler registration is still pending.
+`--execute` also refuses an empty manifest, a missing Postgres reference verification, or a nonzero
+maintenance exit.
+
+Two Dagster schedules exist but are **STOPPED by default** and are not started by
+`enable_automation.ps1`: `daily_blob_prune_plan_schedule` at 04:30 UTC (plan only) and
+`weekly_blob_prune_execute_schedule` at Monday 05:00 UTC (deletion). Both read
+`<OUTPUT_DIR>/tombstones.json` (`<OUTPUT_DIR>` defaults to `var/output`). An operator must review the
+manifest and start them explicitly in the UI or CLI before any scheduled deletion; the standalone
+`scripts/ops/blob_prune_scheduled.ps1` helper remains available.
 
 ## Purge fixtures
 

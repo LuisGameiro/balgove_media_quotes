@@ -113,7 +113,7 @@ Local Compose starts Postgres 16, an OTLP collector and, with the `graph` profil
 ### Local Postgres
 
 ```powershell
-docker compose up -d --wait
+docker compose up -d --wait postgres
 uv run python -m media_quotes bootstrap
 uv run python -m media_quotes run --date 2026-11-23 --live
 ```
@@ -163,12 +163,16 @@ Idempotent upserts protect business rows; decision-cache writes survive later pi
 | Inspect retention readiness | `mq maintenance retention` |
 | Compare a restored export | `mq maintenance restore-drill --provenance live_feed` |
 | Repair rejected speakers | `python scripts/migrations/repair_speakers.py [--execute]` |
+| Re-verify exported quotes against stored evidence | `mq maintenance reverify` (dry-run); recovers speakers from stored text, then `--execute` backs up, repairs, quarantines and regenerates derived artifacts |
+| Rehearse a real backup/restore into scratch | `powershell -File .\scripts\ops\backup_restore_rehearsal.ps1 -ScratchDatabaseUrl URL -DrillDate DATE` (local scratch rehearsal passed 2026-11-28) |
 | Audit stored data and optionally apply validated speakers | `mq audit data --date DATE [--execute --apply] --max-cost N` |
 | Ad-hoc queries | `psql` with the connection string, or the Neon SQL editor |
 
 The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `pipeline_runs` and an estimate for `audit_events`. It is not a SQL console. `restore-drill` compares exports; it does not restore a database.
 
-Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and expect the local filesystem locks not to coordinate multiple hosts. Cost ceilings are estimates, not provider spend caps.
+`scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill` against the untouched snapshot, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL sharing the production host/port/database or reusing its database name, refuse a non-empty scratch database, require `pg_dump`/`pg_restore`/`psql` on PATH, and redact URLs from logs. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. The 2026-11-28 local Postgres 16 rehearsal passed: 7 records repaired and 1 expected quarantine; evidence is in `var/output/audit/production-readiness-2026-11-28.json`.
+
+Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and set `MULTI_HOST=true` (with `PERSIST_TO_POSTGRES=true` and a shared blob volume) so Postgres advisory locks serialize artifact writes; local filesystem locks and manifests do not coordinate multiple hosts. Cost ceilings are estimates, not provider spend caps.
 
 ## Streamlit dashboard
 
@@ -178,7 +182,7 @@ Start it locally with a password in `.env`:
 uv run streamlit run src/media_quotes/dashboard.py --server.address 127.0.0.1
 ```
 
-`DASHBOARD_PASSWORD` is required; the app also accepts `st.secrets`. The app binds to `127.0.0.1` by default, has XSRF protection, and locks a session for 15 minutes after five failed attempts. A “remember me” cookie is valid for 30 days. The shipped `.streamlit/config.toml` sets `showErrorDetails = false` only for uncaught Streamlit tracebacks, and only when Streamlit loads that config directory (normally when launched from the repo root). The dashboard still renders its own operational diagnostics to an authenticated viewer, including Postgres query errors and Neo4j status details, so this setting is not a general error-redaction control.
+`DASHBOARD_PASSWORD` is required; the app also accepts `st.secrets`. Remember-me tokens are signed with a separate `DASHBOARD_TOKEN_SECRET` (env or `st.secrets`), never with the password; the dashboard refuses to render if either value is missing. The app binds to `127.0.0.1` by default, has XSRF protection, and locks a session for 15 minutes after five failed attempts. The stateless “remember me” cookie is valid for 7 days. Deploying without the token secret invalidates all existing cookies, and changing `DASHBOARD_PASSWORD` still invalidates them because each token is bound to the current password. The shipped `.streamlit/config.toml` sets `showErrorDetails = false` only for uncaught Streamlit tracebacks, and only when Streamlit loads that config directory (normally when launched from the repo root). The dashboard still renders its own operational diagnostics to an authenticated viewer, including Postgres query errors and Neo4j status details, so this setting is not a general error-redaction control.
 
 The dashboard has eight tabs:
 
@@ -212,6 +216,10 @@ The current checkout has two live launch models. UI materialization is daemon-ma
 | `daily_quotes_digest_job` | Daily digest job |
 | `archive_backfill_job` | Batched archive job, tagged to run one at a time |
 | `governance_audit_job` | Gold-set and retention assets |
+| `scheduled_blob_prune` | Tombstone-gated blob prune; plan-only unless `execute: true` |
+| `scheduled_blob_prune_job` | Blob-prune job used by both prune schedules |
+| `daily_blob_prune_plan_schedule` | Daily 04:30 UTC plan; code default stopped |
+| `weekly_blob_prune_execute_schedule` | Monday 05:00 UTC deletion; code default stopped, needs a reviewed manifest |
 | `daily_digest_schedule` | Daily 07:00 UTC; code default stopped, check local/persisted state |
 | `tier1_six_hourly_schedule` | Every six hours; code default stopped, check local/persisted state |
 | `tier2_daily_schedule` | Daily 08:00 UTC; code default stopped, check local/persisted state |
@@ -255,16 +263,30 @@ Schedules and the sensor default to stopped in code and `.env.example`, but loca
 make definitions load as `RUNNING`, and Dagster persists running/stopped state. Check
 **Automation** before starting the daemon.
 
-`scripts/ops/enable_automation.ps1` reads process environment variables, not `.env`. Follow
-[Dagster automation](05d-operations.md#dagster-automation) for the canonical procedure.
+`scripts/ops/enable_automation.ps1` reads process environment variables, not `.env`, and does not
+start the two blob-prune schedules. `daily_blob_prune_plan_schedule` (04:30 UTC) and
+`weekly_blob_prune_execute_schedule` (Monday 05:00 UTC) must be started explicitly in the UI or CLI
+after an operator reviews the manifest. Both read `<OUTPUT_DIR>/tombstones.json`; execution refuses
+an empty manifest, a missing Postgres reference verification, or a nonzero maintenance exit. See
+[05c — Governance](05c-governance.md#blob-prune).
 
-For production, run a real Dagster daemon with a durable instance:
+For a deployed instance, `docker-compose.yml` runs a single `dagster-daemon` service built from the
+root `Dockerfile` — there is no webserver or run worker service. It requires `DAGSTER_DATABASE_URL`
+for Postgres-backed instance storage and mounts `./var/dagster:/var/dagster` plus
+`./var/output:/app/var/output`; it also sets `PERSIST_TO_POSTGRES=true` and `MULTI_HOST=true`. Run
+**one daemon per `DAGSTER_DATABASE_URL`** and never run a host `dagster dev` against the same
+instance database, or two schedulers will double-fire automation. Compose injects a
+`postgres:5432/dagster` URL for its own service network; host runs use `DAGSTER_DATABASE_URL` from
+`.env`, and external deployments must override the service environment explicitly. The local `dagster dev` process and
+SQLite instance remain development tools; a standalone `dagster-daemon run` needs your own durable
+instance and code location.
 
-```bash
-dagster-daemon run
-```
-
-The local `dagster dev` process and SQLite instance are development tools. Use Postgres-backed Dagster storage and a proper code location for deployment; see Dagster's deployment documentation for the full service layout.
+The app sends traces to the Compose `otel-collector`, which forwards them to a managed
+`otlphttp/managed` endpoint. Collector-side `OTELCOL_EXPORTER_OTLP_ENDPOINT` is the managed base URL
+with no `/v1/traces` suffix and `OTELCOL_EXPORTER_OTLP_TOKEN` supplies the bearer token. Both are documented in
+`.env.otel.example` and must be merged into the collector's environment (the repo `.env` loaded by
+Compose); they are not `Settings` keys, so they are absent from `.env.example`. Minimal spans cover
+the daily pipeline and historical backfill, but production endpoint deployment is still pending.
 
 ## Common runbooks
 
@@ -305,10 +327,11 @@ uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-c
 uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50 --source-id bbc --execute --live
 ```
 
-For Reuters, add `--browser`, install the locked render group and do not overlap two runs using the same browser profile:
+For Reuters, add `--browser`, install Playwright's bundled Chromium and do not overlap two runs using the same browser profile:
 
 ```bash
 uv sync --frozen --all-extras --group render
+uv run playwright install chromium
 uv run python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 --source-id reuters --max-cost 50 --execute --live --browser --retry-empty
 ```
 
@@ -358,19 +381,32 @@ uv run python -m media_quotes blob-prune --tombstones var/tombstones.json --exec
 uv run python -m media_quotes purge-fixtures
 ```
 
-Take a database backup before either destructive `--execute` command.
+Take a database backup before either destructive `--execute` command. `restore-drill` only compares
+exports; for a real backup/restore rehearsal, supply a distinct, **empty** scratch database and a
+canonical `live_feed` export for the drill date:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\ops\backup_restore_rehearsal.ps1 `
+  -ScratchDatabaseUrl 'postgresql+psycopg://news:news@127.0.0.1:5432/mq_scratch' -DrillDate 2026-11-23
+```
+
+Operator evidence records a successful real scratch restore rehearsal; the tooling remains ready for
+repeat runs. After a successful rehearsal, drop the scratch database and retain the scratch artifact
+directory for diagnosis.
 
 ## Current workspace evidence
 
-The read-only repository checks pass: `scripts/ci/check_env_sync.py` reports 69 template keys, `scripts/ci/validate_data.py` reports all data files valid, and `scripts/ci/docs_qa.py` passes all checks.
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,915 tests with 91.65% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+
+Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Managed OTLP credentials, public dashboard DNS/certificate and recurring restore cadence remain pending.
 
 The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-26. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 
-Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, false-quote rate is `0.0`, and `synthetic-v2` also measures topic recall and precision at `1.0`. These are synthetic checks, not proof of real-source completeness.
+Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, and false-quote rate is `0.0`. `synthetic-v2` measures topic recall at `0.859` and topic precision at `1.0`, both above the unchanged thresholds. These are synthetic checks, not proof of real-source completeness.
 
-Dagster defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. The approved historical run measured article recall at `0.92`, quote/span/metadata accuracy and category coverage at `1.0`, section accuracy at `0.9787`, speaker accuracy at `0.9149`, and judge kappa at `0.7962` with zero escalations using `nvidia/nemotron-3.5-lightning:free`. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. A fresh offline lane rerun on 2026-11-28 remains red: article recall `0.60`, quote/span/metadata accuracy `0.4894`, speaker accuracy `0.7872`, and judge calibration disabled; see RV-20 in [09 — Review required](09-review-required.md). Labels and thresholds are unchanged. Cached blobs from disabled or retired sources are replayed with evaluation-only source metadata; production collection rights remain unchanged.
+Dagster defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. RV-20's extraction regression is closed: the offline rerun measures article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. Labels and thresholds are unchanged. Cached blobs from disabled or retired sources are replayed with evaluation-only source metadata; production collection rights remain unchanged.
 
-A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The gold sets carry speaker labels and `mq eval` reports `speaker_accuracy=0.9149` for v3 and `0.9048` for v2; this remains informational rather than an acceptance threshold. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
+A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The approved historical v3 run measured `speaker_accuracy=0.9149`; the current offline extraction run measures `0.7872`. This remains informational rather than an acceptance threshold. Surface-name aliases such as `Peskov` → `Dmitry Peskov` now verify correctly, while bare cues and byline-as-speaker remain invalid. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
 
 The completed 57-day run is local point-in-time evidence. It does not establish production
 readiness, legal sign-off or real-source completeness. Live collection paths are not yet centralized

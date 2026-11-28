@@ -50,6 +50,19 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-39 | Replay cached blobs with evaluation-only source metadata                 | Measure disabled or retired labels without granting collection rights | `cli/eval.py`, `data/retired_sources/` | Active; production registry and T0 gates unchanged |
 | DEC-40 | Retire Anadolu and delete Yonhap from active collection                  | Operator decision after zero-quote canaries            | `data/sources/`, `data/retired_sources/` | Active; approved Anadolu labels remain evaluable |
 | DEC-41 | Approve translation for four non-English routes                         | Preserve original text and store English separately   | `data/sources/lemonde.json`, `ukrainskapravda.json`, `suspilne.json`, `ria.json` | Active; `TRANSLATION_MODE=off` unchanged |
+| DEC-42 | Require a separate dashboard token secret for remember-me cookies    | A leaked password must not forge a session             | `dashboard.py`, `config.py` | Active; 7-day stateless cookies, password change invalidates, old cookies rejected |
+| DEC-43 | Re-verify exports against stored evidence, never refetch            | Repair stale text without inventing quotes             | `src/media_quotes/processing/reverify.py`, `cli/maintenance.py` | Active; dry-run by default, recovers speakers from stored text, then preserves IDs/hashes, quarantines failures and regenerates artifacts |
+| DEC-44 | Rehearse backup/restore with a real scratch pg_dump/pg_restore       | An export comparison is not a restore test             | `scripts/ops/backup_restore_rehearsal.ps1` | Tooling ready; not executed against a real environment, rehearsal evidence pending |
+| DEC-45 | Forward collector traces to a managed OTLP endpoint                 | Local debug output is not production telemetry         | `otelcol-config.yaml`, `.env.otel.example` | Config ready; managed endpoint deployment pending; `.env.otel.example` values must be merged into the Compose collector environment |
+| DEC-46 | Run one Compose `dagster-daemon` with Postgres-backed instance storage | Avoid two schedulers on one instance database        | `docker-compose.yml`, `Dockerfile` | Implemented; no webserver/worker service; do not pair with host `dagster dev` on the same database |
+| DEC-47 | Serialize multi-host artifact writes with a Postgres advisory lock   | Local manifests cannot coordinate hosts; no-op offline | `src/media_quotes/db/locking.py`, `config.py` | Implemented; needs MULTI_HOST + PERSIST_TO_POSTGRES + shared blob volume; production enablement gated |
+| DEC-48 | Add blob-prune schedules that stay stopped until a manifest is reviewed | Deletion must never be a surprise default           | `orchestration.py` | Schedules exist (daily plan 04:30 UTC, weekly execute Monday 05:00 UTC); STOPPED, not started by enable_automation.ps1, manifest approval pending |
+| DEC-49 | Use Playwright's bundled Chromium for every browser-backed path      | A system Chrome channel is not reproducible or locked | `src/media_quotes/ingestion/browser.py`, `pyproject.toml` | Active; `uv sync --frozen --all-extras --group render` then `uv run playwright install chromium`; Reuters 401 gap remains until a live run proves the route |
+| DEC-50 | Preserve surface speaker names alongside normalized full names      | `Peskov said` must verify `Dmitry Peskov` without accepting bare cues | `adapters/html_extractor.py`, `models.py`, `processing/verification.py` | Active; full v3 evaluation passes; byline-as-speaker and bare cues remain invalid |
+| DEC-51 | Degrade checked daily live runs with zero relevant quotes            | No-news days are not collection failures; archive evidence stays fail-closed | `ingestion/collect.py`, `pipeline.py`, `processing/audit.py` | Active; feedless sources use `no_daily_feed`; missing coverage or all-mandatory errors still fail |
+| DEC-52 | Default OpenRouter completion budget to 4000 tokens                  | Reasoning models need room to emit final structured JSON | `config.py`, `.env.example` | Active; full v3 judge kappa 0.7108 with zero escalations |
+| DEC-53 | Allow quarantined quote verification status                         | Reverification must retain unproven quotes without deleting them | `migrations/schema.sql`, `db/repository.py` | Active; idempotent constraint upgrade; scratch restore/reverify passed |
+| DEC-54 | Compare restored snapshots before reverification                    | Repair/quarantine changes are expected and must not fail restore integrity | `scripts/ops/backup_restore_rehearsal.ps1` | Active; untouched restore-drill passes before expected quarantine |
 
 DEC-26 applies only to the proof report. DEC-27 governs the collection pipeline: a live run never
 falls back to fixtures. DEC-36 is a retrieval route only; it grants no rights and skips no verification.
@@ -57,6 +70,14 @@ DEC-37 delegates each batch to the same `run_historical_backfill` service; it ad
 verification path. DEC-38 is the agreed direction, implemented as non-blocking guidance rather than a strict guard:
 live CLI paths and in-process materialization still exist, and manual fetch/probe assets are
 available in Dagster.
+
+DEC-42 binds each remember-me token to the current password; changing either secret rejects old
+cookies. DEC-43 and DEC-44 are tooling-ready but evidence-pending: reverify regenerates derived
+artifacts from surviving records, and the scratch rehearsal has not touched a real environment.
+DEC-45, DEC-46 and DEC-47 are implemented configuration and locking that still need production
+deployment or enablement; DEC-48 leaves the deletion schedule stopped until an operator approves a
+tombstone manifest. DEC-49 removes the system-Chrome requirement but does not clear the Reuters 401
+gap.
 
 ## Referenced checks
 

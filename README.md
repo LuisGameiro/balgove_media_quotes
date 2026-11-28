@@ -39,7 +39,7 @@ Copy only the command, not a pasted `PS C:\...>` prompt: PowerShell reads `PS` a
 
 `mq preflight` prints a config analysis first, then probes Docker/Compose, enabled services and
 OpenRouter. It makes no paid calls unless you add `--llm-chat-probe`; use `--no-probe` for a
-config-only report. Set `DASHBOARD_PASSWORD` in `.env` before starting the dashboard. Exit code `2`
+config-only report. Set `DASHBOARD_PASSWORD` and a separate `DASHBOARD_TOKEN_SECRET` in `.env` (or `st.secrets`) before starting the dashboard; it refuses to render without either. Exit code `2`
 from `mq run` means disclosed coverage gaps, not a crash. By default everything is written under
 `var/output/`, and `OUTPUT_DIR` moves that root.
 
@@ -130,8 +130,10 @@ are submitted to the Dagster daemon; **Runs** is the control surface for logs an
 `var/backfill.yaml` is a gitignored local file and may differ from documentation examples. Keep
 `execute: false` for a network-free plan and set it to `true` only for an intentional run. The
 config needs `max_cost`, a `start`/`end` range and a `source_ids` list; `retry_empty: true` re-enters
-days recorded as empty and `browser: true` enables the Reuters headful session. See
-[05b — Collection](docs/05b-collection.md#dagster-batch-backfill) for the full YAML and caveats.
+days recorded as empty and `browser: true` enables the Reuters headful session in Playwright's
+bundled Chromium (no system Chrome channel). Set that up once with
+`uv sync --frozen --all-extras --group render` followed by `uv run playwright install chromium`.
+See [05b — Collection](docs/05b-collection.md#dagster-batch-backfill) for the full YAML and caveats.
 
 Without `--live`, `--execute` only replays local fixture/blob pages; registered archives need
 `--live`. `--max-cost` checks a flat local estimate; it does not cap provider spend.
@@ -168,8 +170,8 @@ They never choose quotes, verify them or bypass the source gate. See
   AP plus Tier 4–5 remain disabled. Daily discovery uses BBC's RSS feed; Reuters has no daily feed.
   Enabling a source does not guarantee its route works — Xinhua still has a known access gap.
 - A plain HTTP client still gets HTTP 401 from Reuters behind DataDome. The opt-in `--browser`
-  route runs a real headful Chrome session and collected real Reuters quotes in bounded backfills;
-  blocked pages remain disclosed gaps. BBC backfill uses its archive sitemap index.
+  route runs a real headful bundled-Chromium session and collected real Reuters quotes in bounded
+  backfills; blocked pages remain disclosed gaps. BBC backfill uses its archive sitemap index.
 - A 57-day local BBC + Reuters backfill (2026-10-01 through 2026-11-26) completed with 1,200
   quotes, 429 gaps and no fatal discovery issues. This is point-in-time workspace evidence, not
   proof of production completeness or legal sign-off.

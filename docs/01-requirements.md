@@ -15,7 +15,7 @@ clearest example: a replacement retrieval path is built and documented below.
 | ID      | Status                         | Brief requirement                                               | Current implementation                                                                                                                                                                                        |
 | ------- | ------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | FR-2.1  | Implemented in persistent mode | Auditable quote database and LLM-friendly storage               | Postgres schema, strict JSONL export, content hashes, offsets, audit events and optional Neo4j. Offline JSONL is a local replay store.                                                                        |
-| FR-2.2  | Partial                        | Deterministic daily Reuters/BBC checks                          | Versioned topic rules, rights-gated adapters, exact-span verification and `mq run --live`; full runs fail closed when mandatory sources have zero quotes. Schedules are stopped and Reuters returns HTTP 401. |
+| FR-2.2  | Partial                        | Deterministic daily Reuters/BBC checks                          | Versioned topic rules, rights-gated adapters, exact-span verification and `mq run --live`; checked daily runs degrade with gaps when no relevant quotes exist, while archive/full backfills remain fail-closed. Workspace schedules are running; Reuters still has no daily feed and returns HTTP 401 on public pages. |
 | FR-2.3a | Implemented                    | Extract and verify quote text and metadata                      | Exact-span verifier, attribution and junk checks, first-hand evidence and rights guard. Covers fixtures, blobs and live pages.                                                                                |
 | FR-2.3b | Partial                        | Collect from 2026-10-01 onward                                  | `BACKFILL_START=2026-10-01`, bounded archive discovery and resumable partitions. A 57-day both-source backfill produced 1,200 quotes across all days with zero fatal discovery issues; direct cache-hit and duplicate-call counters now exist, while estimate accuracy awaits a repeat metered run. |
 | FR-2.3c | Implemented                    | Select a historical period on request                           | `mq backfill --from ... --to ...` with a 365-day cap and `--source-id` filter; the Dagster `archive_backfill` asset runs the same service over a selected range in 5-day batches.                              |
@@ -35,12 +35,14 @@ part, and each day without a usable page records an explicit coverage gap. Live 
 substitutes fixtures.
 
 `mq backfill --source-id reuters --execute --live --browser` (or the `browser: true` option on the
-Dagster `archive_backfill` asset) runs that walk through a persistent Chrome profile managed by
-Playwright under `var/output/private/reuters-browser`, which is never
-committed. The browser is **headful by default** so the site's own JavaScript can clear the challenge:
-the fetcher does not inject scripts or solve the challenge itself. It retries HTTP 401/403 up to four
-times with short pauses, then reads the settled HTML. The URL host is still checked against the
-registry, and a failed page raises rather than returning a substituted body.
+Dagster `archive_backfill` asset) runs that walk through a persistent profile in Playwright's
+bundled Chromium under `var/output/private/reuters-browser`, which is never
+committed. Set it up once with `uv sync --frozen --all-extras --group render` followed by
+`uv run playwright install chromium` (or `uv run python -m playwright install chromium`); there is no
+system Chrome channel. The browser is **headful by default** so the site's own JavaScript can clear
+the challenge: the fetcher does not inject scripts or solve the challenge itself. It retries HTTP
+401/403 up to four times with short pauses, then reads the settled HTML. The URL host is still checked
+against the registry, and a failed page raises rather than returning a substituted body.
 
 This is a retrieval route, not a rights grant or a verification shortcut. A quote is published only
 after exact-span verification and the rights guard, and provenance stays `live_feed`. The separate

@@ -54,16 +54,17 @@ uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-c
 re-enters days previously recorded as empty.
 
 `--browser` is an opt-in for the Reuters brute route: discovery and article fetches run in a real
-headful Chrome session so the site's own JavaScript resolves its bot check. Install the optional
-package once (`uv pip install playwright`; it is also in the `render` dependency group) and run with
-`--no-sync` so `uv run` does not prune it. It applies only to Reuters; other sources keep the normal
-T0-gated HTTP path. The full route is described in
-[01 — Requirements](01-requirements.md#reuters-workaround). Use `--retry-empty` to re-enter days a
-previous run recorded as empty:
+headful session in Playwright's bundled Chromium (no system Chrome channel) so the site's own
+JavaScript resolves its bot check. Install it once with `uv sync --frozen --all-extras --group render`
+followed by `uv run playwright install chromium` (or `uv run python -m playwright install chromium`).
+It applies only to Reuters; other sources keep the normal T0-gated HTTP path. The full route is
+described in [01 — Requirements](01-requirements.md#reuters-workaround). Use `--retry-empty` to
+re-enter days a previous run recorded as empty:
 
 ```bash
-uv pip install playwright
-uv run --no-sync python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 \
+uv sync --frozen --all-extras --group render
+uv run playwright install chromium
+uv run python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 \
   --source-id reuters --max-cost 50 --execute --live --browser --retry-empty
 ```
 
@@ -132,9 +133,9 @@ The same config works in the UI: `uv run dagster dev -m media_quotes.orchestrati
 `archive_backfill` → **Materialize with config**.
 
 `browser: true` applies only to Reuters; BBC and every other source keep the normal T0-gated HTTP
-path. Reuters uses a headful Playwright Chrome session with a persistent profile so the site's own
-JavaScript can clear its bot check. Install it with `uv sync --frozen --group render`; if you used
-`uv pip install playwright` instead, run with `uv run --no-sync` so `uv run` does not prune it.
+path. Reuters uses a headful session in Playwright's bundled Chromium with a persistent profile so
+the site's own JavaScript can clear its bot check; set it up with
+`uv sync --frozen --all-extras --group render` then `uv run playwright install chromium`.
 Do not overlap two browser-backed backfills: the 2026-11-27 full-window run hit a persistent-profile
 lock when a separate metered run was active.
 A blocked Reuters **page** (401/404, empty or off-topic) is recorded as a per-day gap in the batch

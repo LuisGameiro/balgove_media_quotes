@@ -13,11 +13,10 @@ work below should not silently resolve them.
 - Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
   export the process flags and use `-EnableSchedules` or start them in the UI; check persisted
   state first. See [Dagster automation](05d-operations.md#dagster-automation).
-- Prove Reuters and BBC are checked on every required day; record failures as coverage gaps. The
-  latest 12:00 UTC Tier-1 Dagster run (`e7e1b0a4`) failed with zero quotes: Reuters has no daily feed
-  but was still sent into feed-host validation, while BBC's feed returned 25 valid general-news
-  items and zero Ukraine-relevant headlines. Fix the feedless-source bug and resolve the
-  checked-but-zero-quotes policy in RV-21 before proving the 18:00 UTC run succeeds.
+- Prove Reuters and BBC are checked on every required day; record failures as coverage gaps. RV-21
+  is fixed in code, the isolated Tier-1 pipeline returns `partial` with gaps and a digest, and the
+  single Dagster control plane was reloaded on 2026-11-28. Confirm the next scheduled run uses the
+  new behavior. Archive/backfill runs remain fail-closed.
 - Reuters archive backfill walks the dated HTML sitemap pages only (2026-11-26), with a compiled
   keyword prefilter, one retry after a blocked page and a 100-article daily cap. The opt-in headful
   Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
@@ -34,16 +33,18 @@ work below should not silently resolve them.
   Original text stays verbatim and English is stored separately. `TRANSLATION_MODE=off` remains the
   runtime default; enabling translation still requires the pinned provider/model boundary, and
   models never choose or verify quotes.
-- Fix RT timeout and Xinhua's stale HTTP-only feed; improve TASS/RIA quote yield.
+- RT timeout, Xinhua's stale HTTP-only feed and low TASS/RIA quote yield are accepted as blocked/deferred;
+  revisit only when access or route evidence changes.
 - Keep GDELT discovery-only and Bloomberg/FT/Economist explicitly partial without full-text routes.
 - Approved `live-feed-v3` (32 real articles across ten sources, 47 human-approved labels, seven
   non-relevant controls and six held-out test articles). Topic rule 1.3.1 accepts all 25 relevant
-  articles and rejects all seven controls. The approved historical run measured
-  `article_recall=0.92`; a fresh offline lane rerun on 2026-11-28 remains red at
-  `article_recall=0.60`, quote/span/metadata accuracy `0.4894`, and speaker accuracy `0.7872`, with
-  judge calibration disabled. See RV-20 in [09 — Review required](09-review-required.md). The Le
-  Monde and Suspilne articles still have no approved quote labels; adding one in either is optional
-  coverage expansion. Blob replay does not enable disabled sources or grant collection rights.
+  articles and rejects all seven controls. RV-20's extraction regression is fixed: the offline
+  rerun measures `article_recall=0.92`, quote/span/metadata/category accuracy `1.0`, section
+  accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded
+  kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge.
+  The Le Monde and Suspilne articles still have no approved quote labels; adding one in either is
+  optional coverage expansion. Blob replay does not enable disabled sources or grant collection
+  rights.
 
 ### FR-2.3 — live collection and backfill
 
@@ -91,11 +92,13 @@ while offline fixture/blob runs remain available from the CLI.
   still required before expansion. Current precision is 1.0 but the sample is too small; see
   [09a — Obsolescence review](09a-obsolescence-review.md).
 - Keep judge calibration under review: `nvidia/nemotron-3.5-lightning:free` with the task-specific
-  relevance rubric currently scores kappa 0.7962 on 32 labelled articles with zero escalations.
-  Revalidate on any expanded gold set without lowering the 0.70 threshold.
-- Attribution, section and speaker extraction pass the approved v3 gold-set checks: quote/span/
-  metadata accuracy 1.0, section accuracy 0.9787 and speaker accuracy 0.9149 (informational).
-  Preserve these regressions as tests and recheck on the expanded candidate.
+  relevance rubric currently scores kappa 0.7108 on 32 labelled articles with zero escalations.
+  The completion-token default is 4000 so reasoning output can finish. Revalidate on any expanded
+  gold set without lowering the 0.70 threshold.
+- RV-20 is closed: surface names such as `Peskov` are preserved and resolved alongside normalized
+  full names such as `Dmitry Peskov`; bare cues and byline-as-speaker remain invalid. Full v3
+  evaluation passes. Speaker accuracy is 0.7872 (informational), versus 0.9149 in the approved
+  historical run.
 
 ### OUT-3 and Q-4 — dashboard and quality
 
@@ -115,18 +118,30 @@ while offline fixture/blob runs remain available from the CLI.
 
 ### Production operations
 
-- A workspace restore drill passes against an identical exported reference. A full production
-  backup/restore rehearsal remains pending; there is no downgrade migration.
-- The OTLP collector is defined in `docker-compose.yml` and `OTEL_ENABLED=true`, but a durable
-  production exporter still needs deployment before traces count as production evidence.
-- Dagster instance storage now uses a separate Postgres `dagster` database via
-  `DAGSTER_DATABASE_URL`; the launcher scripts export `.env` values and the daemon is live.
-- Collection jobs share the `collection=media_quotes` concurrency limit of 1; multi-host operation
-  still requires distributed locking or Postgres-backed manifests.
-- Browser setup is standardised on the locked `render` dependency group:
-  `uv sync --frozen --all-extras --group render`.
-- A `scheduled_blob_prune` Dagster asset and job are registered. It is plan-only unless
-  `execute: true`, and the standalone `scripts/ops/blob_prune_scheduled.ps1` helper remains available.
+- `scripts/ops/backup_restore_rehearsal.ps1` performs a real scratch `pg_dump`/`pg_restore` with
+  empty-DB and production-URL guards, then bootstraps, doctors, re-verifies and drills against
+  isolated scratch artifacts. The tooling is ready but has **not** been executed against a real
+  environment, so rehearsal evidence remains pending (RV-16). The workspace drill used an identical
+  copied reference, and `restore-drill` alone never restores a database.
+- The collector forwards to a managed `otlphttp/managed` endpoint configured through
+  `.env.otel.example` (`OTELCOL_EXPORTER_OTLP_ENDPOINT` base URL, bearer token); the app sends to
+  the collector. Minimal spans exist for the daily pipeline and historical backfill. Production
+  endpoint deployment is still pending, so traces are not production evidence (RV-17).
+- `docker-compose.yml` runs one `dagster-daemon` (no webserver or run worker) with Postgres-backed
+  `DAGSTER_DATABASE_URL` and shared `var/dagster` and `var/output` mounts. Run one daemon per
+  instance database; do not run a host `dagster dev` against the same database.
+- `MULTI_HOST=true` with `PERSIST_TO_POSTGRES=true` and a shared blob volume enables Postgres
+  advisory locks that serialize artifact writes; local manifests stay single-writer and offline
+  single-host use is a no-op. The design is approved and implemented, but multi-host production
+  enablement is gated (RV-18).
+- Browser setup uses Playwright's bundled Chromium: `uv sync --frozen --all-extras --group render`
+  then `uv run playwright install chromium` (no system Chrome channel). DataDome still returns
+  Reuters 401 until a live run with the bundled browser proves the route.
+- `daily_blob_prune_plan_schedule` (04:30 UTC) and `weekly_blob_prune_execute_schedule` (Monday
+  05:00 UTC) exist but are STOPPED and are not started by `enable_automation.ps1`. Both read
+  `<OUTPUT_DIR>/tombstones.json`; execution refuses an empty manifest, a missing Postgres reference
+  verification, or a nonzero maintenance exit. Starting the delete schedule awaits a reviewed
+  manifest (RV-19).
 
 ## Completed
 
@@ -163,3 +178,18 @@ while offline fixture/blob runs remain available from the CLI.
   zero fatal discovery issues; point-in-time workspace evidence, not production completeness.
 - 2026-11-24 Tier-1 canary: two BBC `live_feed` quotes from official-feed discovery, with Reuters
   HTTP 401 disclosed as a gap. Point-in-time evidence only, not proof of completeness.
+- RV-20 extraction regression closed after preserving surface-name aliases and raising the
+  reasoning-model completion budget to 4000 tokens; paid-judge evidence remains separate from
+  the offline gate.
+- RV-21 code path fixed and the single Dagster control plane reloaded: feedless sources are
+  disclosed without collector exceptions, and checked daily runs with zero relevant
+  mandatory-source quotes degrade with gaps. Next scheduled run remains the final confirmation.
+- Full repository gate passes: 1,915 tests, 91.65% coverage, build, smoke, requirements, static
+  checks and both synthetic evaluations.
+- One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
+  pages returned HTTP 401 and two sitemap parts returned 404.
+- Real Postgres 16 scratch restore rehearsal passed: bootstrap, doctor, restore-drill and
+  reverify; 7 records repaired and 1 expected quarantine. The schema now permits `quarantined`.
+- Caddy HTTPS staging passed for the dashboard root and health endpoint.
+- 60-second staging load test passed with 10 readers: zero errors, HTTPS p95 125 ms, Postgres
+  read p95 406 ms, and no increase in idle transactions.

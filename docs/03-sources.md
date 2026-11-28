@@ -47,7 +47,7 @@ Reuters stays tier 1 as a mandatory source despite its blocked route.
   Reuters until a licensed feed is supplied. For **backfill only**, archive discovery walks the dated
   HTML sitemap pages (`/sitemap/{ym}/{dd}/{part}/`, route `route-reuters-ukraine-brute`). A plain
   HTTP client still gets the DataDome 401 challenge; `--browser` runs the walk and article fetches in
-  a real headful Chrome session so Reuters' own JavaScript clears it. The walk keeps
+  a real headful bundled-Chromium session so Reuters' own JavaScript clears it. The walk keeps
   world/business/markets links, screens them by compiled topic keywords before the full gate, caps
   matches at 100 per day, ends a day when a page adds no new URL, and retries one later part after a
   blocked page. The browser profile is local at `var/output/private/reuters-browser`, is headful by
@@ -62,9 +62,11 @@ Reuters stays tier 1 as a mandatory source despite its blocked route.
   non-news sections are excluded before fetch. Both routes are approved, but translation rights are
   unconfirmed.
 
-A full `live` or `archive` run fails closed when every expected mandatory source contributes zero
-quotes; missing coverage counts as zero. A tier or source filter that excludes the mandatory
-baseline is a scoped partial run, not a full run.
+Archive and full backfill runs fail closed when every expected mandatory source contributes zero
+quotes. Daily live runs degrade with disclosed gaps when mandatory sources were checked but simply
+had no relevant quotes; they still fail when mandatory coverage is missing or every mandatory
+collector errors. A source with no daily feed is disclosed as `no_daily_feed` without a collector
+exception. A tier or source filter that excludes the mandatory baseline is a scoped partial run.
 
 ## Collection strategy at a glance
 
@@ -92,9 +94,9 @@ that gap is disclosed rather than hidden.
 - **Reuters**: the dated HTML sitemap walk is backfill-only. It filters `/world/`, `/business/` and
   `/markets/` paths, applies the compiled topic screen, caps at 100 matches per day, ends a day when
   a page adds no new article URL, and retries one later part after a blocked page. Plain HTTP gets
-  the DataDome challenge, so add `--browser`; Playwright is in the locked `render` dependency group.
-  Install it with `uv sync --frozen --all-extras --group render`; an ad-hoc `uv pip install playwright`
-  requires `uv run --no-sync` so `uv run` does not prune it.
+  the DataDome challenge, so add `--browser`. It runs Playwright's bundled Chromium (no system Chrome
+  channel); install once with `uv sync --frozen --all-extras --group render` followed by
+  `uv run playwright install chromium` (or `uv run python -m playwright install chromium`).
   Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_empty: true`); see
   [05b — Collection](05b-collection.md#dagster-batch-backfill). Blocked pages stay in the manifest
   as gaps; only source-wide discovery breakdowns fail a batch.

@@ -41,9 +41,11 @@ Malformed feed XML and per-article failures are disclosed as gaps without aborti
   unless safe following is enabled. A shared token bucket spaces requests.
 - **Extraction.** Static HTML and PDF are the default. `EXTRACTION_FALLBACK=rendered` uses headless
   Chromium for JS-heavy pages and needs the `render` group. Reuters backfill instead uses an opt-in
-  **headful** Playwright browser for its challenge; neither path changes the source gate. The browser
-  route is limited to approved Reuters URLs: Playwright re-resolves DNS after preflight, so it does
-  not provide the HTTP path's IP pinning.
+  **headful** Playwright browser for its challenge; neither path changes the source gate. Both use
+  Playwright's bundled Chromium (no system Chrome channel), installed with
+  `uv sync --frozen --all-extras --group render` followed by `uv run playwright install chromium`.
+  The browser route is limited to approved Reuters URLs: Playwright re-resolves DNS after preflight,
+  so it does not provide the HTTP path's IP pinning.
 - **LLM.** `src/media_quotes/ai/llm_live.py` checks pinned snapshots, consults the decision cache, blocks obvious
   instruction overrides and rejects refusal or incomplete output. Live OpenRouter use requires
   Postgres. A failed section inference is disclosed in the digest with a fixed marker and an audit
@@ -51,6 +53,10 @@ Malformed feed XML and per-article failures are disclosed as gaps without aborti
 - **Database.** `db/engine.py` builds the engine; `db/repository.py` owns writes. Business rows use
   idempotent upserts. Audit events are replaced per run ID on retry so reruns stay idempotent.
   Quote text and offsets are immutable.
+- **Multi-host locking.** `src/media_quotes/db/locking.py` serializes artifact writes with a
+  PostgreSQL session advisory lock when `MULTI_HOST=true` and `PERSIST_TO_POSTGRES=true` are set and
+  a shared blob volume is mounted; local manifests stay single-writer. Offline/single-host is a no-op
+  (the default). See [06 — What is left](06-whats-left.md#production-operations).
 - **Files.** `src/media_quotes/processing/export.py` uses atomic replace for JSONL, audit and digest artifacts.
 - **Artifact scoping.** Canonical daily paths belong to a complete `live_feed` run with no filter.
   Scoped runs write under `<artifact-root>/runs/<scope>/` and create no canonical digest manifest.

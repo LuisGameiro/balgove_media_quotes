@@ -9,7 +9,7 @@ and `batch`. The offline run is in [05a — Basic run](05a-basic-run.md).
 Postgres writes, set `PERSIST_TO_POSTGRES=true` in `.env` first:
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait postgres
 uv run python -m media_quotes bootstrap
 uv run python -m media_quotes run --date 2026-11-23
 ```
@@ -37,6 +37,30 @@ on a database role with extension privileges:
 CREATE EXTENSION IF NOT EXISTS pgstattuple;
 ```
 
+### Multi-host writes
+
+`MULTI_HOST=true` opts into distributed safety: it requires `PERSIST_TO_POSTGRES=true` and a shared
+blob volume mounted on every host. Artifact writes then take a PostgreSQL session advisory lock from
+`src/media_quotes/db/locking.py`, so two hosts cannot overwrite the same canonical artifacts; local
+backfill manifests remain single-writer and are not a distributed queue. The default `false` is a
+no-op for offline and single-host runs. See [06 — What is left](06-whats-left.md#production-operations).
+
+### Backup and restore rehearsal
+
+`scripts/ops/backup_restore_rehearsal.ps1` performs a real scratch rehearsal: it pg_dumps the
+production `DATABASE_URL`, pg_restores into an **empty, distinct** scratch database, then runs
+`mq bootstrap`, `mq doctor`, `mq maintenance reverify --execute` and `mq maintenance restore-drill`
+against isolated scratch artifacts and URLs. Safety guards refuse a scratch URL pointing at the
+production host/port/database or reusing its database name, refuse a non-empty scratch database,
+require `pg_dump`/`pg_restore`/`psql` on PATH, and redact URLs from logs. Production is read only by
+pg_dump. Legacy `live_bing` retagging is destructive and stays explicit via `-AllowLegacyRetag`.
+
+The tooling is ready but has **not** been executed against a real environment; rehearsal evidence
+remains pending. `mq maintenance restore-drill` alone only compares two derived exports — it does
+**not** restore a database. After a successful rehearsal, drop the scratch database and delete the
+scratch artifact directory; both contain a full production copy. See
+[05c — Governance](05c-governance.md#restore-drill).
+
 ### Dagster automation
 
 Schedules and the review sensor always default to stopped in code. `ENABLE_*` variables no longer
@@ -61,6 +85,13 @@ an operator. It walks the configured range in 5-day batches, each delegating to 
 `DAGSTER_HOME` pointing at `var/dagster`. A bare `dagster asset materialize` without `DAGSTER_HOME`
 runs on a throwaway instance with no limits. Execution requires `execute: true` and a positive
 `max_cost`; see [05b — Collection](05b-collection.md#dagster-batch-backfill).
+
+`daily_blob_prune_plan_schedule` runs at **04:30 UTC** and `weekly_blob_prune_execute_schedule` at
+**Monday 05:00 UTC**. Both are **STOPPED by default** in code and are **not** started by
+`enable_automation.ps1`; an operator must start them explicitly in the UI or CLI after reviewing the
+manifest. Both read `<OUTPUT_DIR>/tombstones.json` (`<OUTPUT_DIR>` defaults to `var/output`).
+Execution refuses an empty manifest, a missing Postgres reference verification, or a nonzero
+maintenance exit. See [05c — Governance](05c-governance.md#blob-prune).
 
 ```powershell
 uv sync --frozen --all-extras
@@ -93,7 +124,9 @@ To stop live acquisition safely:
 3. stop the `dagster-daemon` terminal last
 
 Closing the Dagster browser UI does **not** stop the daemon. Do not restart the browser profile
-while a browser-backed backfill is still running: the shared Chrome profile can be locked.
+while a browser-backed backfill is still running: the shared bundled-Chromium profile can be locked.
+The Reuters route uses Playwright's bundled Chromium (no system Chrome channel), installed once with
+`uv sync --frozen --all-extras --group render` followed by `uv run playwright install chromium`.
 
 ### Process lifecycle
 
@@ -126,9 +159,46 @@ Live collection is not yet Dagster-only. Direct CLI paths remain available and p
 guidance; manual fetch/probe assets and cancellation support are implemented. A strict UI-only guard
 was not approved. See [06 — What is left](06-whats-left.md).
 
+## Compose daemon
+
+`docker-compose.yml` runs a single `dagster-daemon` service — no webserver and no run worker are
+started by Compose. The daemon is built from the root `Dockerfile`, sets `DAGSTER_HOME=/var/dagster`
+and reads Postgres-backed instance storage through the required `DAGSTER_DATABASE_URL`. It mounts
+`./var/dagster:/var/dagster` for instance state and `./var/output:/app/var/output` for shared
+artifacts, and sets `PERSIST_TO_POSTGRES=true` and `MULTI_HOST=true`.
+
+Run **one daemon per `DAGSTER_DATABASE_URL`**. Do not run a host `dagster dev` (which starts its own
+webserver and daemon) against the same instance database as the Compose daemon: two schedulers would
+double-fire automation and race the same runs. Use `dagster dev` for development or the Compose
+daemon for a deployed instance, never both on one database. Set `POSTGRES_PASSWORD` in `.env`
+before `docker compose up -d --wait`; Compose injects
+`postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres:5432/dagster` for its own service network.
+Host-run Dagster still uses `DAGSTER_DATABASE_URL` from `.env`. A deployment that uses an external
+Dagster database must override the service environment explicitly. For Compose, choose a
+`POSTGRES_PASSWORD` without URI-reserved characters because the service URL interpolates it raw;
+for a host-written `DAGSTER_DATABASE_URL`, percent-encode reserved characters. The init SQL creates
+`dagster` only on a new `pgdata` volume; create it manually when upgrading an existing volume.
+
+## Tracing and OTLP
+
+The app sends traces to the Compose `otel-collector` at
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces`. The collector forwards them to a
+managed backend through its `otlphttp/managed` exporter, not to local-only debug output. Its settings
+are collector-side variables, not Python `Settings`: `OTELCOL_EXPORTER_OTLP_ENDPOINT` is the managed
+**base URL with no `/v1/traces` suffix** (the exporter appends it), and
+`OTELCOL_EXPORTER_OTLP_TOKEN` is a bearer token; empty sends an empty Authorization header, so remove the `headers` block for an unauthenticated endpoint.
+Both are documented in `.env.otel.example`; for Compose, **merge those values into the collector's
+environment (the repo `.env` loaded by `docker-compose.yml`)**. They are deliberately absent from
+`.env.example` because CI's env-sync check only accepts `Settings` keys.
+
+Minimal spans exist for the daily pipeline and the historical backfill. Traces count as production
+evidence only after the managed endpoint is deployed; see
+[06 — What is left](06-whats-left.md#production-operations).
+
 ## Dashboard
 
-Set `DASHBOARD_PASSWORD` in `.env`, then start the read-only Streamlit dashboard:
+Set `DASHBOARD_PASSWORD` and a separate `DASHBOARD_TOKEN_SECRET` in `.env` (or `st.secrets`),
+then start the read-only Streamlit dashboard:
 
 ```bash
 uv run streamlit run src/media_quotes/dashboard.py --server.address 127.0.0.1

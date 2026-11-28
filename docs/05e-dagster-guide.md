@@ -52,6 +52,15 @@ with no `DAGSTER_HOME` is that throwaway instance.
 `dagster dev` daemon. Use the UI's **Materialize** action when you want daemon-managed run history,
 concurrency and termination.
 
+**Compose daemon (deployed shape):** `docker-compose.yml` starts only a `dagster-daemon` service —
+there is no webserver or run worker service. The daemon is built from the root `Dockerfile`, mounts
+`./var/dagster:/var/dagster` and `./var/output:/app/var/output`, and sets `PERSIST_TO_POSTGRES=true`
+and `MULTI_HOST=true`. Compose injects a `postgres:5432/dagster` URL for its own service network;
+host runs use `DAGSTER_DATABASE_URL` from `.env`. Run **one daemon per instance database**: never run
+a host `dagster dev` (which starts its own webserver and daemon) against the same database, or two
+schedulers will double-fire automation. Use either the local dev path above or the Compose daemon for
+a given database, never both.
+
 ## 3. Command reference
 
 | Command | What it does |
@@ -83,7 +92,7 @@ concurrency and termination.
 
 **Default:** `source_mode: "fixtures"` — a safe replay of synthetic files under `var/output/fixtures`. Live collection requires explicit config (`source_mode: live`). The schedules request live; a manual asset run does not.
 
-**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. The approved historical run passed, but a fresh offline lane rerun on 2026-11-28 remains red (`article_recall=0.60`, quote/span/metadata accuracy `0.4894`, speaker accuracy `0.7872`, judge calibration disabled); see RV-20 in [09 — Review required](09-review-required.md). Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
+**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. RV-20's extraction regression is closed: the offline rerun measures article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
 
 ## 5. Checks — what they protect
 
@@ -119,6 +128,13 @@ schedules/sensor through Dagster's persisted state. The UI and persisted state r
 | `tier2_daily_schedule` | **08:00 UTC** | `source_mode=live`, `tier=2` |
 | `tier3_daily_schedule` | **09:00 UTC** | `source_mode=live`, `tier=3` |
 | `review_queue_sla_sensor` | every 300s | Obsolescence review queues, >24h SLA breaches |
+| `daily_blob_prune_plan_schedule` | **04:30 UTC** | `scheduled_blob_prune`, plan-only |
+| `weekly_blob_prune_execute_schedule` | Monday **05:00 UTC** | `scheduled_blob_prune`, deletion |
+
+All schedules are STOPPED in code and are not started by `enable_automation.ps1`; start them in
+**Automation** only after review. Both blob-prune schedules read `<OUTPUT_DIR>/tombstones.json`, and
+execution refuses an empty manifest, a missing Postgres reference verification, or a nonzero
+maintenance exit. See [05c — Governance](05c-governance.md#blob-prune).
 
 The daily run is at 07:00 so it never overlaps a tier-1 slot. Both schedules target the same partition, so overlapping launches would write the same artifacts. `cadence_hours` in the registry is metadata, not scheduler configuration.
 
