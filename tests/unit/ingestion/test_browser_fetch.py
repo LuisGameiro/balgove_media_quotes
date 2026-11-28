@@ -44,11 +44,38 @@ def _config(*, enabled: bool = True) -> SourceConfig:
     )
 
 
+class _Aborted(Exception):
+    """Simulates Playwright's failed navigation when route.abort() is called."""
+
+
+class _FakeRoute:
+    def __init__(self, url: str, page: _FakePage) -> None:
+        self.request = SimpleNamespace(url=url)
+        self._page = page
+
+    def continue_(self) -> None:
+        self._page.continued.append(str(self.request.url))
+
+    def abort(self) -> None:
+        self._page.aborted.append(str(self.request.url))
+        raise _Aborted(f"aborted {self.request.url}")
+
+
 class _FakePage:
     def __init__(self, html: str) -> None:
         self._html = html
         self.visited: list[str] = []
         self.url = "https://www.reuters.com/"
+        self._routes: list[Any] = []
+        self.continued: list[str] = []
+        self.aborted: list[str] = []
+
+    def route(self, _pattern: str, handler: Any) -> None:
+        self._routes.append(handler)
+
+    def _request(self, url: str) -> None:
+        for handler in self._routes:
+            handler(_FakeRoute(url, self))
 
     def goto(self, url: str, **_kwargs: Any) -> Any:
         self.visited.append(url)
@@ -131,6 +158,41 @@ def test_browser_fetcher_rejects_a_redirect_outside_the_allowlist(
         fetcher.fetch("https://www.reuters.com/sitemap/2026-10/01/1/")
 
     assert page.visited == ["https://www.reuters.com/sitemap/2026-10/01/1/"]
+    assert state["closed"] is True
+
+
+def test_browser_fetcher_aborts_cross_host_redirect_in_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redirect to an unregistered host is aborted at request time, not just after goto."""
+    import media_quotes.ingestion.browser as browser_module
+
+    monkeypatch.setattr(browser_module.time, "sleep", lambda _seconds: None)
+    page = _FakePage("<html>evil content</html>")
+    state = {"closed": False}
+    target = "https://evil.example/sitemap"
+
+    def goto(url: str, **_kwargs: Any) -> Any:
+        page.visited.append(url)
+        page._request(url)  # initial navigation: allowed host is continued
+        page.url = target
+        page._request(target)  # redirect: unregistered host is aborted before body loads
+        return SimpleNamespace(status=200)  # unreachable once aborted
+
+    page.goto = goto  # type: ignore[method-assign]
+    with (
+        BrowserPageFetcher(
+            _config().to_registry_row(),
+            profile_dir=tmp_path,
+            launch=lambda: _fake_launch(page, state),
+            delay_seconds=0,
+        ) as fetcher,
+        pytest.raises(RuntimeError, match="failed after"),
+    ):
+        fetcher.fetch("https://www.reuters.com/sitemap/2026-10/01/1/")
+
+    assert "https://www.reuters.com/sitemap/2026-10/01/1/" in page.continued
+    assert target in page.aborted
     assert state["closed"] is True
 
 

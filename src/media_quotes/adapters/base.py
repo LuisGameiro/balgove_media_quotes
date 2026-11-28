@@ -80,6 +80,7 @@ class SourceAdapter:
                 raw,
                 topic_pack=self.topic_pack,
                 extractor_hints=self.extractor_hints,
+                allow_json_fixture=True,
             )
             published = metadata.get("publication_date", "")
             if not published:
@@ -102,7 +103,12 @@ class SourceAdapter:
         return self.fixture_source.read(article_ref)
 
     def parse_metadata(
-        self, raw: bytes, *, use_trafilatura: bool = False, source_url: str = ""
+        self,
+        raw: bytes,
+        *,
+        use_trafilatura: bool = False,
+        source_url: str = "",
+        allow_json_fixture: bool = False,
     ) -> dict[str, Any]:  # pragma: no cover
         self._require_permission()
         return self._parse(
@@ -111,6 +117,7 @@ class SourceAdapter:
             source_url=source_url,
             topic_pack=self.topic_pack,
             extractor_hints=self.extractor_hints,
+            allow_json_fixture=allow_json_fixture,
         )
 
     def extract_quotes(self, text: str) -> list[dict[str, Any]]:  # pragma: no cover
@@ -128,46 +135,50 @@ class SourceAdapter:
         source_url: str = "",
         topic_pack: TopicPack | None = None,
         extractor_hints: ExtractorHints | None = None,
+        allow_json_fixture: bool = False,
     ) -> dict[str, Any]:  # pragma: no cover
         if raw.lstrip().startswith(b"%PDF-"):
             from .pdf_extractor import parse_pdf_document
 
             return parse_pdf_document(raw, source_url=source_url, topic_pack=topic_pack)
         decoded = raw.decode("utf-8", errors="replace")
-        if decoded.lstrip().startswith(("{", "[")):
+        # JSON fixtures are trusted only in replay mode or when a caller explicitly
+        # marks the bytes as coming from a trusted local store (blob eval/audit).
+        if decoded.lstrip().startswith(("{", "[")) and (self.replay or allow_json_fixture):
             return _parse_json_fixture(decoded)
-        # Fixture-shaped input keeps synthetic span offsets; live HTML always uses the real parser.
-        if not self.replay and 'class="quote"' not in decoded:
-            from ..config import get_settings
-            from ..processing.extraction import static_html_fallback
+        # Fixture-shaped HTML is only trusted in replay mode; live HTML uses the real parser.
+        if self.replay:
+            parser = _FixtureHTMLParser(topic_pack=topic_pack)
+            parser.feed(decoded)
+            parser.close()
+            return parser.metadata()
+        # Live bytes always use real extraction, even if they look fixture-shaped.
+        from ..config import get_settings
+        from ..processing.extraction import static_html_fallback
 
-            mode = self.extraction_fallback
-            if mode is None:
-                mode = get_settings().extraction_fallback
-            fallback: Any = None
-            if mode == "static":
-                fallback = static_html_fallback
-            elif (
-                mode == "rendered"
-                and extractor_hints is not None
-                and extractor_hints.render_js
-                and self.row.usable
-            ):
-                # Rights gate and per-source opt-in both apply before a browser is used.
-                from ..processing.extraction import rendered_html_fallback
+        mode = self.extraction_fallback
+        if mode is None:
+            mode = get_settings().extraction_fallback
+        fallback: Any = None
+        if mode == "static":
+            fallback = static_html_fallback
+        elif (
+            mode == "rendered"
+            and extractor_hints is not None
+            and extractor_hints.render_js
+            and self.row.usable
+        ):
+            # Rights gate and per-source opt-in both apply before a browser is used.
+            from ..processing.extraction import rendered_html_fallback
 
-                fallback = rendered_html_fallback
-            return parse_newspaper_html(
-                decoded,
-                source_url=source_url,
-                topic_pack=topic_pack,
-                extractor_hints=extractor_hints,
-                fallback=fallback,
-            )
-        parser = _FixtureHTMLParser(topic_pack=topic_pack)
-        parser.feed(decoded)
-        parser.close()
-        return parser.metadata()
+            fallback = rendered_html_fallback
+        return parse_newspaper_html(
+            decoded,
+            source_url=source_url,
+            topic_pack=topic_pack,
+            extractor_hints=extractor_hints,
+            fallback=fallback,
+        )
 
 
 class SitemapAdapter(SourceAdapter):

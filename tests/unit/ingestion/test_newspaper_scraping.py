@@ -325,11 +325,11 @@ def test_validate_single_source_and_t0_safety() -> None:
 
 def test_validate_all_sources_summary() -> None:
     summary = validate_all_sources()
-    assert summary["total_sources"] == 28
+    assert summary["total_sources"] == 26
     expected_permitted = sum(row.usable for row in ROWS.values())
     assert summary["t0_blocked_sources"] == len(ROWS) - expected_permitted
     assert summary["t0_permitted_sources"] == expected_permitted
-    assert len(summary["sources"]) == 28
+    assert len(summary["sources"]) == 26
 
 
 def test_format_live_fetch_error_404_is_actionable() -> None:
@@ -363,3 +363,67 @@ def test_run_live_feed_blocked_source_safeguard() -> None:
     result = run_live_feed(blocked_row)
     assert result["status"] == "blocked_by_t0_gate"
     assert result["t0_gate_permitted"] is False
+
+
+def test_live_bytes_with_fixture_markers_use_real_extraction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live JSON/quote-span bytes must never be silently parsed as synthetic fixtures."""
+    from media_quotes.adapters import base
+
+    seen: list[str] = []
+
+    def fake_parse(raw_html: str, **_kwargs: object) -> dict[str, object]:
+        seen.append(raw_html)
+        return {"extraction_method": "trafilatura_dom_v2"}
+
+    monkeypatch.setattr(base, "parse_newspaper_html", fake_parse)
+    adapter = build_adapter(ROWS["guardian"].model_copy(update={"enabled": True}))
+
+    json_body = b'{"article_text":"live","quote_spans":[]}'
+    quote_html = (
+        b'<html><body><p><span class="quote">"The minister said talks would continue."</span>'
+        b"</p></body></html>"
+    )
+    assert adapter.parse_metadata(json_body)["extraction_method"] == "trafilatura_dom_v2"
+    assert adapter.parse_metadata(quote_html)["extraction_method"] == "trafilatura_dom_v2"
+    assert seen == [json_body.decode(), quote_html.decode()]
+
+
+def test_replay_adapter_still_parses_fixture_markup() -> None:
+    """Opt-in replay keeps the synthetic JSON/HTML parsing contract."""
+    from media_quotes.adapters import SourceAdapter
+
+    adapter = SourceAdapter(ROWS["guardian"], replay=True)
+    json_body = b'{"article_text":"replay","quote_spans":[]}'
+    assert adapter.parse_metadata(json_body)["extraction_method"] == "fixture_json_v1"
+
+    quote_html = (
+        b'<html><body><p><span class="quote">"Every quote stays synthetic."</span>'
+        b"</p></body></html>"
+    )
+    parsed = adapter.parse_metadata(quote_html)
+    assert parsed["extraction_method"] == "fixture_html_v1"
+    assert len(parsed["quote_spans"]) == 1
+
+
+def test_parse_newspaper_html_ignores_json_fixture_shape() -> None:
+    """A live JSON body reaching the real parser must not return fixture metadata."""
+    parsed = parse_newspaper_html('{"article_text":"live","quote_spans":[]}')
+    assert parsed["extraction_method"] == "trafilatura_dom_v2"
+
+
+def test_parse_rss_feed_honours_windows_1251_prolog() -> None:
+    title = "Україна відкриває новий фронт"
+    xml = (
+        '<?xml version="1.0" encoding="windows-1251"?>'
+        "<rss><channel><item>"
+        f"<title>{title}</title>"
+        "<link>https://www.pravda.com.ua/news/2026/11/20/1/</link>"
+        "<pubDate>Fri, 20 Nov 2026 09:00:00 +0000</pubDate>"
+        "</item></channel></rss>"
+    )
+    entries = parse_rss_feed(xml.encode("windows-1251"))
+    assert len(entries) == 1
+    assert entries[0]["title"] == title
+    assert entries[0]["publication_date"] == "2026-11-20"

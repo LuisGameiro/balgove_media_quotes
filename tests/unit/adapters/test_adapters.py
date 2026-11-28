@@ -51,7 +51,7 @@ def test_web_discovery_is_never_permitted() -> None:
 
 
 def test_policy_flags_come_from_registry_without_network() -> None:
-    adapter = build_adapter(ROWS["anadolu"])
+    adapter = build_adapter(ROWS["tass"])
     assert adapter.policy_flags()["claim_only"] is True
     assert adapter.policy_flags()["source_type"] == "state-controlled"
 
@@ -130,20 +130,25 @@ def test_live_html_without_article_uses_newspaper_parser(monkeypatch: Any) -> No
     assert result["extraction_method"] == "trafilatura_dom_v2"
 
 
-def test_live_html_with_quote_span_uses_fixture_parser(monkeypatch: Any) -> None:
+def test_live_html_with_quote_span_uses_real_parser(monkeypatch: Any) -> None:
     from media_quotes.adapters import base
 
-    def fail(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        raise AssertionError("newspaper parser must not see a synthetic quote span")
+    seen: list[bytes] = []
 
-    monkeypatch.setattr(base, "parse_newspaper_html", fail)
+    def fake_parse(raw_html: str, **kwargs: Any) -> dict[str, Any]:
+        seen.append(raw_html.encode())
+        return {"extraction_method": "trafilatura_dom_v2"}
+
+    monkeypatch.setattr(base, "parse_newspaper_html", fake_parse)
     html = (
         b'<html><body><p><span class="quote">"The minister said talks would continue '
         b'next week."</span></p></body></html>'
     )
-    result = base.SourceAdapter(ROWS["guardian"])._parse(html)
-    assert result["extraction_method"] == "fixture_html_v1"
-    assert len(result["quote_spans"]) == 1
+    result = base.SourceAdapter(ROWS["guardian"])._parse(
+        html, source_url="https://example.invalid/a"
+    )
+    assert seen == [html]
+    assert result["extraction_method"] == "trafilatura_dom_v2"
 
 
 def test_replay_mode_routes_html_to_fixture_parser(monkeypatch: Any) -> None:

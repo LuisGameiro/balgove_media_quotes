@@ -53,8 +53,8 @@ def parse_rss_feed(
         raise ValueError(f"RSS XML payload exceeds size limit ({raw_len} > {max_bytes} bytes)")
 
     enforce_topic = require_topic or require_ukraine_topic
-    xml_text = raw_xml.decode("utf-8") if isinstance(raw_xml, bytes) else raw_xml
-    root = ET.fromstring(xml_text)
+    # Feed raw bytes so ElementTree honours the XML prolog/BOM encoding (e.g. windows-1251).
+    root = ET.fromstring(raw_xml)
     items: list[dict[str, str]] = []
 
     for elem in root.iter():

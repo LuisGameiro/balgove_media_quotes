@@ -337,9 +337,6 @@ def parse_newspaper_html(
     Preserves exact offsets into the extracted clean article body and runs ``quality_gate()``
     to ensure ads, cookie notices, and boilerplate are stripped before quote extraction.
     """
-    if raw_html.lstrip().startswith("{") and '"article_text"' in raw_html:
-        return _parse_json_fixture(raw_html)
-
     if raw_html.startswith("%PDF-") or (source_url and source_url.lower().endswith(".pdf")):
         from .pdf_extractor import parse_pdf_document
 

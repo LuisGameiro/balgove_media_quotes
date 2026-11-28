@@ -14,7 +14,7 @@ from .rss import _parse_feed_date
 if TYPE_CHECKING:
     from ..topics import TopicPack
 
-__all__ = ["parse_sitemap_xml"]
+__all__ = ["parse_sitemap_index_locs", "parse_sitemap_xml"]
 
 
 def parse_sitemap_xml(
@@ -39,8 +39,8 @@ def parse_sitemap_xml(
         raise ValueError(f"Sitemap XML payload exceeds size limit ({raw_len} > {max_bytes} bytes)")
 
     enforce_topic = require_topic or require_ukraine_topic
-    xml_text = raw_xml.decode("utf-8") if isinstance(raw_xml, bytes) else raw_xml
-    root = ET.fromstring(xml_text)
+    # Feed raw bytes so ElementTree honours the XML prolog/BOM encoding.
+    root = ET.fromstring(raw_xml)
     entries: list[dict[str, str]] = []
 
     for elem in root.iter():
@@ -81,3 +81,20 @@ def parse_sitemap_xml(
             }
         )
     return entries
+
+
+def parse_sitemap_index_locs(raw_xml: bytes | str, *, max_bytes: int = 10_000_000) -> list[str]:
+    """Return the child ``<loc>`` values of a <sitemapindex> document."""
+    raw_len = len(raw_xml) if isinstance(raw_xml, bytes) else len(raw_xml.encode("utf-8"))
+    if raw_len > max_bytes:
+        raise ValueError(f"Sitemap XML payload exceeds size limit ({raw_len} > {max_bytes} bytes)")
+    root = ET.fromstring(raw_xml)
+    locs: list[str] = []
+    for elem in root.iter():
+        if _local_tag(elem.tag).lower() != "sitemap":
+            continue
+        for child in elem:
+            if _local_tag(child.tag).lower() == "loc" and (child.text or "").strip():
+                locs.append((child.text or "").strip())
+                break
+    return locs

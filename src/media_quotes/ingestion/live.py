@@ -19,6 +19,7 @@ from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError
 
 from ..adapters import BlobCache, parse_rss_feed, parse_sitemap_xml
+from ..adapters.sitemap import parse_sitemap_index_locs
 from ..enums import AcquisitionProvenance
 from ..exceptions import SourceNotPermitted
 from .fetch import (
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
     from ..source_configs import SourceConfig
     from ..topics import TopicPack
     from .fetch import FetchPolicy
+
+# shortcut: bound sitemap-index walking; raise the cap for sources with larger index trees.
+_MAX_SITEMAP_INDEX_DOCS = 100
 
 
 def _retry_delay(response: httpx.Response, attempt: int) -> float:
@@ -121,15 +125,54 @@ async def fetch_feed_documents_async(
                 client=client,
                 redirect_hosts=redirect_hosts,
             )
-            feed_text = feed_bytes.decode("utf-8", errors="replace")
+
+            async def items_from_index(index_bytes: bytes) -> list[dict[str, str]]:
+                """Walk a sitemap index, bounded against cycles and runaway trees."""
+                collected: list[dict[str, str]] = []
+                visited: set[str] = {feed_url}
+                pending: list[tuple[str, bytes]] = [(feed_url, index_bytes)]
+                while pending and len(visited) <= _MAX_SITEMAP_INDEX_DOCS:
+                    doc_url, doc_bytes = pending.pop(0)
+                    for loc in parse_sitemap_index_locs(doc_bytes):
+                        child_url = urljoin(doc_url, loc)
+                        if child_url in visited:
+                            continue
+                        visited.add(child_url)
+                        if len(visited) > _MAX_SITEMAP_INDEX_DOCS:
+                            break
+                        child_bytes, _ = await fetch_bytes(
+                            child_url,
+                            row=row,
+                            policy=policy,
+                            track_a_approved=track_a_approved,
+                            check_dns=True,
+                            bucket=effective_bucket,
+                            allowed_hosts=effective_hosts,
+                            client=client,
+                            redirect_hosts=redirect_hosts,
+                        )
+                        child_sniff = child_bytes.decode("utf-8", errors="replace").lower()
+                        if "<sitemapindex" in child_sniff:
+                            pending.append((child_url, child_bytes))
+                        elif "<urlset" in child_sniff:
+                            collected.extend(
+                                parse_sitemap_xml(
+                                    child_bytes, topic_pack=topic_pack, require_topic=require_topic
+                                )
+                            )
+                return collected
+
+            sniff = feed_bytes.decode("utf-8", errors="replace").lower()
             try:
-                if "<urlset" in feed_text or "<sitemapindex" in feed_text:
+                if "<sitemapindex" in sniff:
+                    items = await items_from_index(feed_bytes)
+                elif "<urlset" in sniff:
                     items = parse_sitemap_xml(
-                        feed_text, topic_pack=topic_pack, require_topic=require_topic
+                        feed_bytes, topic_pack=topic_pack, require_topic=require_topic
                     )
                 else:
                     items = parse_rss_feed(
-                        feed_text, topic_pack=topic_pack, require_topic=require_topic
+                        feed_bytes, topic_pack=topic_pack, require_topic=require_topic
                     )
             except (ParseError, DefusedXmlException) as exc:
                 raise ValueError(f"invalid feed XML from {feed_url}: {exc}") from exc

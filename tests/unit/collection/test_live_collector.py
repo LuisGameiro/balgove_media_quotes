@@ -129,6 +129,49 @@ def test_malformed_feed_xml_is_disclosed_as_collector_error() -> None:
     assert "invalid feed XML" in result.errors[0]
 
 
+def test_fetch_feed_documents_walks_sitemap_index() -> None:
+    """A sitemap index is followed to its child urlset; sniffing is case-insensitive."""
+    index = "https://www.bbc.co.uk/sitemap-index.xml"
+    child = "https://www.bbc.co.uk/sitemap-child.xml"
+    article = "https://www.bbc.co.uk/news/one"
+    index_xml = (
+        '<SITEMAPINDEX xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<SITEMAP><LOC>{child}</LOC></SITEMAP>"
+        "</SITEMAPINDEX>"
+    )
+    child_xml = (
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"<url><loc>{article}</loc><lastmod>2026-11-24</lastmod></url>"
+        "</urlset>"
+    )
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        # DNS pinning rewrites the URL to an IP; the Host header keeps the original name.
+        url = f"https://{request.headers.get('Host', '')}{request.url.path}"
+        requested.append(url)
+        if url == index:
+            return httpx.Response(200, content=index_xml.encode())
+        if url == child:
+            return httpx.Response(200, content=child_xml.encode())
+        return httpx.Response(200, content=b"<html>article</html>")
+
+    items, articles = fetch_feed_documents(
+        ROW,
+        index,
+        policy=POLICY,
+        topic_pack=None,
+        require_topic=False,
+        extra_hosts=frozenset({"www.bbc.co.uk"}),
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert [item["url"] for item in items] == [article]
+    assert [article.url for article in articles] == [article]
+    assert articles[0].error == ""
+    assert requested == [index, child, article]
+
+
 def test_collect_live_source_uses_one_shared_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[object] = []
 

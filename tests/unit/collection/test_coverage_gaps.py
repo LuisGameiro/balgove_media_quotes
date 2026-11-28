@@ -531,6 +531,9 @@ class _FakePage:
         self.url = final_url
         self.visited: list[str] = []
 
+    def route(self, _pattern: str, _handler: Any) -> None:
+        return None
+
     def goto(self, url: str, **_kwargs: Any) -> Any:
         self.visited.append(url)
         self.url = url

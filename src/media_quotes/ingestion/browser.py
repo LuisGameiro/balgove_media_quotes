@@ -18,9 +18,10 @@ from pathlib import Path
 from queue import Queue
 from threading import Event, Thread
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from ..exceptions import SourceNotPermitted
-from .fetch import assert_url_permitted
+from .fetch import allowed_hosts_for, assert_url_permitted
 
 if TYPE_CHECKING:
     from ..registry import SourceRegistryRow
@@ -117,6 +118,7 @@ class BrowserPageFetcher:
                     args=["--disable-blink-features=AutomationControlled"],
                 )
                 page = context.pages[0] if context.pages else context.new_page()
+                self._install_route_guard(page)
                 self._ready.set()
                 while True:
                     job = self._jobs.get()
@@ -133,6 +135,24 @@ class BrowserPageFetcher:
             self._ready.set()
         else:
             self._startup_error = None
+
+    def _install_route_guard(self, page: Any) -> None:
+        """Abort any request to a host outside the source's allowlist before it is fetched.
+
+        Playwright follows redirects, so the final-URL check in ``_load`` alone would let a
+        cross-host redirect load body bytes first; this guard stops it at request time.
+        """
+        allowed = allowed_hosts_for(self._row)
+
+        def guard(route: Any, request: Any = None) -> None:
+            url = str(request.url if request is not None else route.request.url)
+            host = (urlparse(url).hostname or "").lower()
+            if host in allowed:
+                route.continue_()
+            else:
+                route.abort()
+
+        page.route("**/*", guard)
 
     def _load(self, page: Any, url: str) -> bytes:
         if self._delay > 0:  # pace navigations; zero keeps offline tests deterministic
