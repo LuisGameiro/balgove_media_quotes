@@ -62,6 +62,7 @@ class QuoteCandidate(BaseModel):
     char_end: int = Field(ge=1)
     dom_path: str | None = None
     speaker: str | None = None
+    speaker_surface: str | None = None
     attribution_span: str | None = None
 
 

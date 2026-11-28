@@ -303,6 +303,22 @@ def test_quote_html_data_speaker_follows_final_normalisation(
     assert "quote_html" not in spans[1]
 
 
+def test_surface_speaker_is_preserved_when_name_is_normalized(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from media_quotes.adapters import html_extractor as hx
+
+    quote = "A quote long enough to be considered real."
+    monkeypatch.setattr(hx, "normalise_speaker_name", lambda *_a, **_k: "Dmitry Peskov")
+    spans = _parse_with_spans(
+        monkeypatch,
+        [{"quote_text": quote, "speaker": "Peskov"}],
+        f"Peskov said “{quote}” today.",
+    )
+    assert spans[0]["speaker"] == "Dmitry Peskov"
+    assert spans[0]["speaker_surface"] == "Peskov"
+
+
 def test_quote_html_speaker_attribute_escapes_final_value(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

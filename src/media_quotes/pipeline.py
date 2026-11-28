@@ -22,6 +22,7 @@ from .ai.judge import make_judge as _make_judge_impl
 from .ai.language import detect_language as _detect_language_impl
 from .ai.translation import translate_quote as _translate_quote_impl
 from .config import DEFAULT_TOPIC_ID, Settings
+from .db.locking import advisory_lock
 from .db.resources import SessionContextFactory
 from .enums import AcquisitionProvenance
 from .exceptions import BudgetExceededError, ConfigError
@@ -588,6 +589,41 @@ def run_daily_pipeline(
     prefetched_refs: Mapping[str, list[str]] | None = None,
     source_ids: set[str] | None = None,
 ) -> DailyPipelineResult:
+    """Run one report date under the shared lock and the existing root trace."""
+    with advisory_lock(settings):
+        return _run_daily_pipeline_impl(
+            settings,
+            report_date=report_date,
+            run_id=run_id,
+            dry_run=dry_run,
+            pipeline=pipeline,
+            topic_id=topic_id,
+            persist_to_postgres=persist_to_postgres,
+            session_context=session_context,
+            source_mode=source_mode,
+            tier=tier,
+            provenance=provenance,
+            prefetched_refs=prefetched_refs,
+            source_ids=source_ids,
+        )
+
+
+def _run_daily_pipeline_impl(
+    settings: Settings,
+    *,
+    report_date: date,
+    run_id: str | None = None,
+    dry_run: bool = False,
+    pipeline: str = "mq-run",
+    topic_id: str | None = None,
+    persist_to_postgres: bool | None = None,
+    session_context: SessionContextFactory | None = None,
+    source_mode: str = "fixtures",
+    tier: int | None = None,
+    provenance: AcquisitionProvenance = "fixture",
+    prefetched_refs: Mapping[str, list[str]] | None = None,
+    source_ids: set[str] | None = None,
+) -> DailyPipelineResult:
     """Run one report date through the shared T0-gated offline pipeline."""
     if run_id is not None:
         require_safe_id(run_id, "run_id")
@@ -708,10 +744,20 @@ def run_daily_pipeline(
             row.source_id for row in _load_registry(settings) if row.tier == tier
         }
     quotes_by_source = {str(cov.get("source_id")): cov.get("quotes", 0) for cov in coverage}
+    mandatory_errors = {
+        str(gap.get("source_id"))
+        for gap in gaps
+        if gap.get("mandatory") and "live collector error" in str(gap.get("detail", ""))
+    }
     failed_live = (
         source_mode in {"live", "archive"}
         and bool(expected_mandatory)
         and all(not quotes_by_source.get(source_id) for source_id in expected_mandatory)
+        and (
+            source_mode == "archive"
+            or not expected_mandatory.issubset(quotes_by_source)
+            or expected_mandatory.issubset(mandatory_errors)
+        )
     )
 
     rights = apply_rights_limits(records, max_quote_words=settings.max_quote_words)
@@ -864,6 +910,7 @@ def run_daily_pipeline(
         source_mode=source_mode,
         scope=scope,
         should_persist=should_persist,
+        allow_empty_records=source_mode == "live" and not failed_live,
     )
     if failed_live:
         report["artifacts"]["digest"] = ""

@@ -6,7 +6,8 @@ import functools
 import logging
 import re
 import sys
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
+from contextlib import contextmanager
 from typing import Any, ParamSpec, TypeVar
 
 import structlog
@@ -169,11 +170,12 @@ def configure_tracing(settings: Settings) -> Any | None:
 
 
 _CONFIGURED_SIGNATURE: tuple[Any, ...] | None = None
+_CONFIGURED_TRACER: Any | None = None
 
 
 def configure_observability(settings: Settings, force: bool = True) -> Any | None:
     """Configure logging/tracing once per distinct settings signature unless forced."""
-    global _CONFIGURED_SIGNATURE
+    global _CONFIGURED_SIGNATURE, _CONFIGURED_TRACER
     signature = (
         settings.log_level,
         settings.log_json,
@@ -181,8 +183,25 @@ def configure_observability(settings: Settings, force: bool = True) -> Any | Non
         settings.otel_exporter_otlp_endpoint,
     )
     if not force and signature == _CONFIGURED_SIGNATURE:
-        return None
+        return _CONFIGURED_TRACER
     configure_logging(settings, force=force)
     tracer = configure_tracing(settings)
     _CONFIGURED_SIGNATURE = signature
+    _CONFIGURED_TRACER = tracer
     return tracer
+
+
+@contextmanager
+def observation_span(
+    settings: Settings, name: str, attributes: Mapping[str, Any]
+) -> Iterator[None]:
+    """Emit one optional OTel span; callers pass identifiers only, never payload text."""
+    if not settings.otel_enabled:
+        yield
+        return
+    tracer = configure_observability(settings, force=False)
+    if tracer is None:
+        yield
+        return
+    with tracer.start_as_current_span(name, attributes=dict(attributes)):
+        yield

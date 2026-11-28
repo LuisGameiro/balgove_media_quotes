@@ -711,6 +711,15 @@ def _process_source(  # pragma: no cover
                     char_end=int(found.get("char_end", 0)),
                     dom_path=str(found.get("dom_path") or span.get("dom_path") or ""),
                     speaker=str(span.get("speaker") or found.get("speaker") or "") or None,
+                    speaker_surface=(
+                        str(
+                            span.get("speaker_surface")
+                            or found.get("speaker_surface")
+                            or found.get("speaker")
+                            or ""
+                        )
+                        or None
+                    ),
                     attribution_span=str(
                         span.get("attribution_span") or found.get("attribution_span") or ""
                     )
@@ -1058,30 +1067,36 @@ def _collect(  # pragma: no cover
         elif source_mode == "live" and row.usable:
             config = source_configs.get(row.source_id)
             feed_url = (config.discovery_feed_url(topic_id) if config else "") or row.feed_url
-            extra_hosts = frozenset(
-                [*config.content_hosts, *config.redirect_hosts] if config else []
-            )
-            try:
-                outcome = collect_live_source(
-                    row,
-                    feed_url=feed_url,
-                    topic_pack=active_pack,
-                    policy=fetch_policy_from(settings),
-                    cache=BlobCache(settings.blob_dir),
-                    limit=settings.live_article_limit,
-                    source_config=config,
-                    extra_hosts=extra_hosts,
+            if not feed_url:
+                # A source can be rights-cleared but have no daily feed (for example an
+                # archive-only sitemap). Disclose the gap instead of calling host validation.
+                refs = []
+                discovery_route = "no_daily_feed"
+            else:
+                extra_hosts = frozenset(
+                    [*config.content_hosts, *config.redirect_hosts] if config else []
                 )
-            except Exception as exc:  # a failed collector becomes a disclosed gap, not a crash
-                outcome = LiveSourceResult([], [], "live_feed", "official_feed", [str(exc)])
-            row_provenance = outcome.provenance
-            discovery_route = outcome.route
-            collector_errors = list(outcome.errors)
-            refs = [
-                f"fixture://{row.source_id}/{Path(article.blob_path).name}"
-                for article in outcome.articles
-                if not article.error and article.blob_path
-            ]
+                try:
+                    outcome = collect_live_source(
+                        row,
+                        feed_url=feed_url,
+                        topic_pack=active_pack,
+                        policy=fetch_policy_from(settings),
+                        cache=BlobCache(settings.blob_dir),
+                        limit=settings.live_article_limit,
+                        source_config=config,
+                        extra_hosts=extra_hosts,
+                    )
+                except Exception as exc:  # a failed collector becomes a disclosed gap, not a crash
+                    outcome = LiveSourceResult([], [], "live_feed", "official_feed", [str(exc)])
+                row_provenance = outcome.provenance
+                discovery_route = outcome.route
+                collector_errors = list(outcome.errors)
+                refs = [
+                    f"fixture://{row.source_id}/{Path(article.blob_path).name}"
+                    for article in outcome.articles
+                    if not article.error and article.blob_path
+                ]
         found, cov, row_gaps, row_events, row_rejected, row_offsets = _process_source(
             row,
             settings=settings,

@@ -82,13 +82,15 @@ def verify_quote(
         "date_in_window": publication_date is not None
         and window_start <= publication_date <= window_end,
         "attribution_present": _attribution_ok(
-            context, near_text, speaker, author, candidate.attribution_span, quote
+            context,
+            near_text,
+            speaker,
+            author,
+            candidate.attribution_span,
+            quote,
+            candidate.speaker_surface,
         ),
-        "speaker_resolved": bool(
-            speaker
-            and speaker != author
-            and re.search(rf"\b{re.escape(speaker)}\b", near_text, re.IGNORECASE)
-        ),
+        "speaker_resolved": _speaker_named(near_text, speaker, author, candidate.speaker_surface),
         "junk_free": _junk_free(norm_quote),
         "policy_flags_preserved": (
             "claim_only" in policy_flags
@@ -136,6 +138,22 @@ def _as_date(value: object) -> date | None:
     return None
 
 
+def _speaker_named(
+    near_text: str,
+    speaker: str,
+    author: str,
+    speaker_surface: str | None = None,
+) -> bool:
+    """Match a normalized speaker or its preserved surface name in nearby text."""
+    if not speaker or speaker == author:
+        return False
+    names = [speaker]
+    for alias in (speaker_surface, speaker.split()[-1] if len(speaker.split()) > 1 else ""):
+        if alias and alias != author and alias not in names:
+            names.append(alias)
+    return any(re.search(rf"\b{re.escape(name)}\b", near_text, re.IGNORECASE) for name in names)
+
+
 def _attribution_ok(
     context: str,
     near_text: str,
@@ -143,6 +161,7 @@ def _attribution_ok(
     author: str,
     attribution_span: str | None,
     quote: str,
+    speaker_surface: str | None = None,
 ) -> bool:
     """Require the named speaker (or byline) in the clause-local context of the span.
 
@@ -154,11 +173,7 @@ def _attribution_ok(
     if not normalise_text(quote):
         return False
     # A byline is valid attribution context but never a named speaker.
-    if (
-        speaker
-        and speaker != author
-        and re.search(rf"\b{re.escape(speaker)}\b", near_text, re.IGNORECASE)
-    ):
+    if _speaker_named(near_text, speaker, author, speaker_surface):
         return True
     return bool(author and re.search(rf"\b{re.escape(author)}\b", near_text, re.IGNORECASE))
 

@@ -35,6 +35,7 @@ def _audit_report(  # pragma: no cover
     source_mode: str = "fixtures",
     scope: str | None = None,
     should_persist: bool | None = None,
+    allow_empty_records: bool = False,
 ) -> dict[str, Any]:
     persist = settings.persist_to_postgres if should_persist is None else should_persist
     window_start, window_end = window(report_date, settings)
@@ -62,6 +63,8 @@ def _audit_report(  # pragma: no cover
         "no_llm_api_calls": settings.llm_provider.strip().lower() == "local",
     }
     informational = {"coverage_gaps_disclosed"}
+    if allow_empty_records:
+        informational.add("records_nonempty")
     if persist:
         informational.add("no_database_writes")
     if settings.llm_provider.strip().lower() == "openrouter":

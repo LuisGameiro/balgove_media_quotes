@@ -17,7 +17,14 @@ import pytest
 from conftest import settings_for
 from media_quotes import cli
 from media_quotes.adapters import BlobCache, FixtureSource
-from media_quotes.cli.common import EXIT_FAILURE, _load_registry, _run_id, _window, run_scope
+from media_quotes.cli.common import (
+    EXIT_FAILURE,
+    _load_registry,
+    _load_source_configs,
+    _run_id,
+    _window,
+    run_scope,
+)
 from media_quotes.cli.run import _do_run, _process_source
 from media_quotes.config import Settings
 from media_quotes.enums import AcquisitionProvenance
@@ -82,7 +89,20 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
 
 def _only_sources(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> None:
     rows = [row for row in _load_registry(settings) if row.source_id in _SOURCES]
+    configs = {
+        source_id: config
+        for source_id, config in _load_source_configs(settings).items()
+        if source_id in _SOURCES
+    }
+    # Most collector tests exercise Reuters as a normal feed. The real config is archive-only;
+    # the feedless-source regression below overrides this back to an empty URL.
+    configs["reuters"] = configs["reuters"].model_copy(
+        update={"feed_url": "https://example.com/reuters.xml"}
+    )
     monkeypatch.setattr("media_quotes.ingestion.collect._load_registry", lambda _settings: rows)
+    monkeypatch.setattr(
+        "media_quotes.ingestion.collect._load_source_configs", lambda _settings: configs
+    )
 
 
 def _success(
@@ -244,6 +264,57 @@ def test_one_collector_failure_is_a_disclosed_gap(
         gap["source_id"] == "reuters" and "feed timeout" in gap["detail"] for gap in collector_gaps
     )
     assert all(gap.get("provenance") == "live_feed" for gap in collector_gaps)
+
+
+def test_feedless_source_skips_collector_and_reports_no_daily_feed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    _only_sources(monkeypatch, settings)
+    configs = _load_source_configs(settings)
+    configs["reuters"] = configs["reuters"].model_copy(update={"feed_url": ""})
+    monkeypatch.setattr(
+        "media_quotes.ingestion.collect._load_source_configs", lambda _settings: configs
+    )
+    cache = BlobCache(settings.blob_dir)
+    calls, _kwargs_seen = _install_collector(
+        monkeypatch,
+        {
+            "guardian": _success(cache, "guardian"),
+            "bbc": _success(cache, "bbc"),
+            "reuters": _success(cache, "reuters"),
+        },
+    )
+
+    result = run_daily_pipeline(settings, report_date=REPORT_DATE, source_mode="live")
+
+    assert "reuters" not in calls
+    gap = next(item for item in result.gaps if item["source_id"] == "reuters")
+    assert gap["discovery_route"] == "no_daily_feed"
+    assert "live collector error" not in gap["detail"]
+
+
+def test_checked_mandatory_sources_without_relevant_quotes_publish_degraded_digest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    _only_sources(monkeypatch, settings)
+    empty = LiveSourceResult([], [], "live_feed", "official_feed", [])
+    _install_collector(
+        monkeypatch,
+        {"guardian": empty, "bbc": empty, "reuters": empty},
+    )
+
+    result = run_daily_pipeline(settings, report_date=REPORT_DATE, source_mode="live")
+
+    assert result.status == "partial"
+    assert result.digest_path is not None and result.digest_path.is_file()
+    assert not any("live collector error" in gap.get("detail", "") for gap in result.gaps)
+    assert {gap["source_id"] for gap in result.gaps} >= {"bbc", "reuters"}
+    assert result.audit_json_path is not None
+    report = json.loads(result.audit_json_path.read_text(encoding="utf-8"))
+    assert report["checks"]["records_nonempty"] is False
+    assert report["checks"]["gates_pass"] is True
 
 
 def test_all_mandatory_sources_failing_has_no_digest(

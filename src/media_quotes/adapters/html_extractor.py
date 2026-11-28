@@ -483,8 +483,10 @@ def parse_newspaper_html(
             if inferred != default_section:
                 span["section_id"] = inferred
         if span.get("speaker"):
-            final_speaker = normalise_speaker_name(str(span["speaker"]), article_text)
+            surface_speaker = str(span["speaker"])
+            final_speaker = normalise_speaker_name(surface_speaker, article_text)
             span["speaker"] = final_speaker
+            span["speaker_surface"] = surface_speaker
             quote_html = span.get("quote_html")
             if isinstance(quote_html, str) and quote_html:
                 span["quote_html"] = _sync_quote_html_speaker(quote_html, final_speaker)

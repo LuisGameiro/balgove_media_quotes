@@ -410,6 +410,7 @@ def evaluate_gold_set_report(
                 char_start=position,
                 char_end=position + len(quote_text),
                 speaker=span.get("speaker"),
+                speaker_surface=span.get("speaker_surface") or span.get("speaker"),
                 attribution_span=span.get("attribution_span"),
             )
             policy_flags = dict(adapter.policy_flags())

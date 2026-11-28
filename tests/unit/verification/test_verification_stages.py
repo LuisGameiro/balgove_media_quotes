@@ -191,7 +191,13 @@ _GHOST_META = {
 }
 
 
-def _attribution_case(speaker: str | None, *, span: str | None, text: str) -> Any:
+def _attribution_case(
+    speaker: str | None,
+    *,
+    span: str | None,
+    text: str,
+    surface: str | None = None,
+) -> Any:
     start = text.index(_QUOTE)
     cand = QuoteCandidate(
         quote_text=_QUOTE,
@@ -199,6 +205,7 @@ def _attribution_case(speaker: str | None, *, span: str | None, text: str) -> An
         char_start=start,
         char_end=start + len(_QUOTE),
         speaker=speaker,
+        speaker_surface=surface,
         attribution_span=span,
     )
     return verify_quote(
@@ -233,6 +240,19 @@ def test_named_speaker_in_context_is_resolved() -> None:
     result = _attribution_case("Anna Smith", span=None, text=text)
     assert result.checks["attribution_present"] is True
     assert result.checks["speaker_resolved"] is True
+
+
+def test_surface_name_resolves_to_normalized_full_speaker() -> None:
+    text = "Peskov said that " + _QUOTE + " The briefing ended."
+    result = _attribution_case(
+        "Dmitry Peskov",
+        span="Peskov said",
+        text=text,
+        surface="Peskov",
+    )
+    assert result.checks["attribution_present"] is True
+    assert result.checks["speaker_resolved"] is True
+    assert result.status == "verified"
 
 
 def test_byline_attribution_does_not_resolve_a_different_speaker() -> None:

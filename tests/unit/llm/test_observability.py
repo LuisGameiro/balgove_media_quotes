@@ -181,3 +181,60 @@ def test_cli_entry_defers_settings_and_observability_to_main(monkeypatch: Any) -
     # Settings and logging are loaded inside main(), so --help cannot be blocked by a bad .env.
     assert calls == []
     assert not hasattr(pipeline, "configure_observability")  # not per pipeline run
+
+
+def test_observation_span_disabled_never_configures_tracing(monkeypatch: Any) -> None:
+    configure = MagicMock()
+    monkeypatch.setattr(observability, "configure_observability", configure)
+
+    with observability.observation_span(
+        Settings(_env_file=None, otel_enabled=False), "mq.daily_pipeline", {"report_date": "x"}
+    ):
+        pass
+
+    configure.assert_not_called()
+
+
+def test_observation_span_without_tracer_is_noop(monkeypatch: Any) -> None:
+    monkeypatch.setattr(observability, "configure_observability", lambda _settings, **_kwargs: None)
+
+    with observability.observation_span(
+        Settings(_env_file=None, otel_enabled=True), "mq.daily_pipeline", {}
+    ):
+        pass
+
+
+def test_observation_span_passes_only_safe_attributes(monkeypatch: Any) -> None:
+    tracer = MagicMock()
+    monkeypatch.setattr(
+        observability, "configure_observability", lambda _settings, **_kwargs: tracer
+    )
+    attributes = {"report_date": "2026-11-19", "source_mode": "fixtures", "topic_id": "ukraine-war"}
+
+    with observability.observation_span(
+        Settings(_env_file=None, otel_enabled=True), "mq.daily_pipeline", attributes
+    ):
+        pass
+
+    tracer.start_as_current_span.assert_called_once_with("mq.daily_pipeline", attributes=attributes)
+    span = tracer.start_as_current_span.return_value
+    span.__enter__.assert_called_once_with()
+    span.__exit__.assert_called_once()
+
+
+def test_observation_span_propagates_exception(monkeypatch: Any) -> None:
+    tracer = MagicMock()
+    monkeypatch.setattr(
+        observability, "configure_observability", lambda _settings, **_kwargs: tracer
+    )
+
+    with (
+        pytest.raises(ValueError, match="boom"),
+        observability.observation_span(
+            Settings(_env_file=None, otel_enabled=True), "mq.historical_backfill", {}
+        ),
+    ):
+        raise ValueError("boom")
+
+    span = tracer.start_as_current_span.return_value
+    assert span.__exit__.call_args.args[0] is ValueError

@@ -26,7 +26,9 @@ from ..cli.common import (
     _queue_lock,
 )
 from ..config import DEFAULT_TOPIC_ID, Settings
+from ..db.locking import advisory_lock
 from ..exceptions import BudgetExceededError, ConfigError
+from ..observability import observation_span
 from ..pipeline import run_daily_pipeline
 from ..processing.export import atomic_write_text
 from .archive import discover_historical_articles
@@ -271,6 +273,53 @@ def _collect_source(
 
 
 def run_historical_backfill(
+    settings: Settings,
+    *,
+    start: date,
+    end: date,
+    max_cost: float,
+    topic_id: str | None = None,
+    source_ids: set[str] | None = None,
+    retry_empty: bool = False,
+    allow_paid: bool = False,
+    browser: bool = False,
+    orchestrator_run_id: str | None = None,
+    cancel_check: Any | None = None,
+) -> dict[str, Any]:
+    """Run a backfill under the shared lock and an optional tracing span."""
+    with (
+        advisory_lock(settings),
+        observation_span(
+            settings,
+            "mq.historical_backfill",
+            {
+                "start": start.isoformat(),
+                "end": end.isoformat(),
+                "topic_id": str(
+                    topic_id
+                    or getattr(settings, "active_topic", DEFAULT_TOPIC_ID)
+                    or DEFAULT_TOPIC_ID
+                ),
+                "sources": str(len(source_ids)) if source_ids is not None else "all",
+            },
+        ),
+    ):
+        return _run_historical_backfill_impl(
+            settings,
+            start=start,
+            end=end,
+            max_cost=max_cost,
+            topic_id=topic_id,
+            source_ids=source_ids,
+            retry_empty=retry_empty,
+            allow_paid=allow_paid,
+            browser=browser,
+            orchestrator_run_id=orchestrator_run_id,
+            cancel_check=cancel_check,
+        )
+
+
+def _run_historical_backfill_impl(
     settings: Settings,
     *,
     start: date,
