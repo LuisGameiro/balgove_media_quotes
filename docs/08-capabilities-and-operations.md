@@ -1,6 +1,6 @@
 # 08 — Capabilities and operations
 
-This is the operator's map of what the Media Quotes Collection System can actually do in this checkout. It combines the full command and script surface, the 28-source registry, Postgres/Neon, Streamlit and Dagster runbooks, and a prioritised audit backlog. The [command reference](05-command-reference.md) and its concern guides remain the detailed semantics; this page answers “what can I run, and what will it do?”.
+This is the operator's map of what the Media Quotes Collection System can actually do in this checkout. It combines the full command and script surface, the 26-source registry, Postgres/Neon, Streamlit and Dagster runbooks, and a prioritised audit backlog. The [command reference](05-command-reference.md) and its concern guides remain the detailed semantics; this page answers “what can I run, and what will it do?”.
 
 Snapshot date: 2026-11-27. The repository has extensive uncommitted work, so this page describes the files as they are in the working tree, not necessarily the last commit. Generated runtime files under `var/output/` are gitignored and are not portable evidence.
 
@@ -56,7 +56,7 @@ Key safety defaults:
 - `run_all.ps1` is a thin demo wrapper, not a production scheduler.
 ## Sources and rights
 
-There are 28 registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only 12 are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times. Anadolu and Yonhap are rights-approved but operationally blocked. AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
+There are 26 active registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only 12 are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times. Anadolu is archived under `data/retired_sources/` solely for approved gold-set evaluation, and Yonhap is deleted. AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
 
 The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it is enabled, has approved rights and a licence reference, has a permitted access mode, and uses an enumerable discovery method other than `web`. `availability_status` and `tier_block` are informational fields; they do not change the `usable` result. Reuters is therefore T0-usable despite its blocked route.
 
@@ -76,12 +76,10 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | Ukrainska Pravda | 4 | no | uk | no | live | sitemap |
 | Suspilne | 4 | no | uk | no | live | sitemap |
 | Interfax-Ukraine | 2 | yes | en | no | live | sitemap |
-| Anadolu Agency | 5 | no | en | yes | blocked | RSS |
 | The Hindu | 3 | yes | en | no | partial_body | RSS |
 | The Indian Express | 3 | yes | en | no | partial_body | RSS |
 | SCMP | 5 | no | en | no | partial_body | RSS |
 | Kyodo News | 5 | no | en | no | accessible_no_quotes | RSS |
-| Yonhap | 5 | no | en | no | blocked | RSS |
 | GDELT | 5 | no | en | no | discovery_only | licensed_database |
 | Guardian Open Platform | 5 | no | en | no | discovery_only | API |
 | New York Times APIs | 5 | no | en | no | blocked | RSS |
@@ -91,11 +89,11 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 | Xinhua | 3 | yes | en | yes | live | RSS |
 | Global Times | 3 | yes | en | yes | live | RSS |
 
-Six state-controlled sources are claim-only: Anadolu, RT, TASS, RIA Novosti, Xinhua and Global Times. Their material is labelled perspective and never treated as established fact.
+Five active state-controlled sources are claim-only: RT, TASS, RIA Novosti, Xinhua and Global Times. Their material is labelled perspective and never treated as established fact.
 
-BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Twelve Tier 1–3 sources are enabled; Anadolu and Yonhap are operationally blocked after canary failures, AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-body gaps; Anadolu remains claim-only.
+BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Twelve Tier 1–3 sources are enabled; AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-body gaps.
 
-Translation rights are unconfirmed for all registered routes, including Reuters and BBC. `TRANSLATION_MODE=translate` would currently skip every quote because no route has `translation_rights_confirmed=true`.
+Translation rights are approved for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk and RIA/ru; Reuters, BBC and the remaining routes are still unconfirmed. `TRANSLATION_MODE=off` remains the default. Enabling `translate` uses the approved routes only and still requires the pinned provider/model configuration.
 
 ### Onboarding another source
 
@@ -180,23 +178,24 @@ Start it locally with a password in `.env`:
 uv run streamlit run src/media_quotes/dashboard.py --server.address 127.0.0.1
 ```
 
-`DASHBOARD_PASSWORD` is required; the app also accepts `st.secrets`. The app binds to `127.0.0.1` by default, has XSRF protection, hides error details, and locks a session for 15 minutes after five failed attempts. A “remember me” cookie is valid for 30 days.
+`DASHBOARD_PASSWORD` is required; the app also accepts `st.secrets`. The app binds to `127.0.0.1` by default, has XSRF protection, and locks a session for 15 minutes after five failed attempts. A “remember me” cookie is valid for 30 days. The shipped `.streamlit/config.toml` sets `showErrorDetails = false` only for uncaught Streamlit tracebacks, and only when Streamlit loads that config directory (normally when launched from the repo root). The dashboard still renders its own operational diagnostics to an authenticated viewer, including Postgres query errors and Neo4j status details, so this setting is not a general error-redaction control.
 
-The dashboard has seven tabs:
+The dashboard has eight tabs:
 
 | Tab | Contents |
 | --- | --- |
 | Overview | Run date, verified quotes, coverage gaps, pending reviews, registered sources, latest five quotes |
-| Sources | Per-source coverage, 7/14/30-day heatmap, gaps by reason and details |
 | Digests | Canonical Markdown digests only |
-| Logs | Recent structured log events |
 | Quotes | Read-only governed JSONL browser with text, source, speaker, section, date and obsolete filters |
-| Data | Review queue, registry, schema summary, Postgres counts and Neo4j summary when enabled |
-| Graph | Neo4j divergence, speaker timeline, GraphRAG context, quote network and lineage |
+| Articles | Collected article metadata with title/URL filters and paging |
+| Sources | Source registry (T0 gate), per-source coverage, 7/14/30-day heatmap, gaps by reason and details |
+| Data | Review queue, schema summary, Postgres counts and Neo4j summary when enabled |
+| Graphs | Neo4j divergence, speaker timeline, GraphRAG context, quote network and lineage |
+| Logs | Recent structured log events from every JSONL log, newest by modification time |
 
 The quote browser loads the newest 500 governed records by default; callers can request all records. It never shows article bodies. Fixture and scoped artifacts are filtered from the main views.
 
-Deployment is still open work. For any hosted deployment, use HTTPS and a reverse proxy with real access control. The custom auth cookie is set by JavaScript and is not HttpOnly; the per-session lockout is not a distributed rate limit. The `dashboard` extra declares `streamlit>=1.35`, but the code uses `st.tabs(on_change=...)`, introduced in 1.55; the lockfile currently pins 1.67, so the locked environment works.
+Deployment is still open work. For any hosted deployment, use HTTPS and a reverse proxy with real access control. The custom auth cookie is set by JavaScript and is not HttpOnly; the per-session lockout is not a distributed rate limit. The `dashboard` extra now requires `streamlit>=1.55`, because the app uses `st.tabs(on_change=...)` and other 1.55-era component APIs; the lockfile pins a newer version, so the locked environment works. Older Streamlit releases are not covered by that declaration.
 
 ## Dagster
 
@@ -215,6 +214,8 @@ The current checkout has two live launch models. UI materialization is daemon-ma
 | `governance_audit_job` | Gold-set and retention assets |
 | `daily_digest_schedule` | Daily 07:00 UTC; code default stopped, check local/persisted state |
 | `tier1_six_hourly_schedule` | Every six hours; code default stopped, check local/persisted state |
+| `tier2_daily_schedule` | Daily 08:00 UTC; code default stopped, check local/persisted state |
+| `tier3_daily_schedule` | Daily 09:00 UTC; code default stopped, check local/persisted state |
 | `review_queue_sla_sensor` | Checks review queues every five minutes; code default stopped, check local/persisted state |
 
 Asset checks cover export schema, audit gates, gap disclosure, T0 boundary, quote rights limits, live-export provenance, gold-set thresholds and measured index bloat. The bloat check fails explicitly when measurement is unavailable rather than passing on a hardcoded zero.
@@ -361,19 +362,19 @@ Take a database backup before either destructive `--execute` command.
 
 ## Current workspace evidence
 
-The read-only repository checks pass: `scripts/ci/check_env_sync.py` reports 57 template keys, `scripts/ci/validate_data.py` reports all data files valid, and `scripts/ci/docs_qa.py` passes all checks.
+The read-only repository checks pass: `scripts/ci/check_env_sync.py` reports 69 template keys, `scripts/ci/validate_data.py` reports all data files valid, and `scripts/ci/docs_qa.py` passes all checks.
 
 The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-26. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 
 Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, false-quote rate is `0.0`, and `synthetic-v2` also measures topic recall and precision at `1.0`. These are synthetic checks, not proof of real-source completeness.
 
-Dagster now defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. The final rerun measures article recall at `0.92`, quote/span/metadata accuracy and category coverage at `1.0`, section accuracy at `0.9787`, speaker accuracy at `0.9149`, and judge kappa at `0.7962` with zero escalations using `nvidia/nemotron-3.5-lightning:free`. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. All acceptance checks pass. Approved `live-feed-v2` also still passes. Cached blobs from disabled sources are replayed with an evaluation-only adapter row; production collection rights remain unchanged.
+Dagster defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. The approved historical run measured article recall at `0.92`, quote/span/metadata accuracy and category coverage at `1.0`, section accuracy at `0.9787`, speaker accuracy at `0.9149`, and judge kappa at `0.7962` with zero escalations using `nvidia/nemotron-3.5-lightning:free`. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. A fresh offline lane rerun on 2026-11-28 remains red: article recall `0.60`, quote/span/metadata accuracy `0.4894`, speaker accuracy `0.7872`, and judge calibration disabled; see RV-20 in [09 — Review required](09-review-required.md). Labels and thresholds are unchanged. Cached blobs from disabled or retired sources are replayed with evaluation-only source metadata; production collection rights remain unchanged.
 
 A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The gold sets carry speaker labels and `mq eval` reports `speaker_accuracy=0.9149` for v3 and `0.9048` for v2; this remains informational rather than an acceptance threshold. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
 
 The completed 57-day run is local point-in-time evidence. It does not establish production
-readiness, legal sign-off or real-source completeness, and the live collection paths are not yet
-centralized behind a single Dagster-only control plane.
+readiness, legal sign-off or real-source completeness. Live collection paths are not yet centralized
+behind a single Dagster-only control plane; the approved policy is soft guidance, not a strict block.
 
 ## Remaining work
 

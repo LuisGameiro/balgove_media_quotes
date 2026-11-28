@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +11,7 @@ from typing import Any
 
 import pytest
 from pydantic import SecretStr
+from streamlit.material_icon_names import ALL_MATERIAL_ICONS
 
 import media_quotes.dashboard as dashboard
 from media_quotes.config import Settings
@@ -53,6 +56,7 @@ class MockSt:
         self.badges: list[str] = []
         self.charts: list[Any] = []
         self.tabs_created: list[str] = []
+        self.markdowns: list[str] = []
 
     def __enter__(self) -> MockSt:
         return self
@@ -133,7 +137,7 @@ class MockSt:
         return self
 
     def markdown(self, text: str) -> None:
-        pass
+        self.markdowns.append(text)
 
     def button(self, label: str, **kwargs: Any) -> bool:
         return self._button_clicks.get(label, False)
@@ -240,14 +244,17 @@ def test_dashboard_full_authenticated_flow(tmp_path: Path, monkeypatch: Any) -> 
     assert len(mock_st.metrics) == 5
     assert mock_st.tabs_created == [
         ":material/dashboard: Overview",
-        ":material/public: Sources",
         ":material/description: Digests",
-        ":material/terminal: Logs",
         ":material/format_quote: Quotes",
         ":material/article: Articles",
+        ":material/public: Sources",
         ":material/database: Data",
-        ":material/graph: Graph",
+        ":material/account_tree: Graphs",
+        ":material/terminal: Logs",
     ]
+    for label in mock_st.tabs_created:
+        icon = re.match(r":material/([a-z0-9_]+):", label)
+        assert icon is not None and icon.group(1) in ALL_MATERIAL_ICONS
     assert "Collected articles" in mock_st.subheaders
     assert any("collected overall" in caption for caption in mock_st.captions)
     assert mock_st.charts  # quotes-by-source bar chart
@@ -340,7 +347,7 @@ def test_articles_tab_paginates(tmp_path: Path, monkeypatch: Any) -> None:
     mock_st = PageTwoSt()
     monkeypatch.setattr(dashboard, "st", mock_st)
 
-    dashboard._render_articles(tmp_path / "blobs")
+    dashboard._render_articles(tmp_path / "blobs", [])
 
     assert len(mock_st.dataframes) == 1
     assert len(mock_st.dataframes[0]) == 50
@@ -349,7 +356,8 @@ def test_articles_tab_paginates(tmp_path: Path, monkeypatch: Any) -> None:
 
 
 def test_dashboard_helpers(tmp_path: Path, monkeypatch: Any) -> None:
-    assert dashboard.guidance() != ""
+    guidance = dashboard.guidance()
+    assert "--server.address 127.0.0.1" in guidance
     assert dashboard.schema_summary(tmp_path / "nonexistent.sql") == []
 
     sql_file = tmp_path / "schema.sql"
@@ -473,6 +481,13 @@ def test_auth_token_is_signed_and_expires(monkeypatch: Any) -> None:
     now = time.time()
     monkeypatch.setattr(dashboard.time, "time", lambda: now + 31 * 24 * 60 * 60)
     assert not dashboard._verify_auth_token(token, "secret")
+
+
+def test_auth_token_fails_closed_on_non_ascii_input() -> None:
+    # A hostile cookie must never raise out of the auth gate.
+    assert dashboard._verify_auth_token("café.signature", "secret") is False
+    assert dashboard._verify_auth_token("encoded.café", "secret") is False
+    assert dashboard._verify_auth_token("☃", "secret") is False
 
 
 def test_log_event_parses_json_and_keeps_bad_lines() -> None:
@@ -707,24 +722,31 @@ def test_neo4j_error_shows_the_failure_detail(tmp_path: Path, monkeypatch: Any) 
     monkeypatch.setattr(dashboard, "st", mock_st)
     monkeypatch.setattr(
         dashboard,
-        "graph_projection_summary",
-        lambda _: {"status": "error", "error": "authentication failed"},
-    )
-    monkeypatch.setattr(
-        dashboard,
         "graph_views",
-        lambda *_args, **_kwargs: {
-            "status": "connected",
-            "sync": {},
-            "divergence": [],
-            "context": [],
-            "speaker": [],
-            "lineage": {},
-        },
+        lambda *_args, **_kwargs: {"status": "error", "error": "authentication failed"},
     )
 
     dashboard.main(settings=settings)
-    assert any("Neo4j status: error (authentication failed)" in w for w in mock_st.writes)
+    assert any("Graph status: error (authentication failed)" in w for w in mock_st.writes)
+
+
+def test_graph_tab_reuses_loaded_result_between_reruns(monkeypatch: Any) -> None:
+    mock_st = MockSt(authenticated=True)
+    calls: list[int] = []
+
+    def fake_graph_views(*_args: Any, **_kwargs: Any) -> dict[str, str]:
+        calls.append(1)
+        return {"status": "error", "error": "boom"}
+
+    monkeypatch.setattr(dashboard, "st", mock_st)
+    monkeypatch.setattr(dashboard, "graph_views", fake_graph_views)
+    settings = Settings(_env_file=None)
+
+    dashboard._render_graph(settings, "ukraine-war")
+    dashboard._render_graph(settings, "ukraine-war")
+
+    assert len(calls) == 1
+    assert any("Graph status: error (boom)" in text for text in mock_st.writes)
 
 
 def test_db_counts_cache_key_is_a_sha256_digest(monkeypatch: Any) -> None:
@@ -732,8 +754,6 @@ def test_db_counts_cache_key_is_a_sha256_digest(monkeypatch: Any) -> None:
     digest = dashboard._remember_db_url(url)
     assert digest == hashlib.sha256(url.encode()).hexdigest()
     assert "hunter2" not in digest
-    # No credential-bearing URL is retained in module state.
-    assert dashboard._DB_COUNT_URLS == {}
 
     seen: list[str] = []
 
@@ -759,13 +779,6 @@ def test_db_counts_cache_key_is_a_sha256_digest(monkeypatch: Any) -> None:
 
     assert dashboard._make_db_counts_cached(record_key)(url) == {"sources": 2}
     assert seen_keys == [digest]
-
-
-def test_db_counts_does_not_cache_urls(monkeypatch: Any) -> None:
-    monkeypatch.setattr(dashboard, "_DB_COUNT_URLS", {})
-    dashboard._remember_db_url("postgresql://db/stale")
-    dashboard._remember_db_url("postgresql://db/fresh")
-    assert dashboard._DB_COUNT_URLS == {}
 
 
 class _FakeResult:
@@ -875,3 +888,123 @@ def test_db_counts_uses_reltuples_estimate_with_count_fallback(monkeypatch: Any)
         lambda url, **_kwargs: BrokenEngine(),
     )
     assert dashboard._db_counts("postgresql://db/quotes") == {"error": "SQLAlchemyError"}
+
+
+def test_overview_escapes_scraped_markdown(monkeypatch: Any) -> None:
+    evil = "[x](https://evil.invalid)"
+    mock_st = MockSt()
+    monkeypatch.setattr(dashboard, "st", mock_st)
+    dashboard._render_overview(
+        {},
+        [],
+        [],
+        0,
+        0,
+        [
+            {
+                "publication_date": "2026-11-20",
+                "quote_text_original": evil,
+                "source_name": evil,
+                "article_url": evil,
+            }
+        ],
+    )
+    rendered = "\n".join(mock_st.markdowns)
+    assert evil not in rendered
+    assert r"\[x\]\(https://evil\.invalid\)" in rendered
+    assert "https://evil.invalid)" not in rendered  # the hostile URL is not a live link
+
+    # A valid URL still links, but its scraped label cannot inject markup.
+    mock_st2 = MockSt()
+    monkeypatch.setattr(dashboard, "st", mock_st2)
+    dashboard._render_overview(
+        {},
+        [],
+        [],
+        0,
+        0,
+        [
+            {
+                "publication_date": "2026-11-20",
+                "quote_text_original": "clean",
+                "source_name": evil,
+                "article_url": "https://ok.invalid/story",
+            }
+        ],
+    )
+    assert any(
+        text == r"[\[x\]\(https://evil\.invalid\)](https://ok.invalid/story)"
+        for text in mock_st2.markdowns
+    )
+
+
+def test_recent_logs_orders_by_mtime_and_includes_backfill_and_batch(tmp_path: Path) -> None:
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir()
+    for name, event, when in (
+        ("run-1.jsonl", "run", 1_000),
+        ("batch-2.jsonl", "batch", 2_000),
+        ("backfill-3.jsonl", "backfill", 3_000),
+    ):
+        path = logs_dir / name
+        path.write_text(json.dumps({"event": event}) + "\n", encoding="utf-8")
+        os.utime(path, (when, when))
+    # A directory matching *.jsonl must be skipped, not raise on open.
+    (logs_dir / "locked.jsonl").mkdir()
+
+    events = [json.loads(line)["event"] for line in dashboard.recent_logs(logs_dir)]
+    assert events == ["backfill", "batch", "run"]
+
+
+def test_unreadable_artifacts_are_skipped(tmp_path: Path, monkeypatch: Any) -> None:
+    digests_dir = tmp_path / "digests"
+    (digests_dir / "2026-11-20.md").mkdir(parents=True)  # unreadable digest "file"
+    (digests_dir / "2026-11-19.md").write_text("# ok", encoding="utf-8")
+    assert dashboard.latest_digests(digests_dir) == [("2026-11-19", "# ok")]
+
+    audit_dir = tmp_path / "audit"
+    audit_dir.mkdir()
+    audit_path = audit_dir / "audit-2026-11-26.json"
+    audit_path.write_text(
+        json.dumps({"provenance": "live_feed", "report_date": "2026-11-26"}), encoding="utf-8"
+    )
+    real_stat = Path.stat
+
+    def locked_stat(self: Path) -> os.stat_result:
+        if self == audit_path:
+            raise OSError("locked")
+        return real_stat(self)
+
+    monkeypatch.setattr(Path, "stat", locked_stat)
+    assert dashboard._latest_audit(audit_dir) == {}
+
+
+def test_refresh_clears_data_and_resource_caches(tmp_path: Path, monkeypatch: Any) -> None:
+    class Cache:
+        def __init__(self) -> None:
+            self.cleared = 0
+
+        def clear(self) -> None:
+            self.cleared += 1
+
+    class RefreshSt(MockSt):
+        def __init__(self) -> None:
+            super().__init__(button_clicks={"Refresh data": True})
+            self.cache_data = Cache()
+            self.cache_resource = Cache()
+
+    mock_st = RefreshSt()
+    monkeypatch.setattr(dashboard, "st", mock_st)
+    settings = Settings(
+        _env_file=None,
+        dashboard_password=SecretStr("supersecretpassword123"),
+        audit_dir=tmp_path / "audit",
+        digest_dir=tmp_path / "digests",
+        logs_dir=tmp_path / "logs",
+        topics_dir=tmp_path / "topics",
+        export_dir=tmp_path / "exports",
+        sources_csv=REPO_ROOT / "data" / "sources.csv",
+    )
+    dashboard.main(settings=settings)
+    assert mock_st.cache_data.cleared == 1
+    assert mock_st.cache_resource.cleared == 1

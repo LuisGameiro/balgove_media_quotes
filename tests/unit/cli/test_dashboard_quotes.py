@@ -8,7 +8,15 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
-from media_quotes.dashboard import browse_quotes, filter_quotes, latest_digests, latest_quotes
+from media_quotes.dashboard import (
+    browse_all_quotes,
+    browse_quotes,
+    collected_articles,
+    coverage_from_quotes,
+    filter_quotes,
+    latest_digests,
+    latest_quotes,
+)
 
 
 def _row(
@@ -71,6 +79,119 @@ def test_browse_quotes_caps_the_default_view_at_500(tmp_path: Path) -> None:
     assert len(browse_quotes(export_dir)) == 500
     assert len(browse_quotes(export_dir, limit=10)) == 10
     assert len(browse_quotes(export_dir, limit=None)) == 501
+
+
+def test_browse_all_quotes_combines_runs_deduplicated_and_sorted(tmp_path: Path) -> None:
+    export_dir = tmp_path / "quotes"
+    export_dir.mkdir()
+    scoped = export_dir / "runs" / "live-t2"
+    scoped.mkdir(parents=True)
+    old = _row("Q-OLD")
+    new = _row("Q-NEW")
+    new["publication_date"] = "2026-11-20"
+    scoped_row = _row("Q-SCOPED")
+    scoped_row["publication_date"] = "2026-11-21"
+    (export_dir / "quotes-2026-11-19.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in (old, new)) + "\n", encoding="utf-8"
+    )
+    (scoped / "quotes-2026-11-19.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in (new, scoped_row)) + "\n", encoding="utf-8"
+    )
+
+    rows = browse_all_quotes(export_dir, topic_id="ukraine-war")
+    assert [row["quote_id"] for row in rows] == ["Q-SCOPED", "Q-NEW", "Q-OLD"]
+    assert {row["quote_id"]: row["run"] for row in rows} == {
+        "Q-SCOPED": "live-t2",
+        "Q-NEW": "canonical",
+        "Q-OLD": "canonical",
+    }
+    assert sorted(row["quote_id"] for row in browse_quotes(export_dir)) == [
+        "Q-NEW",
+        "Q-OLD",
+    ]
+
+
+def test_browse_all_quotes_dedupes_by_business_key_and_keeps_canonical(tmp_path: Path) -> None:
+    export_dir = tmp_path / "quotes"
+    export_dir.mkdir()
+    scoped = export_dir / "runs" / "live-t2"
+    scoped.mkdir(parents=True)
+    canonical = _row("Q-CANON")
+    scoped_copy = {**canonical, "quote_id": "Q-COPY", "publication_date": "2026-11-21"}
+    scoped_row = _row("Q-SCOPED")
+    scoped_row["publication_date"] = "2026-11-22"
+    (export_dir / "quotes-2026-11-19.jsonl").write_text(
+        json.dumps(canonical) + "\n", encoding="utf-8"
+    )
+    (scoped / "quotes-2026-11-19.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in (scoped_copy, scoped_row)) + "\n",
+        encoding="utf-8",
+    )
+
+    rows = browse_all_quotes(export_dir, topic_id="ukraine-war")
+    assert [row["quote_id"] for row in rows] == ["Q-SCOPED", "Q-CANON"]
+    assert {row["quote_id"]: row["run"] for row in rows} == {
+        "Q-SCOPED": "live-t2",
+        "Q-CANON": "canonical",
+    }
+
+
+def test_browse_all_quotes_skips_fixture_provenance(tmp_path: Path) -> None:
+    export_dir = tmp_path / "quotes"
+    export_dir.mkdir()
+    scoped = export_dir / "runs" / "live-t2"
+    scoped.mkdir(parents=True)
+    fixture = {**_row("Q-FIXTURE"), "provenance": "fixture"}
+    (export_dir / "quotes-2026-11-19.jsonl").write_text(
+        json.dumps(fixture) + "\n", encoding="utf-8"
+    )
+    (scoped / "quotes-2026-11-19.jsonl").write_text(
+        json.dumps(_row("Q-LIVE")) + "\n", encoding="utf-8"
+    )
+    assert [row["quote_id"] for row in browse_all_quotes(export_dir)] == ["Q-LIVE"]
+
+
+def test_coverage_from_quotes_counts_sources_and_window() -> None:
+    rows = [
+        {**_row("Q-1"), "source_id": "bbc", "publication_date": "2026-11-27"},
+        {**_row("Q-2"), "source_id": "bbc", "publication_date": "2026-11-27"},
+        {**_row("Q-3"), "source_id": "reuters", "publication_date": "2026-11-28"},
+        {**_row("Q-4"), "source_id": "tass", "publication_date": "2020-01-01"},
+    ]
+    assert coverage_from_quotes(rows, days=2) == [
+        {"date": "2026-11-28", "source_id": "reuters", "quotes": 1},
+        {"date": "2026-11-27", "source_id": "bbc", "quotes": 2},
+    ]
+
+
+def test_collected_articles_dedup_sorts_and_skips_bad_meta(tmp_path: Path) -> None:
+    blobs = tmp_path / "blobs"
+    (blobs / "bbc").mkdir(parents=True)
+    (blobs / "bbc" / "a.meta").write_text(
+        json.dumps(
+            {"source_id": "bbc", "title": "Old", "published": "2026-11-19", "url": "https://x/a"}
+        ),
+        encoding="utf-8",
+    )
+    (blobs / "bbc" / "b.meta").write_text(
+        json.dumps(
+            {"source_id": "bbc", "title": "New", "published": "2026-11-20", "url": "https://x/a"}
+        ),
+        encoding="utf-8",
+    )
+    (blobs / "bbc" / "bad.meta").write_text("not json", encoding="utf-8")
+    proof = tmp_path / "proof" / "raw" / "tass"
+    proof.mkdir(parents=True)
+    (proof / "c.meta").write_text(
+        json.dumps(
+            {"source_id": "tass", "title": "Proof", "published": "2026-11-21", "url": "https://x/c"}
+        ),
+        encoding="utf-8",
+    )
+
+    assert [
+        (row["published"], row["source_id"], row["run"]) for row in collected_articles(blobs)
+    ] == [("2026-11-21", "tass", "proof"), ("2026-11-19", "bbc", "raw")]
 
 
 def test_dashboard_readers_ignore_fixture_artifacts(tmp_path: Path) -> None:
@@ -287,7 +408,7 @@ def test_overview_shows_five_newest_quotes(tmp_path: Path) -> None:
         "import media_quotes.dashboard as dashboard\n"
         f"export_dir = Path({str(export_dir)!r})\n"
         "quotes = dashboard.latest_quotes(dashboard.browse_quotes(export_dir))\n"
-        "dashboard._render_overview({}, [], [], [], 0, quotes)\n"
+        "dashboard._render_overview({}, [], [], 0, 0, quotes)\n"
     )
 
     app = AppTest.from_string(script).run(timeout=15)

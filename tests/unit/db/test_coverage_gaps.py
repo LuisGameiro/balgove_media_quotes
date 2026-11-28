@@ -769,6 +769,24 @@ def test_render_digest_metadata_and_hidden_quotes() -> None:
     assert "%28" in markdown and "%29" in markdown and "%20" in markdown
 
 
+def test_render_digest_escapes_untrusted_article_metadata() -> None:
+    record = _record(
+        publication_name="[Daily](https://evil.example)",
+        article_author="[Jane](https://evil.example)",
+    ).model_copy(update={"article_name": "[Story](https://evil.example)"})
+    markdown = digest.render_digest(
+        [record],
+        report_date=REPORT_DATE,
+        window_start=REPORT_DATE,
+        window_end=REPORT_DATE,
+        sections=[("war_intensity", "War")],
+    )
+    assert r"\[Story\](https://evil.example)" in markdown
+    assert r"\[Daily\](https://evil.example)" in markdown
+    assert r"\[Jane\](https://evil.example)" in markdown
+    assert "  - [Story](https://evil.example)" not in markdown
+
+
 def test_render_digest_sanitises_non_https_url() -> None:
     markdown = digest.render_digest(
         [_record(article_url="example.invalid/plain")],
