@@ -10,6 +10,7 @@ import pytest
 from pydantic import SecretStr
 
 from media_quotes.ai.llm_live import LLMRequest
+from media_quotes.batch import build_batch_requests
 from media_quotes.cli.batch import (
     _apply_results,
     _extract_text,
@@ -144,6 +145,79 @@ def test_extract_text_rejects_incomplete_responses_results() -> None:
     )
     assert _extract_text(result({"status": "completed", "output_text": "Complete"})) == "Complete"
     assert _extract_text(result({"status": "success", "output_text": "Complete"})) == "Complete"
+
+
+def test_extract_text_rejects_truncated_finish_reasons() -> None:
+    def result(finish_reason: str) -> dict[str, object]:
+        return {
+            "response": {
+                "status_code": 200,
+                "body": {
+                    "output_text": "partial",
+                    "finish_reason": finish_reason,
+                    "choices": [
+                        {"message": {"content": "partial"}, "finish_reason": finish_reason}
+                    ],
+                },
+            }
+        }
+
+    for reason in ("length", "incomplete", "content_filter"):
+        assert _extract_text(result(reason)) is None
+    assert _extract_text({"response": {"status_code": 200, "body": {"output_text": "ok"}}}) == "ok"
+
+
+def test_batch_requests_request_json_output_on_supported_endpoints() -> None:
+    request = _make_req()
+    for endpoint in ("/v1/responses", "/v1/chat/completions"):
+        batch_requests, _ = build_batch_requests(
+            [request], model=request.model_snapshot, endpoint=endpoint
+        )
+        assert batch_requests[0].body["response_format"] == {"type": "json_object"}
+    other, _ = build_batch_requests([request], model=request.model_snapshot, endpoint="/v1/other")
+    assert "response_format" not in other[0].body
+
+
+def test_apply_results_never_caches_prose_as_a_structured_decision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+
+    from media_quotes.batch import custom_id
+    from media_quotes.config import Settings
+
+    @contextmanager
+    def fake_context(_settings: object) -> Iterator[MagicMock]:
+        yield MagicMock()
+
+    written: list[object] = []
+    monkeypatch.setattr("media_quotes.pipeline.default_session_context", fake_context)
+    monkeypatch.setattr(
+        "media_quotes.db.repository.upsert_decision_cache",
+        lambda session, entry, **kwargs: written.append(entry),
+        raising=False,
+    )
+    request = _make_req().model_copy(update={"decision_type": "judge"})
+
+    def result(text: str) -> dict[str, object]:
+        return {
+            "custom_id": custom_id(request.cache_key),
+            "response": {"body": {"model": request.model_snapshot, "output_text": text}},
+        }
+
+    applied, unmatched, failed = _apply_results(
+        Settings(_env_file=None), [result("A valid outcome text.")], [request]
+    )
+    assert (applied, unmatched, failed) == (0, 0, 1)
+    assert written == []
+
+    applied, unmatched, failed = _apply_results(
+        Settings(_env_file=None), [result('{"verdict":"confirm"}')], [request]
+    )
+    assert (applied, unmatched, failed) == (1, 0, 0)
+    assert len(written) == 1
 
 
 def test_apply_results_never_caches_plain_text_refusal(monkeypatch: pytest.MonkeyPatch) -> None:

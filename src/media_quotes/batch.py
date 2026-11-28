@@ -21,6 +21,7 @@ from .exceptions import DuplicateBatchRequestError
 STRICT = ConfigDict(strict=True, extra="forbid")
 MAX_BATCH_REQUESTS = 50_000
 MAX_BATCH_BYTES = 200_000_000
+_JSON_RESPONSE_ENDPOINTS = frozenset({"/v1/responses", "/v1/chat/completions"})
 
 
 class BatchRequest(BaseModel):
@@ -36,12 +37,12 @@ def custom_id(cache_key: str) -> str:
 
 
 def build_batch_requests(
-    requests: list[LLMRequest], *, model: str
+    requests: list[LLMRequest], *, model: str, endpoint: str = "/v1/responses"
 ) -> tuple[list[BatchRequest], dict[str, str]]:
     """Build inline requests and a custom_id -> cache_key map; reject duplicates.
 
     The map lets a caller write results into decision_cache without trusting the
-    provider's ordering.
+    provider's ordering. JSON output is requested only for endpoints that support it.
     """
     seen: dict[str, str] = {}
     out: list[BatchRequest] = []
@@ -50,17 +51,15 @@ def build_batch_requests(
         if cid in seen:
             raise DuplicateBatchRequestError(f"duplicate batch custom_id: {cid}")
         seen[cid] = item.cache_key
-        out.append(
-            BatchRequest(
-                custom_id=cid,
-                body={
-                    "model": model,
-                    "input": item.user_prompt,
-                    "instructions": item.system_prompt,
-                    "temperature": float(item.decoding_params.get("temperature", 0.0)),
-                },
-            )
-        )
+        body: dict[str, Any] = {
+            "model": model,
+            "input": item.user_prompt,
+            "instructions": item.system_prompt,
+            "temperature": float(item.decoding_params.get("temperature", 0.0)),
+        }
+        if endpoint in _JSON_RESPONSE_ENDPOINTS:
+            body["response_format"] = {"type": "json_object"}
+        out.append(BatchRequest(custom_id=cid, body=body))
     if len(out) > MAX_BATCH_REQUESTS:
         raise ValueError(f"batch exceeds {MAX_BATCH_REQUESTS} requests: {len(out)}")
     return out, seen

@@ -23,6 +23,10 @@ from ..risk_controls.budget import budget_gate
 from ..risk_controls.models import BackfillEstimate
 from .common import _PRICE_PER_CALL, EXIT_FAILURE, EXIT_OK
 
+# Decision types whose cached output must be a JSON object, never free-form prose.
+_STRUCTURED_DECISION_TYPES = frozenset({"judge", "translation", "data-audit"})
+_BAD_FINISH_REASONS = frozenset({"content_filter", "length", "incomplete"})
+
 
 def _load_requests(path: Path) -> list[LLMRequest]:
     payload: object = json.loads(path.read_text(encoding="utf-8"))
@@ -44,7 +48,7 @@ def _extract_text(result: dict[str, Any]) -> str | None:
     body = response.get("body")
     if not isinstance(body, dict) or body.get("error"):
         return None
-    if body.get("refusal"):
+    if body.get("refusal") or body.get("finish_reason") in _BAD_FINISH_REASONS:
         return None
     status = body.get("status")
     if status is not None and status not in {"completed", "success"}:
@@ -71,7 +75,7 @@ def _extract_text(result: dict[str, Any]) -> str | None:
     choices = body.get("choices")
     if isinstance(choices, list) and choices and isinstance(choices[0], dict):
         choice = choices[0]
-        if choice.get("finish_reason") == "content_filter":
+        if choice.get("finish_reason") in _BAD_FINISH_REASONS:
             return None
         message = choice.get("message")
         if isinstance(message, dict):
@@ -96,7 +100,7 @@ def _response_identity(result: dict[str, Any]) -> tuple[str, str]:
 
 def _require_matching_model(requests: list[LLMRequest], model: str) -> None:
     """Cache keys encode the model, so a batch must run under that same model."""
-    if not model.strip():
+    if model.strip().lower() in {"", "unset", "latest", "null", "none"}:
         raise ConfigError("BATCH_MODEL_SNAPSHOT must be pinned before applying a batch")
     if any(item.model_snapshot != model for item in requests):
         raise ConfigError(
@@ -135,6 +139,15 @@ def _apply_results(
             if contains_instruction_override(text) or is_refusal_text(text):
                 failed += 1  # never cache a refusal or an injected instruction
                 continue
+            if request.decision_type.lower() in _STRUCTURED_DECISION_TYPES:
+                try:
+                    payload = json.loads(text)
+                except json.JSONDecodeError:
+                    failed += 1  # prose is not a structured decision
+                    continue
+                if not isinstance(payload, dict):
+                    failed += 1
+                    continue
             entry = DecisionCacheEntry(
                 cache_key=request.cache_key,
                 model_snapshot=request.model_snapshot,
@@ -218,7 +231,9 @@ def _do_batch(
     if dry_run or not execute:
         requests = _load_requests(requests_path)
         batch_requests, _mapping = build_batch_requests(
-            requests, model=settings.batch_model_snapshot or "unset"
+            requests,
+            model=settings.batch_model_snapshot or "unset",
+            endpoint=settings.batch_endpoint,
         )
         payload = batch_payload(
             batch_requests,
@@ -264,7 +279,9 @@ def _do_batch(
 
     requests = _load_requests(requests_path)
     _require_matching_model(requests, settings.batch_model_snapshot)
-    batch_requests, _mapping = build_batch_requests(requests, model=settings.batch_model_snapshot)
+    batch_requests, _mapping = build_batch_requests(
+        requests, model=settings.batch_model_snapshot, endpoint=settings.batch_endpoint
+    )
     payload = batch_payload(
         batch_requests,
         model=settings.batch_model_snapshot,
