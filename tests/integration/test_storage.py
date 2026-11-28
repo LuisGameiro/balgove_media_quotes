@@ -191,6 +191,32 @@ def test_record_eval_run_is_idempotent() -> None:
     assert session.commit.call_count == 2
 
 
+def test_eval_id_changes_with_contract_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    import media_quotes.governance.evaluation as evaluation
+
+    session = MagicMock()
+    run_date = date(2026, 11, 19)
+
+    def make_eval_id() -> str:
+        return record_eval_run(
+            session,
+            gold_set_version="synthetic-v1",
+            report_date=run_date,
+            metrics={"article_recall": 1.0},
+            thresholds={"article_recall": 0.90},
+            passed=True,
+            commit=False,
+        )
+
+    monkeypatch.setattr(evaluation, "EVAL_CONTRACT_VERSION", "eval-contract-v3")
+    old_id = make_eval_id()
+    monkeypatch.setattr(evaluation, "EVAL_CONTRACT_VERSION", "eval-contract-v4")
+    new_id = make_eval_id()
+
+    assert old_id != new_id
+    assert len(old_id) == len(new_id) == 36
+
+
 def test_sync_gold_set_labels_persists_splits() -> None:
     session = MagicMock()
     session.execute.return_value.rowcount = 2
@@ -295,6 +321,9 @@ def test_quote_insert_collision_retries_with_remapped_id() -> None:
         def all(self):
             return self.rows
 
+        def fetchall(self):
+            return self.rows
+
     class CollisionSession:
         def __init__(self, taken_id: str) -> None:
             self.taken_id = taken_id
@@ -315,6 +344,7 @@ def test_quote_insert_collision_retries_with_remapped_id() -> None:
                 self.quote_attempts += 1
                 if self.quote_attempts == 1:
                     raise IntegrityError("INSERT", {}, Exception("duplicate canonical_quote_id"))
+                return RetryResult([(object(),)])
             return RetryResult()
 
         def begin_nested(self):
@@ -956,6 +986,8 @@ def test_fixture_quote_spans_are_skipped_for_live_articles() -> None:
                 if {column.key for column in statement.selected_columns} & {"provenance"}:
                     return ReplayResult(list(self.provenance_by_article.items()))
                 return ReplayResult([])
+            if isinstance(statement, Insert) and statement.table.name == "quotes":
+                return ReplayResult([(1,)])  # INSERT .. RETURNING row
             return ReplayResult([])
 
         def begin_nested(self):
@@ -1154,16 +1186,16 @@ def test_observed_audit_months_and_sync_storage_partitions() -> None:
     from media_quotes.db.repository import observed_audit_months, sync_storage_partitions
 
     class _Result:
-        rowcount = -1  # psycopg ON CONFLICT DO NOTHING -> fall back to attempted count
+        rowcount = -1  # psycopg ON CONFLICT DO NOTHING -> count the RETURNING rows instead
 
-        def __init__(self, months: list[datetime]) -> None:
-            self._months = months
+        def __init__(self, rows: list[Any]) -> None:
+            self._rows = rows
 
         def scalars(self) -> _Result:
             return self
 
-        def all(self) -> list[datetime]:
-            return self._months
+        def all(self) -> list[Any]:
+            return self._rows
 
     class _PartitionSession:
         def __init__(self, months: list[datetime]) -> None:
@@ -1173,7 +1205,9 @@ def test_observed_audit_months_and_sync_storage_partitions() -> None:
 
         def execute(self, statement: object) -> _Result:
             self.executed.append(statement)
-            return _Result(self.months if isinstance(statement, Select) else [])
+            if isinstance(statement, Select):
+                return _Result(self.months)
+            return _Result([1, 1])  # two INSERT .. RETURNING rows
 
         def commit(self) -> None:
             self.commits += 1

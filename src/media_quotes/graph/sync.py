@@ -14,7 +14,7 @@ from typing import Any
 from sqlalchemy import Engine, text
 
 from ..models import ExportQuoteRecord
-from .protocol import GraphSessionProtocol, GraphSyncStats
+from .protocol import GraphSessionProtocol, GraphSyncStats, consume_write
 from .queries import _normalize_speaker_key
 
 
@@ -71,9 +71,11 @@ MERGE (tm:Term {term_key: $term_key})
 MERGE (q)-[:MENTIONS]->(tm)
 """
 
+# Endpoints can fall outside a date-scoped sync; MERGE keeps the cross-day edge by
+# projecting a stub Quote with just its canonical id.
 _MERGE_SUPERSESSION_CYPHER = """
-MATCH (newer:Quote {canonical_quote_id: $newer_quote_id})
-MATCH (older:Quote {canonical_quote_id: $older_quote_id})
+MERGE (newer:Quote {canonical_quote_id: $newer_quote_id})
+MERGE (older:Quote {canonical_quote_id: $older_quote_id})
 MERGE (newer)-[sup:SUPERSEDES]->(older)
 SET sup.reason = $reason
 """
@@ -132,7 +134,7 @@ def project_records_to_graph(
         ):
             if rows:
                 try:
-                    session.run(cypher, {"rows": list(rows)})
+                    consume_write(session.run(cypher, {"rows": list(rows)}))
                 except Exception as exc:  # one batch failure must not abort the whole sync
                     errors.append(f"Error projecting batch: {exc}")
                     if cypher is _MERGE_QUOTES_CYPHER:
@@ -260,17 +262,22 @@ def project_records_to_graph(
         speakers_projected=len(speakers_seen),
         errors=errors,
     )
-    session.run(
-        _WRITE_SYNC_METADATA_CYPHER,
-        {
-            "last_synced_at": datetime.now(UTC).isoformat(),
-            "quotes_projected": stats.quotes_projected,
-            "sources_projected": stats.sources_projected,
-            "articles_projected": stats.articles_projected,
-            "speakers_projected": stats.speakers_projected,
-            "error_count": len(stats.errors),
-        },
-    )
+    try:
+        consume_write(
+            session.run(
+                _WRITE_SYNC_METADATA_CYPHER,
+                {
+                    "last_synced_at": datetime.now(UTC).isoformat(),
+                    "quotes_projected": stats.quotes_projected,
+                    "sources_projected": stats.sources_projected,
+                    "articles_projected": stats.articles_projected,
+                    "speakers_projected": stats.speakers_projected,
+                    "error_count": len(stats.errors),
+                },
+            )
+        )
+    except Exception as exc:
+        stats.errors.append(f"Error writing sync metadata: {exc}")
     return stats
 
 

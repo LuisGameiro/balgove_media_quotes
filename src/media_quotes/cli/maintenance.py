@@ -451,7 +451,7 @@ def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
     elif not fixture_ids:
         issues.append("neo4j unavailable: no fixture canonical_quote_id list from Postgres")
     else:
-        from ..graph import get_driver, graph_session
+        from ..graph import consume_write, get_driver, graph_session
 
         driver = None
         try:
@@ -460,7 +460,9 @@ def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
                 rows = graph.run(_NEO4J_COUNT_CYPHER, ids=fixture_ids).data()
                 planned["neo4j_quotes"] = int(rows[0]["count"]) if rows else 0
                 if execute:
-                    graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids)
+                    # Force the lazy write to complete before Postgres removes the ids;
+                    # a server-reported failure must abort with no Postgres deletion.
+                    consume_write(graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids))
                     deleted["neo4j_quotes"] = planned["neo4j_quotes"]
             neo4j = "ok"
         except Exception as exc:

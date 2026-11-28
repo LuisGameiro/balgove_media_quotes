@@ -29,6 +29,9 @@ def verify_export_integrity(
             reasons.append(f"duplicate_{label}:{','.join(duplicates[:5])}")
     fields = (
         "content_hash",
+        "quote_text_original",
+        "publication_date",
+        "verification",
         "quote_text_en",
         "section_id",
         "is_obsolete",

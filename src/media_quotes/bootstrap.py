@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ARRAY, JSON, Boolean, Column, Float, Integer, inspect
+from sqlalchemy import ARRAY, JSON, Boolean, Column, Date, DateTime, Float, Integer, Uuid, inspect
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import NoInspectionAvailable
 
@@ -55,6 +55,12 @@ def _empty_default_sql(column: Column[Any]) -> str:
         return "0"
     if isinstance(column.type, Float):
         return "0.0"
+    if isinstance(column.type, Uuid):
+        return "gen_random_uuid()"
+    if isinstance(column.type, DateTime):
+        return "now()"
+    if isinstance(column.type, Date):
+        return "CURRENT_DATE"
     return "''"
 
 
@@ -64,7 +70,10 @@ def _default_sql(column: Column[Any]) -> str:
         return str(getattr(server_default, "arg", server_default))
     default = column.default
     arg = getattr(default, "arg", None)
-    if default is not None and arg is not None and not callable(arg):
+    if callable(arg):
+        # SQLAlchemy wraps default=list/dict in a ctx-taking shim; _fn is the raw callable.
+        return _literal_sql(getattr(default, "_fn", arg)())
+    if default is not None and arg is not None:
         return _literal_sql(arg)
     return _empty_default_sql(column)
 
@@ -85,9 +94,15 @@ def _add_missing_columns(connection: Connection) -> None:
                 continue
             definition = column.type.compile(dialect=connection.dialect)
             not_null = " NOT NULL" if not column.nullable else ""
+            has_default = column.server_default is not None or column.default is not None
+            # A nullable column with no model default should stay NULL, not be backfilled
+            # with a synthetic epoch value.
+            default = (
+                f" DEFAULT {_default_sql(column)}" if not column.nullable or has_default else ""
+            )
             connection.exec_driver_sql(
                 f"ALTER TABLE {table.name} ADD COLUMN IF NOT EXISTS "
-                f"{column.name} {definition}{not_null} DEFAULT {_default_sql(column)}"
+                f"{column.name} {definition}{not_null}{default}"
             )
 
 

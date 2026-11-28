@@ -169,9 +169,18 @@ def test_sync_gold_set_labels_all_row_shapes(commit: bool) -> None:
         ],
         negative_candidates=[NegativeCandidate(quote_text="not a quote", reason="noise")],
     )
-    session = _Session()
+    session = _Session(result=_rows([{}, {}, {}]))
     assert repo.sync_gold_set_labels(session, gold, commit=commit) == 3
     assert session.commits == int(commit)
+
+
+def test_inserted_count_uses_returning_rows_when_rowcount_unknown() -> None:
+    result = _rows([{}, {}])
+    result.rowcount = -1
+    assert repo._inserted_count(result) == 2
+    empty = _rows([])
+    empty.rowcount = -1
+    assert repo._inserted_count(empty) == 0
 
 
 def test_sync_gold_set_labels_without_rows_skips_write() -> None:
@@ -243,7 +252,8 @@ def test_persist_articles_and_quotes_retries_id_collisions(
             seen["count"] += 1
             if seen["count"] <= failures:
                 raise IntegrityError("INSERT", {}, Exception("id collision"))
-        return MagicMock()
+            return _rows([{}])  # INSERT .. RETURNING yields one inserted row
+        return _rows([])
 
     session = _Session(execute=execute)
     if expected is None:
@@ -260,7 +270,7 @@ def test_persist_articles_and_quotes_skips_duplicate_spans() -> None:
     first = _record(quote_id="Q-20261001-0001")
     second = _record(quote_id="Q-20261001-0002")
     offsets = _offsets(first, second)
-    session = _Session()
+    session = _Session(result=MagicMock(rowcount=1))
     assert repo.persist_articles_and_quotes(session, [first, second], offsets) == (1, 1)
 
 
@@ -645,7 +655,7 @@ def test_observed_audit_months_and_sync_storage_partitions(monkeypatch: pytest.M
     month = date(2026, 10, 1)
     monkeypatch.setattr(repo, "observed_audit_months", lambda _session: [month])
     for commit in (True, False):
-        session = _Session()
+        session = _Session(result=MagicMock(rowcount=1))
         assert repo.sync_storage_partitions(session, commit=commit) == 1
         assert session.commits == int(commit)
 

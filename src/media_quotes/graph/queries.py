@@ -33,27 +33,48 @@ def fetch_sync_metadata(session: GraphSessionProtocol) -> dict[str, Any]:
 
 
 def fetch_supersession_lineage(session: GraphSessionProtocol, quote_id: str) -> dict[str, Any]:
-    """Retrieve the quote's immediate superseded and superseding links."""
+    """Retrieve all immediate superseded and superseding links for a quote."""
+    # Collect each side independently: two OPTIONAL MATCHes would emit a Cartesian
+    # product, so rows[0] would hide every link but one.
     query = """
     MATCH (q:Quote {canonical_quote_id: $quote_id})
+    WITH q
     OPTIONAL MATCH (q)-[sup:SUPERSEDES]->(ancestor:Quote)
+    WITH q, collect(CASE WHEN ancestor IS NULL THEN null ELSE {
+        quote_id: ancestor.canonical_quote_id,
+        quote_text: ancestor.quote_text_raw,
+        reason: sup.reason
+    } END) AS ancestors
     OPTIONAL MATCH (descendant:Quote)-[dsup:SUPERSEDES]->(q)
+    WITH q, ancestors, collect(CASE WHEN descendant IS NULL THEN null ELSE {
+        quote_id: descendant.canonical_quote_id,
+        quote_text: descendant.quote_text_raw,
+        reason: dsup.reason
+    } END) AS descendants
     RETURN q.canonical_quote_id AS quote_id,
            q.quote_text_raw AS quote_text,
            q.publication_date AS publication_date,
            q.is_obsolete AS is_obsolete,
-           ancestor.canonical_quote_id AS superseded_id,
-           ancestor.quote_text_raw AS superseded_text,
-           sup.reason AS supersession_reason,
-           descendant.canonical_quote_id AS superseded_by_id,
-           descendant.quote_text_raw AS superseded_by_text,
-           dsup.reason AS superseding_reason
+           [a IN ancestors WHERE a IS NOT NULL] AS superseded,
+           [d IN descendants WHERE d IS NOT NULL] AS superseded_by
     """
     res = session.run(query, {"quote_id": quote_id})
     rows = res.data()
     if not rows:
         return {}
-    return rows[0]
+    row = rows[0]
+    ancestors = row.get("superseded") or []
+    descendants = row.get("superseded_by") or []
+    return {
+        "quote_id": row.get("quote_id"),
+        "quote_text": row.get("quote_text"),
+        "publication_date": row.get("publication_date"),
+        "is_obsolete": row.get("is_obsolete"),
+        "superseded": ancestors,
+        "superseded_by": descendants,
+        "superseded_id": ancestors[0].get("quote_id") if ancestors else None,
+        "superseded_by_id": descendants[0].get("quote_id") if descendants else None,
+    }
 
 
 def fetch_speaker_timeline(

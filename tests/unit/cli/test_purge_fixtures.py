@@ -90,24 +90,36 @@ class _FakeSqlSession:
         self.commits += 1
 
 
+class _FakeSummary:
+    notifications: tuple[object, ...] = ()
+
+
 class _FakeCypherResult:
     def __init__(self, rows: list[dict[str, int]]) -> None:
         self._rows = list(rows)
+        self.consumed = False
 
     def data(self) -> list[dict[str, int]]:
         return list(self._rows)
+
+    def consume(self) -> _FakeSummary:
+        self.consumed = True
+        return _FakeSummary()
 
 
 class _FakeNeo4jSession:
     def __init__(self, count: int) -> None:
         self._count = count
         self.statements: list[tuple[str, dict[str, object]]] = []
+        self.last_result: _FakeCypherResult | None = None
 
     def run(self, cypher: str, **params: object) -> _FakeCypherResult:
         self.statements.append((cypher, params))
         if "DETACH DELETE" in cypher:
-            return _FakeCypherResult([])
-        return _FakeCypherResult([{"count": self._count}])
+            self.last_result = _FakeCypherResult([])
+        else:
+            self.last_result = _FakeCypherResult([{"count": self._count}])
+        return self.last_result
 
     def close(self) -> None:
         return None
@@ -184,6 +196,7 @@ def test_execute_issues_deletes_in_fk_order_and_detaches(
     assert len(detach) == 1
     assert detach[0][0] == _NEO4J_DELETE_CYPHER
     assert detach[0][1]["ids"] == IDS
+    assert graph.last_result is not None and graph.last_result.consumed
 
 
 def test_unavailable_services_are_reported_without_crashing(
@@ -273,6 +286,37 @@ def test_neo4j_delete_statement_failure_is_a_partial_failure(
     assert sql.commits == 0
     assert not any(statement.startswith("DELETE") for statement in sql.statements)
     assert [cypher for cypher, _ in graph.statements] == [_NEO4J_COUNT_CYPHER]
+
+
+def test_graph_delete_consume_failure_aborts_postgres_delete(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _FailOnConsumeResult(_FakeCypherResult):
+        def consume(self) -> _FakeSummary:
+            self.consumed = True
+            raise RuntimeError("graph write summary unavailable")
+
+    class _FailOnConsumeSession(_FakeNeo4jSession):
+        def run(self, cypher: str, **params: object) -> _FakeCypherResult:
+            result = super().run(cypher, **params)
+            if "DETACH DELETE" in cypher:
+                return _FailOnConsumeResult([])
+            return result
+
+    sql, _old_graph, driver = _install_fakes(monkeypatch)
+    graph = _FailOnConsumeSession(NEO4J_COUNT)
+    driver._session = graph
+    settings = _graph_settings(tmp_path)
+
+    assert _do_purge_fixtures(settings, execute=True) == EXIT_FAILURE
+    report = json.loads(capsys.readouterr().out)
+    assert report["postgres"] == "ok"
+    assert report["neo4j"] == "unavailable"
+    assert report["planned"]["neo4j_quotes"] == NEO4J_COUNT
+    assert report["deleted"]["neo4j_quotes"] == 0
+    assert any("graph write summary unavailable" in issue for issue in report["issues"])
+    assert sql.commits == 0
+    assert not any(statement.startswith("DELETE") for statement in sql.statements)
 
 
 def test_graph_cleanup_precedes_postgres_delete(

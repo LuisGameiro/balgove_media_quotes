@@ -43,13 +43,29 @@ from media_quotes.models import (
 class MockResult:
     """Mock result cursor for GraphSessionProtocol."""
 
-    def __init__(self, data: list[dict[str, Any]] | None = None) -> None:
+    def __init__(
+        self,
+        data: list[dict[str, Any]] | None = None,
+        *,
+        consume_error: Exception | None = None,
+        summary: Any = None,
+    ) -> None:
         self._data = data or []
+        self._consume_error = consume_error
+        self._summary = summary if summary is not None else object()
+        self.consume_calls = 0
 
     def data(self) -> list[dict[str, Any]]:
         # Match the real driver: data() returns the remainder and consumes it.
         rows, self._data = self._data, []
         return rows
+
+    def consume(self) -> Any:
+        self.consume_calls += 1
+        self._data = []
+        if self._consume_error is not None:
+            raise self._consume_error
+        return self._summary
 
     def __iter__(self) -> Any:
         return iter(self._data)
@@ -60,6 +76,7 @@ class MockSession:
 
     def __init__(self, query_responses: Mapping[str, list[dict[str, Any]]] | None = None) -> None:
         self.queries: list[tuple[str, Mapping[str, Any] | None]] = []
+        self.results: list[MockResult] = []
         self._responses = dict(query_responses or {})
 
     def run(
@@ -68,8 +85,12 @@ class MockSession:
         self.queries.append((query, parameters))
         for key, res in self._responses.items():
             if key in query:
-                return MockResult(res)
-        return MockResult([])
+                result = MockResult(res)
+                self.results.append(result)
+                return result
+        result = MockResult([])
+        self.results.append(result)
+        return result
 
     def close(self) -> None:
         pass
@@ -256,15 +277,79 @@ def test_failed_quote_batch_is_not_counted_as_projected() -> None:
     assert stats.errors
 
 
+def test_init_schema_consumes_every_write_result() -> None:
+    session = MockSession()
+    init_schema(session)
+    assert session.results
+    assert all(result.consume_calls == 1 for result in session.results)
+
+
+def test_schema_failing_result_is_not_silently_ignored() -> None:
+    class Notification:
+        severity = "ERROR"
+
+    class Summary:
+        notifications = (Notification(),)
+
+    class BadSummarySession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            result = super().run(query, parameters, **kwargs)
+            result._summary = Summary()
+            return result
+
+    with pytest.raises(RuntimeError, match="Neo4j write failed"):
+        init_schema(BadSummarySession())
+
+
+def test_projection_consumes_writes_and_reports_failing_result() -> None:
+    class FailingConsumeSession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            result = super().run(query, parameters, **kwargs)
+            result._consume_error = ConnectionError("write failed on consume")
+            return result
+
+    session = FailingConsumeSession()
+    stats = project_records_to_graph([_make_sample_record()], session)
+    assert stats.quotes_projected == 0
+    assert any("Error projecting batch" in error for error in stats.errors)
+    assert any("Error writing sync metadata" in error for error in stats.errors)
+    assert all(result.consume_calls == 1 for result in session.results)
+
+
+def test_supersession_survives_when_older_quote_is_outside_sync_scope() -> None:
+    session = MockSession()
+    # Only the newer day is in scope; the older endpoint is never projected as a quote.
+    newer = {
+        "quote_id": "Q-20261123-0001",
+        "source_id": "guardian",
+        "article_url": "https://example.invalid/new",
+        "publication_date": date(2026, 11, 23),
+        "content_hash": "b" * 64,
+        "notes": "supersedes: Q-20261120-0001",
+    }
+    stats = project_records_to_graph([newer], session)
+    assert not stats.errors
+    edge_query = next(query for query, _ in session.queries if "SUPERSEDES" in query)
+    assert "MERGE (newer:Quote" in edge_query
+    assert "MERGE (older:Quote" in edge_query
+    assert "MATCH (newer:Quote" not in edge_query
+    assert "MATCH (older:Quote" not in edge_query
+
+
 def test_graph_analytical_queries() -> None:
     lineage_row = {
         "quote_id": "Q-20261123-0001",
         "quote_text": "Delivery will accelerate",
         "publication_date": "2026-11-23",
         "is_obsolete": False,
-        "superseded_id": "Q-20261120-0001",
-        "superseded_text": "Talks are exploratory",
-        "supersession_reason": "Contract signed",
+        "superseded": [
+            {
+                "quote_id": "Q-20261120-0001",
+                "quote_text": "Talks are exploratory",
+                "reason": "Contract signed",
+            }
+        ],
+        "superseded_by": [],
     }
     speaker_rows = [
         {
@@ -320,6 +405,7 @@ def test_graph_analytical_queries() -> None:
     lineage = fetch_supersession_lineage(session, "Q-20261123-0001")
     assert lineage["quote_id"] == "Q-20261123-0001"
     assert lineage["superseded_id"] == "Q-20261120-0001"
+    assert lineage["superseded"][0]["reason"] == "Contract signed"
 
     timeline = fetch_speaker_timeline(session, "Andrii Kovalenko")
     assert len(timeline) == 1
@@ -332,6 +418,36 @@ def test_graph_analytical_queries() -> None:
     subgraph = fetch_graphrag_subgraph(session, topic_id="ukraine-war")
     assert len(subgraph) == 1
     assert subgraph[0]["speaker"] == "Andrii Kovalenko"
+
+
+def test_supersession_lineage_keeps_all_links_without_cartesian_product() -> None:
+    row = {
+        "quote_id": "Q-20261122-0001",
+        "quote_text": "Middle quote",
+        "publication_date": "2026-11-22",
+        "is_obsolete": True,
+        "superseded": [
+            {"quote_id": "Q-20261120-0001", "quote_text": "Old A", "reason": "reason-a"},
+            {"quote_id": "Q-20261120-0002", "quote_text": "Old B", "reason": "reason-b"},
+        ],
+        "superseded_by": [
+            {"quote_id": "Q-20261124-0001", "quote_text": "New A", "reason": "reason-c"},
+            {"quote_id": "Q-20261124-0002", "quote_text": "New B", "reason": "reason-d"},
+        ],
+    }
+    session = MockSession({"canonical_quote_id: $quote_id": [row]})
+    lineage = fetch_supersession_lineage(session, "Q-20261122-0001")
+    assert len(lineage["superseded"]) == 2
+    assert len(lineage["superseded_by"]) == 2
+    assert {item["quote_id"] for item in lineage["superseded"]} == {
+        "Q-20261120-0001",
+        "Q-20261120-0002",
+    }
+    assert {item["quote_id"] for item in lineage["superseded_by"]} == {
+        "Q-20261124-0001",
+        "Q-20261124-0002",
+    }
+    assert len(session.results) == 1
 
 
 def test_build_graph_context_pack() -> None:

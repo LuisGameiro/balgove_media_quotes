@@ -151,16 +151,20 @@ def sync_gold_set_labels(session: Session, gold_set: GoldSet, *, commit: bool = 
         return 0
     statement = pg_insert(gold_set_labels_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["label_id"])
-    result = session.execute(statement)
+    result = session.execute(statement.returning(gold_set_labels_table.c.label_id))
     if commit:
         session.commit()
-    return _inserted_count(result, len(rows))
+    return _inserted_count(result)
 
 
-def _inserted_count(result: object, attempted: int) -> int:
-    """psycopg reports -1 for INSERT .. ON CONFLICT DO NOTHING; fall back to attempted."""
+def _inserted_count(result: object) -> int:
+    """Exact affected-row count from INSERT .. RETURNING (rowcount may be unknown)."""
+    returned = getattr(result, "all", None)
+    rows = returned() if callable(returned) else None
+    if isinstance(rows, list):
+        return len(rows)
     rowcount = getattr(result, "rowcount", None)
-    return rowcount if isinstance(rowcount, int) and rowcount >= 0 else attempted
+    return rowcount if isinstance(rowcount, int) and rowcount >= 0 else 0
 
 
 # Bounded retry for concurrent backfills racing on the UNIQUE canonical_quote_id.
@@ -397,13 +401,13 @@ def persist_articles_and_quotes(
                 # A savepoint keeps the outer transaction usable after an id collision on
                 # PostgreSQL, where a failed statement otherwise aborts the whole transaction.
                 with session.begin_nested():
-                    result = session.execute(statement)
+                    result = session.execute(statement.returning(quotes_table.c.quote_id))
+                    inserted_quotes = _inserted_count(result)
             except IntegrityError:
                 if attempt == _QUOTE_ID_INSERT_ATTEMPTS - 1:
                     raise
                 # Another backfill took an id we guessed; reload the taken ids and retry.
                 continue
-            inserted_quotes = _inserted_count(result, len(quote_values))
             break
     if commit:
         session.commit()
@@ -476,10 +480,10 @@ def persist_quote_classifications(
 
     statement = pg_insert(quote_classifications_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["classification_id"])
-    result = session.execute(statement)
+    result = session.execute(statement.returning(quote_classifications_table.c.classification_id))
     if commit:
         session.commit()
-    return _inserted_count(result, len(rows))
+    return _inserted_count(result)
 
 
 def persist_digest_manifest(
@@ -590,10 +594,10 @@ def persist_obsolescence_flags(
             "superseded_by": statement.excluded.superseded_by,
         },
     )
-    result = session.execute(statement)
+    result = session.execute(statement.returning(obsolescence_flags_table.c.flag_id))
     if commit:
         session.commit()
-    return _inserted_count(result, len(rows))
+    return _inserted_count(result)
 
 
 def _run_uuid(run_id: str) -> UUID:
@@ -970,10 +974,10 @@ def sync_storage_partitions(session: Session, *, commit: bool = True) -> int:
     rows = [{"table_name": "audit_events", "month": month, "state": "hot"} for month in months]
     statement = pg_insert(storage_partitions_table).values(rows)
     statement = statement.on_conflict_do_nothing(index_elements=["table_name", "month"])
-    result = session.execute(statement)
+    result = session.execute(statement.returning(storage_partitions_table.c.month))
     if commit:
         session.commit()
-    return _inserted_count(result, len(rows))
+    return _inserted_count(result)
 
 
 def sync_sources(session: Session, rows: list[SourceRegistryRow], *, commit: bool = True) -> int:

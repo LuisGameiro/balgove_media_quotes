@@ -13,6 +13,7 @@ from .protocol import (
     GraphResultProtocol,
     GraphSessionProtocol,
     GraphSyncStats,
+    consume_write,
 )
 from .queries import (
     fetch_cross_tier_divergence,
@@ -34,6 +35,7 @@ __all__ = [
     "GraphSyncStats",
     "Neo4jResourceHandle",
     "check_graph_connectivity",
+    "consume_write",
     "fetch_cross_tier_divergence",
     "fetch_graphrag_subgraph",
     "fetch_speaker_timeline",

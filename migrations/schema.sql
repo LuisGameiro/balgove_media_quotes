@@ -2,8 +2,6 @@
 -- Bootstrap applies this file once (idempotently); there is no migration chain.
 -- All timestamps are UTC. Re-running is safe and preserves existing rows.
 
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
 -- Sources mirror the authoritative registry in data/sources.csv. docs/03-sources.md
 -- explains each row. The CHECK constraints are the T0 gate: a source may only be enabled
 -- when rights are approved, a licence reference exists, the access mode is permitted,
@@ -353,6 +351,18 @@ ALTER TABLE digests DROP CONSTRAINT IF EXISTS digests_provenance_check;
 ALTER TABLE digests ADD CONSTRAINT digests_provenance_check
     CHECK (provenance IN ('live_feed','manual_sample','fixture'));
 
--- Speaker resolution flag for databases created before the field existed.
-ALTER TABLE quotes ADD COLUMN IF NOT EXISTS speaker_resolved BOOLEAN NOT NULL DEFAULT false;
-UPDATE quotes SET speaker_resolved = true WHERE coalesce(speaker, '') <> '';
+-- Speaker resolution flag for databases created before the field existed. Backfill only
+-- when the column is first added; later runs must not overwrite deliberate false values.
+DO $speaker_resolved$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'quotes'
+          AND column_name = 'speaker_resolved'
+    ) THEN
+        ALTER TABLE quotes ADD COLUMN speaker_resolved BOOLEAN NOT NULL DEFAULT false;
+        UPDATE quotes SET speaker_resolved = true WHERE coalesce(speaker, '') <> '';
+    END IF;
+END
+$speaker_resolved$;

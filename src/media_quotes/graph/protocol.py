@@ -19,8 +19,6 @@ class GraphSyncStats:
     sources_projected: int = 0
     articles_projected: int = 0
     speakers_projected: int = 0
-    relationships_created: int = 0
-    last_synced_at: str = ""
     errors: list[str] = field(default_factory=list)
 
 
@@ -40,6 +38,19 @@ class GraphResultProtocol(Protocol):
     def __iter__(self) -> Any: ...
 
     def data(self) -> list[dict[str, Any]]: ...
+
+    def consume(self) -> Any: ...
+
+
+def consume_write(result: GraphResultProtocol) -> None:
+    """Force a lazy Neo4j write to complete and raise on a server-reported failure."""
+    summary = result.consume()
+    if summary is None:
+        raise RuntimeError("Neo4j write returned no summary")
+    notifications = getattr(summary, "notifications", ()) or ()
+    for notification in notifications:
+        if str(getattr(notification, "severity", "")).upper() == "ERROR":
+            raise RuntimeError(f"Neo4j write failed: {notification}")
 
 
 class GraphSessionProtocol(Protocol):

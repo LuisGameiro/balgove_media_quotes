@@ -34,6 +34,8 @@ def test_verify_export_integrity() -> None:
 @pytest.mark.parametrize(
     "field,value",
     [
+        ("quote_text_original", "Changed original text."),
+        ("publication_date", date(2026, 11, 1)),
         ("quote_text_en", "Changed translation."),
         ("section_id", "sanctions"),
         ("is_obsolete", True),
@@ -49,6 +51,23 @@ def test_restore_integrity_detects_metadata_changes(field: str, value: object) -
     if not records:
         pytest.skip("no fixture records in this environment")
     changed = [item.model_copy(update={field: value}) for item in records]
+    ok, reasons = verify_export_integrity(list(records), changed)
+    assert not ok and any("hash_changed" in reason for reason in reasons)
+
+
+def test_restore_integrity_detects_verification_changes() -> None:
+    from media_quotes.cli.run import _collect
+
+    settings = Settings(_env_file=None)
+    records, *_rest = _collect(settings, run_id="r", report_date=date(2026, 11, 19))
+    if not records:
+        pytest.skip("no fixture records in this environment")
+    changed = [
+        item.model_copy(
+            update={"verification": item.verification.model_copy(update={"method": "changed"})}
+        )
+        for item in records
+    ]
     ok, reasons = verify_export_integrity(list(records), changed)
     assert not ok and any("hash_changed" in reason for reason in reasons)
 

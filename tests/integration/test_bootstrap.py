@@ -110,7 +110,7 @@ def test_initialize_database_sets_local_retag_guc_when_allowed(tmp_path: Path) -
     ]
 
 
-def _harness(monkeypatch, tmp_path, present_columns):
+def _harness(monkeypatch, tmp_path, present_columns, table="articles"):
     from sqlalchemy.dialects import postgresql
 
     schema = tmp_path / "schema.sql"
@@ -123,10 +123,10 @@ def _harness(monkeypatch, tmp_path, present_columns):
 
     class FakeInspector:
         def get_table_names(self):
-            return ["articles"]
+            return [table]
 
         def get_columns(self, name):
-            assert name == "articles"
+            assert name == table
             return [{"name": column} for column in present_columns]
 
     monkeypatch.setattr(bootstrap, "inspect", lambda _connection: FakeInspector())
@@ -147,6 +147,84 @@ def test_initialize_database_adds_missing_model_column(monkeypatch, tmp_path) ->
         "ALTER TABLE articles ADD COLUMN IF NOT EXISTS "
         "provenance VARCHAR NOT NULL DEFAULT 'fixture'"
     ]
+
+
+def test_initialize_database_adds_nullable_timestamp_without_default(monkeypatch, tmp_path) -> None:
+    from media_quotes.db.tables import pipeline_runs_table
+
+    present = [c.name for c in pipeline_runs_table.columns if c.name != "finished_at"]
+    engine, connection, schema = _harness(monkeypatch, tmp_path, present, table="pipeline_runs")
+
+    assert bootstrap.initialize_database(engine, schema) == 1
+
+    executed = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
+    assert [sql for sql in executed if sql.startswith("ALTER TABLE")] == [
+        "ALTER TABLE pipeline_runs ADD COLUMN IF NOT EXISTS finished_at TIMESTAMP WITH TIME ZONE"
+    ]
+
+
+def test_initialize_database_adds_non_nullable_timestamp_with_now_default(
+    monkeypatch, tmp_path
+) -> None:
+    from sqlalchemy import Column, DateTime, MetaData, String, Table
+    from sqlalchemy.dialects import postgresql
+
+    schema = tmp_path / "schema.sql"
+    schema.write_text("SELECT 1;", encoding="utf-8")
+    connection = MagicMock()
+    connection.dialect = postgresql.dialect()
+    engine = MagicMock()
+    engine.begin.return_value.__enter__.return_value = connection
+
+    model_metadata = MetaData()
+    Table(
+        "events",
+        model_metadata,
+        Column("id", String, primary_key=True),
+        Column("created_at", DateTime(timezone=True), nullable=False),
+    )
+    monkeypatch.setattr(bootstrap, "metadata", model_metadata)
+
+    class FakeInspector:
+        def get_table_names(self):
+            return ["events"]
+
+        def get_columns(self, name):
+            return [{"name": "id"}]
+
+    monkeypatch.setattr(bootstrap, "inspect", lambda _connection: FakeInspector())
+
+    assert bootstrap.initialize_database(engine, schema) == 1
+
+    executed = [call.args[0] for call in connection.exec_driver_sql.call_args_list]
+    assert [sql for sql in executed if sql.startswith("ALTER TABLE")] == [
+        "ALTER TABLE events ADD COLUMN IF NOT EXISTS "
+        "created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now()"
+    ]
+
+
+def test_default_sql_uses_type_correct_empty_defaults() -> None:
+    from sqlalchemy import Column, Date, DateTime, Uuid
+
+    assert bootstrap._empty_default_sql(Column("d", Date)) == "CURRENT_DATE"
+    assert bootstrap._empty_default_sql(Column("t", DateTime)) == "now()"
+    assert bootstrap._empty_default_sql(Column("u", Uuid)) == "gen_random_uuid()"
+
+
+def test_default_sql_calls_wrapped_collection_defaults() -> None:
+    from sqlalchemy import JSON, Column
+
+    assert bootstrap._default_sql(Column("terms", JSON, default=list)) == "'[]'::jsonb"
+    assert bootstrap._default_sql(Column("meta", JSON, default=dict)) == "'{}'::jsonb"
+
+
+def test_schema_backfill_is_guarded_and_pgcrypto_is_absent() -> None:
+    sql = bootstrap._SCHEMA_SQL.read_text(encoding="utf-8")
+    assert "CREATE EXTENSION" not in sql
+    assert "DO $speaker_resolved$" in sql
+    assert "column_name = 'speaker_resolved'" in sql
+    assert "ALTER TABLE quotes ADD COLUMN IF NOT EXISTS speaker_resolved" not in sql
+    assert "ALTER TABLE quotes ADD COLUMN speaker_resolved" in sql
 
 
 def test_initialize_database_leaves_matching_columns(monkeypatch, tmp_path) -> None:

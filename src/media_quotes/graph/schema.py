@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Final
 
-from .protocol import GraphSessionProtocol
+from .protocol import GraphSessionProtocol, consume_write
 
 CONSTRAINTS: Final[tuple[str, ...]] = (
     "CREATE CONSTRAINT source_id_unique IF NOT EXISTS "
@@ -42,6 +42,6 @@ def init_schema(session: GraphSessionProtocol) -> list[str]:
     """
     applied: list[str] = []
     for stmt in CONSTRAINTS + INDEXES:
-        session.run(stmt)
+        consume_write(session.run(stmt))
         applied.append(stmt)
     return applied
