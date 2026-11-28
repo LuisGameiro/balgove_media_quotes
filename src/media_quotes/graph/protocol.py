@@ -48,10 +48,15 @@ def consume_write(result: GraphResultProtocol) -> None:
     summary = result.consume()
     if summary is None:
         raise RuntimeError("Neo4j write returned no summary")
-    notifications = getattr(summary, "notifications", ()) or ()
-    for notification in notifications:
-        if str(getattr(notification, "severity", "")).upper() == "ERROR":
-            raise RuntimeError(f"Neo4j write failed: {notification}")
+    status_objects = getattr(summary, "gql_status_objects", None)
+    if status_objects is None:  # Neo4j Python driver < 6
+        status_objects = getattr(summary, "notifications", ()) or ()
+    for status_object in status_objects:
+        severity = getattr(status_object, "severity", "")
+        # Neo4j 6 exposes severity as an enum-like value; earlier drivers use a string.
+        severity = getattr(severity, "value", severity)
+        if str(severity).upper() == "ERROR":
+            raise RuntimeError(f"Neo4j write failed: {status_object}")
 
 
 class GraphWriteTransactionProtocol(Protocol):

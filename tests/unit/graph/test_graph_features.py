@@ -305,6 +305,43 @@ def test_schema_failing_result_is_not_silently_ignored() -> None:
         init_schema(BadSummarySession())
 
 
+def test_schema_uses_gql_status_objects_when_available() -> None:
+    class Status:
+        severity = "ERROR"
+
+    class Summary:
+        gql_status_objects = (Status(),)
+
+    class BadSummarySession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            result = super().run(query, parameters, **kwargs)
+            result._summary = Summary()
+            return result
+
+    with pytest.raises(RuntimeError, match="Neo4j write failed"):
+        init_schema(BadSummarySession())
+
+
+def test_gql_status_enum_severity_is_detected() -> None:
+    class Severity:
+        value = "ERROR"
+
+    class Status:
+        severity = Severity()
+
+    class Summary:
+        gql_status_objects = (Status(),)
+
+    class BadSummarySession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            result = super().run(query, parameters, **kwargs)
+            result._summary = Summary()
+            return result
+
+    with pytest.raises(RuntimeError, match="Neo4j write failed"):
+        init_schema(BadSummarySession())
+
+
 def test_projection_consumes_writes_and_reports_failing_result() -> None:
     class FailingConsumeSession(MockSession):
         def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
