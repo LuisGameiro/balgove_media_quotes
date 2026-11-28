@@ -46,13 +46,13 @@ explicitly started remains `RUNNING` across daemon restarts until it is explicit
 Check **Automation** in the UI before starting the daemon. Flags alone are not a safe way to prove
 automation is off; only persisted state or the UI is authoritative.
 
-When enabled, the daily and Tier-1 schedules request `source_mode=live`; a manual asset run still
+When enabled, the daily and tiered schedules request `source_mode=live`; a manual asset run still
 uses fixtures unless configured otherwise. The launcher scripts export `.env` values so Dagster's
-Postgres instance config can read `DAGSTER_DATABASE_URL`. The daily digest runs at **07:00 UTC** and Tier-1 at
-00/06/12/18 UTC. The gap is deliberate: both schedules target the same partition, so an overlapping
-06:00 launch would run two live collections that write the same artifacts. A pipeline ending in
-`status=failed` fails the asset instead of recording a green materialization with `failed` in its
-metadata.
+Postgres instance config can read `DAGSTER_DATABASE_URL`. The full daily digest runs at **07:00 UTC**,
+Tier 1 at 00/06/12/18 UTC, Tier 2 at **08:00 UTC**, and Tier 3 at **09:00 UTC**. The daily slots avoid
+the Tier-1 hours, tiered runs use scoped artifact paths, and the collection concurrency limit
+serializes live work. A pipeline ending in `status=failed` fails the asset instead of recording a
+green materialization with `failed` in its metadata.
 
 `archive_backfill_job` is the batched archive runner. It has **no schedule** and is launched only by
 an operator. It walks the configured range in 5-day batches, each delegating to the same
@@ -122,8 +122,9 @@ Get-CimInstance Win32_Process |
   Format-List
 ```
 
-Live collection is not yet Dagster-only. The planned UI-only control plane, missing fetch/probe
-assets and cancellation work are tracked in [06 — What is left](06-whats-left.md).
+Live collection is not yet Dagster-only. Direct CLI paths remain available and print soft Dagster
+guidance; manual fetch/probe assets and cancellation support are implemented. A strict UI-only guard
+was not approved. See [06 — What is left](06-whats-left.md).
 
 ## Dashboard
 

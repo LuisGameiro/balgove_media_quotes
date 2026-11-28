@@ -83,7 +83,7 @@ concurrency and termination.
 
 **Default:** `source_mode: "fixtures"` — a safe replay of synthetic files under `var/output/fixtures`. Live collection requires explicit config (`source_mode: live`). The schedules request live; a manual asset run does not.
 
-**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. All acceptance checks currently pass; governance can still fail on future measured quality regressions. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
+**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. The approved historical run passed, but a fresh offline lane rerun on 2026-11-28 remains red (`article_recall=0.60`, quote/span/metadata accuracy `0.4894`, speaker accuracy `0.7872`, judge calibration disabled); see RV-20 in [09 — Review required](09-review-required.md). Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
 
 ## 5. Checks — what they protect
 
@@ -116,6 +116,8 @@ schedules/sensor through Dagster's persisted state. The UI and persisted state r
 | --- | --- | --- |
 | `daily_digest_schedule` | **07:00 UTC** | `daily_quotes_digest`, `source_mode=live` |
 | `tier1_six_hourly_schedule` | 00:00 / 06:00 / 12:00 / 18:00 UTC | `source_mode=live`, `tier=1` (mandatory tier-1 sources) |
+| `tier2_daily_schedule` | **08:00 UTC** | `source_mode=live`, `tier=2` |
+| `tier3_daily_schedule` | **09:00 UTC** | `source_mode=live`, `tier=3` |
 | `review_queue_sla_sensor` | every 300s | Obsolescence review queues, >24h SLA breaches |
 
 The daily run is at 07:00 so it never overlaps a tier-1 slot. Both schedules target the same partition, so overlapping launches would write the same artifacts. `cadence_hours` in the registry is metadata, not scheduler configuration.

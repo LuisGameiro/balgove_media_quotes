@@ -38,10 +38,12 @@ PARTITION_START = "2026-10-01"
 CODE_VERSION = "c4-daily-pipeline-v3"
 COLLECTION_CODE_VERSION = "c4-collection-actions-v1"
 GOVERNANCE_CODE_VERSION = "c4-governance-v1"
-# 07:00 avoids the 06:00 tier-1 slot (0 */6) so the two schedules never write one partition
-# concurrently.
+# Daily collection slots avoid the tier-1 six-hourly slots (00, 06, 12, 18).
+# Tiered runs use scoped artifact paths, and the collection concurrency limit serializes them.
 SCHEDULE_CRON = "0 7 * * *"
 TIER1_SCHEDULE_CRON = "0 */6 * * *"
+TIER2_SCHEDULE_CRON = "0 8 * * *"
+TIER3_SCHEDULE_CRON = "0 9 * * *"
 SCHEDULE_TIMEZONE = "UTC"
 
 _OBSERVABILITY_CONFIGURED = False
@@ -1529,6 +1531,50 @@ def build_definitions() -> dg.Definitions:
             ),
         )
 
+    @dg.schedule(
+        name="tier2_daily_schedule",
+        job=job,
+        cron_schedule=TIER2_SCHEDULE_CRON,
+        execution_timezone=SCHEDULE_TIMEZONE,
+        default_status=schedule_status,
+    )
+    def tier2_daily_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+        scheduled = getattr(context, "scheduled_execution_time", None)
+        partition = (
+            scheduled.date().isoformat()
+            if scheduled is not None
+            else datetime.now(UTC).date().isoformat()
+        )
+        return dg.RunRequest(
+            run_key=f"{partition}-tier2-daily",
+            partition_key=partition,
+            run_config=dg.RunConfig(
+                ops={"daily_quotes_digest": DailyPipelineConfig(tier=2, source_mode="live")}
+            ),
+        )
+
+    @dg.schedule(
+        name="tier3_daily_schedule",
+        job=job,
+        cron_schedule=TIER3_SCHEDULE_CRON,
+        execution_timezone=SCHEDULE_TIMEZONE,
+        default_status=schedule_status,
+    )
+    def tier3_daily_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+        scheduled = getattr(context, "scheduled_execution_time", None)
+        partition = (
+            scheduled.date().isoformat()
+            if scheduled is not None
+            else datetime.now(UTC).date().isoformat()
+        )
+        return dg.RunRequest(
+            run_key=f"{partition}-tier3-daily",
+            partition_key=partition,
+            run_config=dg.RunConfig(
+                ops={"daily_quotes_digest": DailyPipelineConfig(tier=3, source_mode="live")}
+            ),
+        )
+
     @dg.sensor(
         name="review_queue_sla_sensor",
         minimum_interval_seconds=300,
@@ -1645,7 +1691,12 @@ def build_definitions() -> dg.Definitions:
             retention_index_bloat_within_limit,
         ],
         jobs=[job, backfill_job, source_fetch_job, source_probe_job, prune_job, governance_job],
-        schedules=[daily_digest_schedule, tier1_six_hourly_schedule],
+        schedules=[
+            daily_digest_schedule,
+            tier1_six_hourly_schedule,
+            tier2_daily_schedule,
+            tier3_daily_schedule,
+        ],
         sensors=[review_queue_sla_sensor],
         resources=job_resource_defs,
     )

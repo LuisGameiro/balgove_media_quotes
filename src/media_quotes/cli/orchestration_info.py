@@ -12,6 +12,11 @@ from .common import EXIT_FAILURE, EXIT_OK
 
 
 def _do_dagster(settings: Settings) -> int:  # pragma: no cover - operator guidance
+    """Print loaded definitions and persisted automation state.
+
+    Reading Dagster instance state may initialize local instance storage; no schedules,
+    sensors, or materializations are started.
+    """
     if importlib.util.find_spec("dagster") is None:
         print(
             "Dagster is not installed. Install the extra with: uv sync --frozen --all-extras",
@@ -68,6 +73,10 @@ def _do_dagster(settings: Settings) -> int:  # pragma: no cover - operator guida
         "Dotenv flags: " + ", ".join(f"{key}={env_values.get(key, 'unset')}" for key in flag_keys)
     )
     os.environ.setdefault("DAGSTER_HOME", str((PROJECT_ROOT / "var" / "dagster").resolve()))
+    if settings.dagster_database_url is not None:
+        os.environ.setdefault(
+            "DAGSTER_DATABASE_URL", settings.dagster_database_url.get_secret_value()
+        )
     try:
         import dagster as dg
 
@@ -94,5 +103,5 @@ def _do_dagster(settings: Settings) -> int:  # pragma: no cover - operator guida
         "Start UI (Windows): powershell -ExecutionPolicy Bypass -File "
         ".\\scripts\\ops\\run_dagster.ps1"
     )
-    print(f"Persist to Postgres: PERSIST_TO_POSTGRES=true (current={settings.persist_to_postgres})")
+    print(f"Persist to Postgres: PERSIST_TO_POSTGRES={str(settings.persist_to_postgres).lower()}")
     return EXIT_OK

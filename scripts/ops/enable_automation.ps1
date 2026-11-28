@@ -44,7 +44,11 @@ if ($schedulesRequested) {
     if ($LASTEXITCODE -ne 0) { throw "dagster schedule start daily_digest_schedule failed with exit code $LASTEXITCODE" }
     & $Python -m dagster schedule start tier1_six_hourly_schedule -m media_quotes.orchestration
     if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier1_six_hourly_schedule failed with exit code $LASTEXITCODE" }
-    Write-Host "Started existing schedules daily_digest_schedule and tier1_six_hourly_schedule."
+    & $Python -m dagster schedule start tier2_daily_schedule -m media_quotes.orchestration
+    if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier2_daily_schedule failed with exit code $LASTEXITCODE" }
+    & $Python -m dagster schedule start tier3_daily_schedule -m media_quotes.orchestration
+    if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier3_daily_schedule failed with exit code $LASTEXITCODE" }
+    Write-Host "Started daily, tier1, tier2 and tier3 schedules."
 }
 if ($sensorRequested) {
     & $Python -m dagster sensor start review_queue_sla_sensor -m media_quotes.orchestration

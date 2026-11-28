@@ -14,7 +14,8 @@ uv run python -m media_quotes run --date 2026-11-23 --from-blobs
 ```
 
 This CLI path currently executes in the calling process. It is not supervised by the Dagster
-daemon; interrupt it in the terminal or background-task service that launched it.
+daemon; interrupt it in the terminal or background-task service that launched it. Live CLI commands
+print a non-blocking recommendation to use Dagster, but they continue to run.
 
 The gate is enforced at the HTTP boundary: HTTPS-only host allowlists, DNS-pinned IPs, a 10 MB byte
 cap and token-bucket spacing. A probe grants no rights; see [03 — Sources](03-sources.md).

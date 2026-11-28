@@ -112,6 +112,8 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
     assert [schedule.name for schedule in defs.schedules or []] == [
         "daily_digest_schedule",
         "tier1_six_hourly_schedule",
+        "tier2_daily_schedule",
+        "tier3_daily_schedule",
     ]
     assert [sensor.name for sensor in defs.sensors or []] == ["review_queue_sla_sensor"]
     assert _check_names(defs) == [
@@ -164,9 +166,14 @@ def test_schedule_emits_todays_partition_at_0700() -> None:
 
 
 def test_schedules_do_not_share_an_execution_hour() -> None:
-    # Daily at 07:00 must stay outside the tier-1 slots (00, 06, 12, 18) or both
-    # schedules launch two live runs that write the same partition artifacts.
-    assert int(SCHEDULE_CRON.split()[1]) % 6 != 0
+    # Daily collection slots must stay outside the tier-1 slots (00, 06, 12, 18).
+    daily_hours = {
+        int(orchestration.SCHEDULE_CRON.split()[1]),
+        int(orchestration.TIER2_SCHEDULE_CRON.split()[1]),
+        int(orchestration.TIER3_SCHEDULE_CRON.split()[1]),
+    }
+    assert len(daily_hours) == 3
+    assert daily_hours.isdisjoint({0, 6, 12, 18})
 
 
 def test_tier1_same_day_runs_get_distinct_stable_run_ids() -> None:
@@ -222,7 +229,7 @@ def test_schedules_request_live_collection_but_stay_stopped(
     monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
     defs = build_definitions()
     schedules = cast(list[ScheduleDefinition], list(defs.schedules or []))
-    for schedule, expected_tier in zip(schedules, (None, 1), strict=True):
+    for schedule, expected_tier in zip(schedules, (None, 1, 2, 3), strict=True):
         # Schedules ship STOPPED; enabling one later performs live collection.
         assert schedule.default_status == dg.DefaultScheduleStatus.STOPPED
         context = dg.build_schedule_context(

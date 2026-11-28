@@ -316,6 +316,89 @@ def test_nested_commands_dispatch_to_handlers(
     assert calls[6]["dry_run"] is False  # retention still observes Postgres read-only
 
 
+@pytest.mark.parametrize(
+    ("argv", "target", "handler"),
+    [
+        (["run", "--live"], "media_quotes.cli.run._do_run", "run"),
+        (["fetch", "--source-id", "bbc", "--live"], "media_quotes.cli.fetch._do_fetch", "fetch"),
+        (["backfill", "--live"], "media_quotes.cli.ops._do_backfill", "backfill"),
+        (
+            ["sources", "--action", "probe", "--source-id", "bbc", "--live"],
+            "media_quotes.cli.ops._do_sources",
+            "probe",
+        ),
+        (
+            [
+                "sources",
+                "--action",
+                "add",
+                "--source-id",
+                "new-source",
+                "--homepage-url",
+                "https://example.invalid",
+                "--probe",
+                "--live",
+            ],
+            "media_quotes.cli.ops._do_sources",
+            "add-probe",
+        ),
+        (
+            [
+                "sources",
+                "--action",
+                "backfill",
+                "--source-id",
+                "bbc",
+                "--max-cost",
+                "1",
+            ],
+            "media_quotes.cli.ops._do_sources",
+            "source-backfill",
+        ),
+    ],
+)
+def test_live_cli_paths_recommend_dagster_without_blocking(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+    capsys: Any,
+    argv: list[str],
+    target: str,
+    handler: str,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    _install_settings(monkeypatch, tmp_path)
+    _install_handler(monkeypatch, target, calls, handler)
+
+    assert main(argv) == EXIT_OK
+    assert len(calls) == 1
+    assert "use Dagster for live collection" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["run"],
+        ["fetch", "--source-id", "bbc"],
+        ["backfill"],
+        ["sources", "--action", "probe", "--source-id", "bbc"],
+    ],
+)
+def test_non_live_cli_paths_do_not_recommend_dagster(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, capsys: Any, argv: list[str]
+) -> None:
+    _install_settings(monkeypatch, tmp_path)
+    target = {
+        "run": "media_quotes.cli.run._do_run",
+        "fetch": "media_quotes.cli.fetch._do_fetch",
+        "backfill": "media_quotes.cli.ops._do_backfill",
+        "sources": "media_quotes.cli.ops._do_sources",
+    }[argv[0]]
+    _install_handler(monkeypatch, target, [], argv[0])
+
+    assert main(argv) == EXIT_OK
+    assert "use Dagster for live collection" not in capsys.readouterr().err
+
+
 def test_legacy_commands_reach_the_nested_handlers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any
 ) -> None:

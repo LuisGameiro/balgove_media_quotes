@@ -46,6 +46,14 @@ def _bootstrap(*, allow_legacy_retag: bool = False) -> int:
     return 0
 
 
+def _recommend_dagster_for_live() -> None:
+    print(
+        "Recommendation: use Dagster for live collection so runs share concurrency limits "
+        "and retain orchestration history (see `mq dagster`). Continuing with the CLI command.",
+        file=sys.stderr,
+    )
+
+
 def _do_doctor(settings: Settings) -> int:  # pragma: no cover
     result = _validate()
     if result != EXIT_OK:
@@ -409,13 +417,13 @@ def _build_parser() -> argparse.ArgumentParser:
     sync_p.add_argument(
         "--from-db", action="store_true", help="sync directly from Postgres quotes table"
     )
+    _add_date(sync_p)
+    _add_topic(sync_p)
     sync_p.add_argument(
         "--include-fixtures",
         action="store_true",
-        help="include fixture quotes when syncing directly from Postgres",
+        help="allow fixture-stamped records from Postgres or JSONL in the derived graph",
     )
-    _add_date(sync_p)
-    _add_topic(sync_p)
 
     lineage_p = graph_sub.add_parser("lineage", help="show supersession chain for a quote")
     lineage_p.add_argument("--quote-id", required=True, help="canonical quote id Q-YYYYMMDD-NNNN")
@@ -598,6 +606,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if command == "sources":
             action = str(getattr(args, "action", "list"))
+            live_source_action = (
+                action == "backfill"
+                or (action == "probe" and bool(getattr(args, "live", False)))
+                or (
+                    action == "add"
+                    and bool(getattr(args, "probe", False))
+                    and bool(getattr(args, "live", False))
+                )
+            )
+            if live_source_action:
+                _recommend_dagster_for_live()
             source_kwargs: dict[str, Any] = {
                 "tier": int(args.tier) if getattr(args, "tier", None) else None,
                 "rights_status": getattr(args, "rights_status", None),
@@ -629,6 +648,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         if command == "fetch":
             report_date = _parse_report_date(getattr(args, "date", None), settings)
+            if bool(args.live):
+                _recommend_dagster_for_live()
             return _do_fetch(
                 settings,
                 source_id=str(args.fetch_source_id),
@@ -640,6 +661,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if command == "run" or command == "digest" or (command == "audit" and sub_action == "run"):
             report_date = _parse_report_date(getattr(args, "date", None), settings)
             if command == "run":
+                if bool(getattr(args, "live", False)):
+                    _recommend_dagster_for_live()
                 source_mode = (
                     "live"
                     if getattr(args, "live", False)
@@ -752,6 +775,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 export_kwargs["topic_id"] = topic_arg
             return _do_export(settings, **export_kwargs)
         if command == "backfill":
+            if bool(getattr(args, "live", False)):
+                _recommend_dagster_for_live()
             start = (
                 _parse_report_date(args.from_date, settings)
                 if getattr(args, "from_date", None)
@@ -807,9 +832,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _do_graph_sync(
                     settings,
                     from_db=bool(getattr(args, "from_db", False)),
-                    include_fixtures=bool(getattr(args, "include_fixtures", False)),
                     report_date=report_date,
                     topic_id=topic_arg,
+                    include_fixtures=bool(getattr(args, "include_fixtures", False)),
                 )
             if action == "lineage":
                 return _do_graph_lineage(settings, quote_id=str(args.quote_id))
