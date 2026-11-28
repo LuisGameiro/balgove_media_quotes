@@ -44,6 +44,9 @@ SCHEDULE_CRON = "0 7 * * *"
 TIER1_SCHEDULE_CRON = "0 */6 * * *"
 TIER2_SCHEDULE_CRON = "0 8 * * *"
 TIER3_SCHEDULE_CRON = "0 9 * * *"
+BLOB_PRUNE_PLAN_CRON = "30 4 * * *"
+# Five-field Dagster equivalent of the owner's "0 5 * * * 1" shorthand (Monday 05:00 UTC).
+BLOB_PRUNE_EXECUTE_CRON = "0 5 * * 1"
 SCHEDULE_TIMEZONE = "UTC"
 
 _OBSERVABILITY_CONFIGURED = False
@@ -164,6 +167,7 @@ class BlobPruneConfig(dg.Config):
 
     tombstones_path: str
     execute: bool = False
+    report_date: str | None = None
 
 
 class CheckConfig(dg.Config):
@@ -267,7 +271,8 @@ def _load_audit_report(
     ]
     if not candidates:
         return {}
-    return cast(dict[str, Any], json.loads(max(candidates)[2].read_text(encoding="utf-8")))
+    newest = max(candidates, key=lambda item: (item[1], item[0]))[2]
+    return cast(dict[str, Any], json.loads(newest.read_text(encoding="utf-8")))
 
 
 def _provenance_from_report(report: dict[str, Any]) -> AcquisitionProvenance:
@@ -282,6 +287,19 @@ def _selected_audit(
     """Return the selected audit report and its provenance (live wins over fixtures)."""
     report = _load_audit_report(settings, report_date, topic_id)
     return report, _provenance_from_report(report)
+
+
+def _empty_live_export_allowed(
+    report: Mapping[str, Any], provenance: AcquisitionProvenance
+) -> bool:
+    checks = report.get("checks", {})
+    return bool(
+        report.get("source_mode") == "live"
+        and provenance in _LIVE_PROVENANCES
+        and report.get("coverage_gaps")
+        and checks.get("gates_pass") is True
+        and checks.get("coverage_gaps_disclosed") is True
+    )
 
 
 def _store_path(
@@ -315,7 +333,7 @@ def _check_topic(
         return _clean_slug(requested, settings.active_topic)
     candidates = _audit_candidates(settings, report_date, provenance)
     if candidates:
-        return max(candidates)[3]
+        return max(candidates, key=lambda item: (item[1], item[0]))[3]
     return settings.active_topic
 
 
@@ -934,18 +952,33 @@ def build_definitions() -> dg.Definitions:
         config: BlobPruneConfig,
         settings: dg.ResourceParam[Settings],
     ) -> dict[str, Any]:
-        from pathlib import Path as _Path
-
         from .cli.maintenance import _do_blob_prune
+        from .governance.blob_prune import load_tombstones
 
-        tombstones = _Path(config.tombstones_path)
+        tombstones = Path(config.tombstones_path)
         if not tombstones.is_file():
             raise ValueError(f"tombstone file not found: {config.tombstones_path}")
-        exit_code = _do_blob_prune(settings, tombstones_path=tombstones, execute=config.execute)
+        if config.execute and not load_tombstones(tombstones):
+            raise dg.Failure("Refusing blob prune: reviewed tombstone manifest is empty")
+        if config.report_date is None:
+            today = settings.report_date
+        else:
+            try:
+                today = date.fromisoformat(config.report_date)
+            except ValueError as exc:
+                raise dg.Failure(
+                    f"Invalid report_date {config.report_date!r}; expected YYYY-MM-DD"
+                ) from exc
+        exit_code = _do_blob_prune(
+            settings, tombstones_path=tombstones, execute=config.execute, today=today
+        )
+        if exit_code != 0:
+            raise dg.Failure(f"Blob prune refused deletion (exit_code={exit_code})")
         result = {
             "tombstones": str(tombstones),
             "execute": config.execute,
             "exit_code": exit_code,
+            "report_date": today.isoformat(),
             "orchestrator_run_id": _dagster_run_id(context),
         }
         context.add_output_metadata(result)
@@ -1154,21 +1187,21 @@ def build_definitions() -> dg.Definitions:
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, provenance = _selected_audit(app_settings, report_date, topic)
-        records = read_jsonl(
-            _store_path(
-                app_settings,
-                report_date,
-                topic,
-                provenance,
-                scope=report.get("artifact_scope"),
-            )
+        path = _store_path(
+            app_settings,
+            report_date,
+            topic,
+            provenance,
+            scope=report.get("artifact_scope"),
         )
+        records = read_jsonl(path)
+        empty_allowed = path.is_file() and _empty_live_export_allowed(report, provenance)
         return dg.AssetCheckResult(
-            passed=bool(records),
+            passed=bool(records) or empty_allowed,
             severity=dg.AssetCheckSeverity.ERROR,
             metadata={"topic_id": topic, "quote_count": len(records)},
             description="No strict quote records were found for the partition"
-            if not records
+            if not records and not empty_allowed
             else None,
         )
 
@@ -1258,10 +1291,11 @@ def build_definitions() -> dg.Definitions:
             )
         records = read_jsonl(path)
         if not records:
+            empty_allowed = _empty_live_export_allowed(report, provenance)
             return dg.AssetCheckResult(
-                passed=False,
+                passed=empty_allowed,
                 severity=dg.AssetCheckSeverity.ERROR,
-                description="Store file contains zero records",
+                description="Store file contains zero records" if not empty_allowed else None,
             )
         registry = {row.source_id: row for row in _load_registry(app_settings)}
         violations: list[str] = []
@@ -1318,10 +1352,11 @@ def build_definitions() -> dg.Definitions:
             )
         records = read_jsonl(path)
         if not records:
+            empty_allowed = _empty_live_export_allowed(report, provenance)
             return dg.AssetCheckResult(
-                passed=False,
+                passed=empty_allowed,
                 severity=dg.AssetCheckSeverity.ERROR,
-                description="Store file contains zero records",
+                description="Store file contains zero records" if not empty_allowed else None,
             )
         decision = apply_rights_limits(records, max_quote_words=app_settings.max_quote_words)
         passed = len(decision.rejected) == 0
@@ -1480,7 +1515,7 @@ def build_definitions() -> dg.Definitions:
     prune_job = dg.define_asset_job(
         name="scheduled_blob_prune_job",
         selection=[scheduled_blob_prune],
-        tags={"domain": "media_quotes", "contract": "RETENTION"},
+        tags={"domain": "media_quotes", "contract": "RETENTION", "collection": "media_quotes"},
     )
 
     governance_job = dg.define_asset_job(
@@ -1572,6 +1607,58 @@ def build_definitions() -> dg.Definitions:
             partition_key=partition,
             run_config=dg.RunConfig(
                 ops={"daily_quotes_digest": DailyPipelineConfig(tier=3, source_mode="live")}
+            ),
+        )
+
+    @dg.schedule(
+        name="daily_blob_prune_plan_schedule",
+        job=prune_job,
+        cron_schedule=BLOB_PRUNE_PLAN_CRON,
+        execution_timezone=SCHEDULE_TIMEZONE,
+        default_status=schedule_status,
+    )
+    def daily_blob_prune_plan_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+        scheduled = getattr(context, "scheduled_execution_time", None)
+        report_date = (
+            scheduled.date().isoformat()
+            if scheduled is not None
+            else datetime.now(UTC).date().isoformat()
+        )
+        tombstones = get_settings().output_dir / "tombstones.json"
+        return dg.RunRequest(
+            run_key=f"{report_date}-blob-prune-plan",
+            run_config=dg.RunConfig(
+                ops={
+                    "scheduled_blob_prune": BlobPruneConfig(
+                        tombstones_path=str(tombstones), execute=False, report_date=report_date
+                    )
+                }
+            ),
+        )
+
+    @dg.schedule(
+        name="weekly_blob_prune_execute_schedule",
+        job=prune_job,
+        cron_schedule=BLOB_PRUNE_EXECUTE_CRON,
+        execution_timezone=SCHEDULE_TIMEZONE,
+        default_status=schedule_status,
+    )
+    def weekly_blob_prune_execute_schedule(context: dg.ScheduleEvaluationContext) -> dg.RunRequest:
+        scheduled = getattr(context, "scheduled_execution_time", None)
+        report_date = (
+            scheduled.date().isoformat()
+            if scheduled is not None
+            else datetime.now(UTC).date().isoformat()
+        )
+        tombstones = get_settings().output_dir / "tombstones.json"
+        return dg.RunRequest(
+            run_key=f"{report_date}-blob-prune-execute",
+            run_config=dg.RunConfig(
+                ops={
+                    "scheduled_blob_prune": BlobPruneConfig(
+                        tombstones_path=str(tombstones), execute=True, report_date=report_date
+                    )
+                }
             ),
         )
 
@@ -1696,6 +1783,8 @@ def build_definitions() -> dg.Definitions:
             tier1_six_hourly_schedule,
             tier2_daily_schedule,
             tier3_daily_schedule,
+            daily_blob_prune_plan_schedule,
+            weekly_blob_prune_execute_schedule,
         ],
         sensors=[review_queue_sla_sensor],
         resources=job_resource_defs,

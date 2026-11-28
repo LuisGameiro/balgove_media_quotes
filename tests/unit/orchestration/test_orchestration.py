@@ -114,6 +114,8 @@ def test_definitions_expose_asset_job_checks_and_schedule() -> None:
         "tier1_six_hourly_schedule",
         "tier2_daily_schedule",
         "tier3_daily_schedule",
+        "daily_blob_prune_plan_schedule",
+        "weekly_blob_prune_execute_schedule",
     ]
     assert [sensor.name for sensor in defs.sensors or []] == ["review_queue_sla_sensor"]
     assert _check_names(defs) == [
@@ -229,7 +231,7 @@ def test_schedules_request_live_collection_but_stay_stopped(
     monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
     defs = build_definitions()
     schedules = cast(list[ScheduleDefinition], list(defs.schedules or []))
-    for schedule, expected_tier in zip(schedules, (None, 1, 2, 3), strict=True):
+    for schedule, expected_tier in zip(schedules[:4], (None, 1, 2, 3), strict=True):
         # Schedules ship STOPPED; enabling one later performs live collection.
         assert schedule.default_status == dg.DefaultScheduleStatus.STOPPED
         context = dg.build_schedule_context(
@@ -244,6 +246,41 @@ def test_schedules_request_live_collection_but_stay_stopped(
         run_config = request.run_config["ops"]["daily_quotes_digest"]["config"]
         assert run_config["source_mode"] == "live"
         assert run_config.get("tier") == expected_tier
+
+
+def test_blob_prune_schedules_pin_report_date_and_resolve_tombstones_late(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import dagster as dg
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    defs = build_definitions()
+    # The manifest path is read at evaluation time, not from the settings captured by defs.
+    evaluated = _make_settings(tmp_path).model_copy(update={"output_dir": tmp_path / "evaluated"})
+    monkeypatch.setattr(orchestration, "get_settings", lambda: evaluated)
+    schedules = cast(list[ScheduleDefinition], list(defs.schedules or []))
+    plan = next(s for s in schedules if s.name == "daily_blob_prune_plan_schedule")
+    execute = next(s for s in schedules if s.name == "weekly_blob_prune_execute_schedule")
+    assert plan.cron_schedule == orchestration.BLOB_PRUNE_PLAN_CRON == "30 4 * * *"
+    assert execute.cron_schedule == orchestration.BLOB_PRUNE_EXECUTE_CRON == "0 5 * * 1"
+    context = dg.build_schedule_context(
+        repository_def=defs.get_repository_def(),
+        scheduled_execution_time=datetime(2026, 11, 23, 5, tzinfo=UTC),
+    )
+    for schedule, expected_execute in ((plan, False), (execute, True)):
+        assert schedule.execution_timezone == SCHEDULE_TIMEZONE == "UTC"
+        assert schedule.default_status == dg.DefaultScheduleStatus.STOPPED
+        # dagster's stubs omit decorated_fn, which the @schedule decorator exposes at runtime.
+        request = cast(
+            dg.RunRequest | None, cast(Any, schedule._execution_fn).decorated_fn(context)
+        )
+        assert request is not None
+        run_config = request.run_config["ops"]["scheduled_blob_prune"]["config"]
+        assert run_config["execute"] is expected_execute
+        assert run_config["report_date"] == "2026-11-23"  # settings.report_date is 2026-11-19
+        assert run_config["tombstones_path"] == str(evaluated.output_dir / "tombstones.json")
+        mode = "execute" if expected_execute else "plan"
+        assert request.run_key == f"2026-11-23-blob-prune-{mode}"
 
 
 def test_automation_default_statuses_are_always_stopped(
@@ -920,6 +957,79 @@ def test_checks_follow_newest_scoped_audit(tmp_path: Path) -> None:
     assert results == {name: True for name in checked}
 
 
+@pytest.mark.parametrize(
+    ("source_mode", "has_gaps", "gates_pass", "disclosed", "write_export", "expected"),
+    [
+        ("live", True, True, True, True, True),
+        ("live", True, False, True, True, False),
+        ("live", False, True, False, True, False),
+        ("live", True, True, False, True, False),
+        ("archive", True, True, True, True, False),
+        ("live", True, True, True, False, False),
+    ],
+)
+def test_empty_export_checks_require_disclosed_degraded_live_run(
+    tmp_path: Path,
+    source_mode: str,
+    has_gaps: bool,
+    gates_pass: bool,
+    disclosed: bool,
+    write_export: bool,
+    expected: bool,
+) -> None:
+    settings = _make_settings(tmp_path)
+    day = date(2026, 11, 19)
+    payload = _audit_payload(day.isoformat(), provenance="live_feed", source_mode=source_mode)
+    payload["coverage_gaps"] = [{"source_id": "reuters", "status": "degraded"}] if has_gaps else []
+    payload["checks"].update({"gates_pass": gates_pass, "coverage_gaps_disclosed": disclosed})
+    _write_audit(tmp_path, day.isoformat(), payload)
+    if write_export:
+        export = tmp_path / "export" / f"quotes-{day}.jsonl"
+        export.parent.mkdir(parents=True, exist_ok=True)
+        export.write_text("", encoding="utf-8")
+
+    defs = build_definitions()
+    checked = (
+        "export_schema_valid",
+        "t0_rights_boundary_enforced",
+        "quote_rights_limits_respected",
+    )
+    assert {name: _check_result(defs, name, settings).passed for name in checked} == {
+        name: expected for name in checked
+    }
+
+
+def test_newest_scoped_audit_beats_stale_canonical_audit(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    day = date(2026, 11, 19)
+    stale_payload = _audit_payload(day.isoformat(), provenance="live_feed", source_mode="live")
+    stale_payload["checks"]["gates_pass"] = False
+    canonical = _write_audit(tmp_path, day.isoformat(), stale_payload)
+
+    scope = "live-t1-r-newest"
+    scoped = tmp_path / "audit" / "runs" / scope / f"audit-{day}.json"
+    scoped.parent.mkdir(parents=True)
+    scoped.write_text(
+        json.dumps(
+            {
+                **_audit_payload(day.isoformat(), provenance="live_feed", source_mode="live"),
+                "artifact_scope": scope,
+            }
+        ),
+        encoding="utf-8",
+    )
+    stale = time.time() - 3600
+    future = time.time() + 10
+    os.utime(canonical, (stale, stale))
+    os.utime(scoped, (future, future))
+
+    report, provenance = orchestration._selected_audit(settings, day, "ukraine-war")
+    assert report["artifact_scope"] == scope
+    assert provenance == "live_feed"
+    defs = build_definitions()
+    assert _check_result(defs, "audit_gates_pass", settings).passed is True
+
+
 def test_tier_scoped_run_excludes_out_of_tier_gaps(tmp_path: Path) -> None:
     from media_quotes.cli.common import _load_registry
     from media_quotes.pipeline import run_daily_pipeline
@@ -1186,6 +1296,110 @@ def test_scheduled_blob_prune_defaults_to_plan_only(
     assert out["execute"] is False
     assert out["exit_code"] == 0
     assert out["orchestrator_run_id"]
+
+
+def _prune_run_config(
+    tombstones: Path, *, execute: bool = False, report_date: str | None = None
+) -> dict[str, Any]:
+    config: dict[str, Any] = {"tombstones_path": str(tombstones), "execute": execute}
+    if report_date is not None:
+        config["report_date"] = report_date
+    return {"ops": {"scheduled_blob_prune": {"config": config}}}
+
+
+def _run_prune(defs: Any, tombstones: Path, **kwargs: Any) -> Any:
+    return defs.resolve_job_def("scheduled_blob_prune_job").execute_in_process(
+        raise_on_error=False, run_config=_prune_run_config(tombstones, **kwargs)
+    )
+
+
+def _step_failure_text(result: Any) -> str:
+    failure = next(event for event in result.all_events if event.is_step_failure)
+    return str(failure.event_specific_data.error)
+
+
+def test_scheduled_blob_prune_pins_report_date_from_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.cli.maintenance as maintenance
+
+    settings = _make_settings(tmp_path)
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    tombstones = tmp_path / "tombstones.json"
+    tombstones.write_text(json.dumps([]), encoding="utf-8")  # empty manifest is fine in plan mode
+    real_prune = maintenance._do_blob_prune
+    seen: dict[str, Any] = {}
+
+    def spy_prune(settings_arg: Settings, **kwargs: Any) -> int:
+        seen.update(kwargs)
+        return real_prune(settings_arg, **kwargs)
+
+    monkeypatch.setattr(maintenance, "_do_blob_prune", spy_prune)
+    result = _run_prune(build_definitions(), tombstones, report_date="2026-11-23")
+
+    assert result.success
+    assert seen == {"tombstones_path": tombstones, "execute": False, "today": date(2026, 11, 23)}
+    out = result.output_for_node("scheduled_blob_prune")
+    assert out["report_date"] == "2026-11-23"
+    assert out["exit_code"] == 0
+    assert out["execute"] is False
+
+
+def test_scheduled_blob_prune_execute_rejects_empty_manifest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.cli.maintenance as maintenance
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    tombstones = tmp_path / "tombstones.json"
+    tombstones.write_text(json.dumps([]), encoding="utf-8")
+
+    def forbidden(*args: Any, **kwargs: Any) -> int:
+        raise AssertionError("empty manifest must not reach maintenance")
+
+    monkeypatch.setattr(maintenance, "_do_blob_prune", forbidden)
+    result = _run_prune(build_definitions(), tombstones, execute=True)
+
+    assert not result.success
+    assert result.get_asset_materialization_events() == []
+    assert "manifest is empty" in _step_failure_text(result)
+
+
+def test_scheduled_blob_prune_rejects_invalid_report_date(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.cli.maintenance as maintenance
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    tombstones = tmp_path / "tombstones.json"
+    tombstones.write_text(json.dumps(["0" * 64]), encoding="utf-8")
+
+    def forbidden(*args: Any, **kwargs: Any) -> int:
+        raise AssertionError("invalid date must not reach maintenance")
+
+    monkeypatch.setattr(maintenance, "_do_blob_prune", forbidden)
+    result = _run_prune(build_definitions(), tombstones, report_date="23-11-2026")
+
+    assert not result.success
+    assert result.get_asset_materialization_events() == []
+    assert "Invalid report_date" in _step_failure_text(result)
+
+
+def test_scheduled_blob_prune_fails_closed_on_refused_deletion(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import media_quotes.cli.maintenance as maintenance
+
+    monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
+    tombstones = tmp_path / "tombstones.json"
+    tombstones.write_text(json.dumps(["0" * 64]), encoding="utf-8")
+    monkeypatch.setattr(maintenance, "_do_blob_prune", lambda *_args, **_kwargs: 1)
+
+    result = _run_prune(build_definitions(), tombstones, execute=True)
+
+    assert not result.success
+    assert result.get_asset_materialization_events() == []
+    assert "refused deletion (exit_code=1)" in _step_failure_text(result)
 
 
 def test_archive_backfill_plan_is_batched_and_makes_no_calls(
