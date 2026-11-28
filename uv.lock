@@ -1615,6 +1615,7 @@ llm = [
 ]
 orchestration = [
     { name = "dagster" },
+    { name = "dagster-postgres" },
     { name = "dagster-webserver" },
 ]
 
@@ -1623,7 +1624,6 @@ dev = [
     { name = "basedpyright" },
     { name = "build" },
     { name = "dagster" },
-    { name = "dagster-postgres" },
     { name = "dagster-webserver" },
     { name = "mypy" },
     { name = "pytest" },
@@ -1647,6 +1647,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "dagster", marker = "extra == 'orchestration'", specifier = ">=1.8" },
+    { name = "dagster-postgres", marker = "extra == 'orchestration'", specifier = ">=0.29" },
     { name = "dagster-webserver", marker = "extra == 'orchestration'", specifier = ">=1.8" },
     { name = "defusedxml", specifier = ">=0.7" },
     { name = "httpx", specifier = ">=0.27" },
@@ -1671,7 +1672,6 @@ dev = [
     { name = "basedpyright", specifier = ">=1.40" },
     { name = "build", specifier = ">=1.2" },
     { name = "dagster", specifier = ">=1.8" },
-    { name = "dagster-postgres", specifier = ">=0.29" },
     { name = "dagster-webserver", specifier = ">=1.8" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },

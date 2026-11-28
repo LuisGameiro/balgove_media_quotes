@@ -50,12 +50,15 @@ courlan==1.5.0
 dagster==1.13.30
     # via
     #   dagster-graphql
+    #   dagster-postgres
     #   dagster-webserver
     #   media-quotes
 dagster-graphql==1.13.30
     # via dagster-webserver
 dagster-pipes==1.13.30
     # via dagster
+dagster-postgres==0.29.30
+    # via media-quotes
 dagster-shared==1.13.30
     # via dagster
 dagster-webserver==1.13.30
@@ -233,6 +236,8 @@ psycopg==3.3.9
     # via media-quotes
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via psycopg
+psycopg2-binary==2.9.13
+    # via dagster-postgres
 pyarrow==26.0.1
     # via streamlit
 pydantic==2.14.4

@@ -1,0 +1,16 @@
+.git
+.venv
+.slim
+var/output
+var/test-output
+tests
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.env
+.env.*
+*.pem
+*.key
+secrets

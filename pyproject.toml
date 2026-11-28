@@ -32,7 +32,7 @@ mq = "media_quotes.cli:cli_entry"
 
 [project.optional-dependencies]
 dashboard = ["streamlit>=1.55"]
-orchestration = ["dagster>=1.8", "dagster-webserver>=1.8"]
+orchestration = ["dagster>=1.8", "dagster-webserver>=1.8", "dagster-postgres>=0.29"]
 extraction = ["trafilatura>=1.12"]
 llm = ["openai>=1.30"]
 graph = ["neo4j>=5.20"]
@@ -53,7 +53,6 @@ dev = [
     "build>=1.2",
     # Keep the orchestration tooling installed for the common dev sync command.
     "dagster>=1.8",
-    "dagster-postgres>=0.29",
     "dagster-webserver>=1.8",
 ]
 # Optional: only install when EXTRACTION_FALLBACK=rendered is used.
