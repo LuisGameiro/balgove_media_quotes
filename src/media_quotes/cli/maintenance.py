@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import DEFAULT_TOPIC_ID, Settings
+from ..db.locking import advisory_lock
 from ..enums import AcquisitionProvenance
 from ..exceptions import ConfigError
 from ..governance.restore_drill import retention_readiness, verify_export_integrity
@@ -256,45 +257,50 @@ def _do_blob_prune(
     tombstones_path: Path,
     execute: bool,
     acknowledge_unverified: bool = False,
+    today: date | None = None,
 ) -> int:
     """Delete blobs past the cutoff only when their digest is in the tombstone manifest."""
     from ..governance.blob_prune import load_tombstones, prune_blobs
 
-    referenced: frozenset[str] = frozenset()
-    if settings.persist_to_postgres:
-        try:
-            from sqlalchemy import text
+    # Hold the same lock as pipeline/backfill so reference snapshots cannot race a write.
+    with advisory_lock(settings):
+        effective_date = today or settings.report_date
+        referenced: frozenset[str] = frozenset()
+        if settings.persist_to_postgres:
+            try:
+                from sqlalchemy import text
 
-            from ..pipeline import default_session_context
+                from ..pipeline import default_session_context
 
-            with default_session_context(settings) as session:
-                rows = (
-                    session.execute(
-                        text("SELECT raw_blob_ref FROM articles WHERE raw_blob_ref IS NOT NULL")
+                with default_session_context(settings) as session:
+                    rows = (
+                        session.execute(
+                            text("SELECT raw_blob_ref FROM articles WHERE raw_blob_ref IS NOT NULL")
+                        )
+                        .scalars()
+                        .all()
                     )
-                    .scalars()
-                    .all()
+                referenced = frozenset(Path(str(value)).stem for value in rows if str(value))
+            except Exception as exc:
+                print(
+                    f"error: cannot verify referenced blobs; refusing to prune: {exc}",
+                    file=sys.stderr,
                 )
-            referenced = frozenset(Path(str(value)).stem for value in rows if str(value))
-        except Exception as exc:
+                return EXIT_FAILURE
+        elif execute and not acknowledge_unverified:
             print(
-                f"error: cannot verify referenced blobs; refusing to prune: {exc}", file=sys.stderr
+                "error: persistence is disabled; pass --ack-no-references to prune without "
+                "referenced-digest verification (use --dry-run to plan safely)",
+                file=sys.stderr,
             )
             return EXIT_FAILURE
-    elif execute and not acknowledge_unverified:
-        print(
-            "error: persistence is disabled; pass --ack-no-references to prune without "
-            "referenced-digest verification (use --dry-run to plan safely)",
-            file=sys.stderr,
+        report = prune_blobs(
+            settings,
+            today=effective_date,
+            tombstones=load_tombstones(tombstones_path),
+            dry_run=not execute,
+            referenced=referenced,
         )
-        return EXIT_FAILURE
-    report = prune_blobs(
-        settings,
-        today=settings.report_date,
-        tombstones=load_tombstones(tombstones_path),
-        dry_run=not execute,
-        referenced=referenced,
-    )
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
     return EXIT_OK
 
@@ -448,6 +454,17 @@ _NEO4J_ORPHAN_CYPHERS = (
     "MATCH (sec:Section) WHERE NOT (sec)--() DETACH DELETE sec",
     "MATCH (s:Source) WHERE NOT (s)--() DETACH DELETE s",
 )
+
+
+def _do_reverify(settings: Settings, *, execute: bool) -> int:
+    """Plan or apply stored-evidence reverification; print one JSON summary."""
+    from ..processing.reverify import reverify
+
+    # No-op offline/single-host; serialize destructive execute across hosts.
+    with advisory_lock(settings):
+        result = reverify(settings, execute=execute)
+    print(json.dumps(result.as_dict(), ensure_ascii=False, sort_keys=True, indent=2))
+    return EXIT_FAILURE if not result.ok else EXIT_OK
 
 
 def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:

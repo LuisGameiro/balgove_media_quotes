@@ -8,7 +8,7 @@ only be projected when explicitly allowed.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
@@ -127,6 +127,10 @@ _DELETE_LEGACY_METADATA_CYPHER = """
 MATCH (m:ProjectionMetadata {key: 'media_quotes'}) DETACH DELETE m
 """
 
+_DELETE_QUOTE_IDS_CYPHER = (
+    "MATCH (q:Quote) WHERE q.canonical_quote_id IN $quote_ids DETACH DELETE q"
+)
+
 
 def _run_write_batch(
     session: GraphSessionProtocol,
@@ -143,6 +147,15 @@ def _run_write_batch(
 
 def _metadata_key(*, topic_id: str, provenance: str, scope: str, report_date: str) -> str:
     return f"media_quotes:{topic_id}:{provenance}:{scope}:{report_date or 'all'}"
+
+
+def delete_quote_ids_from_graph(session: GraphSessionProtocol, quote_ids: Sequence[str]) -> int:
+    """Detach-delete stale or quarantined quotes so no old node or relationship survives."""
+    ids = list(dict.fromkeys(quote_id for quote_id in quote_ids if quote_id))
+    if not ids:
+        return 0
+    _run_write_batch(session, _DELETE_QUOTE_IDS_CYPHER, {"quote_ids": ids})
+    return len(ids)
 
 
 def project_records_to_graph(

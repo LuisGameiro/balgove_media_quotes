@@ -400,6 +400,13 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     _add_execution_safety(purge)
 
+    reverify = maintenance_sub.add_parser(
+        "reverify", help="re-verify stored exports from stored evidence (dry-run by default)"
+    )
+    reverify.add_argument(
+        "--execute", action="store_true", help="apply repairs and regenerate derived artifacts"
+    )
+
     maintenance_sub.add_parser("retention", help="retention and lock readiness plan (read-only)")
 
     drill = maintenance_sub.add_parser("restore-drill", help="compare two derived exports")
@@ -500,6 +507,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _do_purge_fixtures,
         _do_restore_drill,
         _do_retention,
+        _do_reverify,
         _do_review,
     )
     from .ops import (
@@ -592,6 +600,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 execute=bool(getattr(args, "execute", False))
                 and not bool(getattr(args, "dry_run", False)),
             )
+        if command == "maintenance" and sub_action == "reverify":
+            return _do_reverify(settings, execute=bool(getattr(args, "execute", False)))
         if command == "maintenance" and sub_action == "retention":
             return _do_retention(settings, dry_run=False)
         if command == "maintenance" and sub_action == "restore-drill":

@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS articles_text_fts_idx
     ON articles USING gin (to_tsvector('english', coalesce(extracted_text, '')));
 
 -- Quotes are append-only. Once written, verification_status may move from
--- 'unverified' to 'verified'/'rejected', but text and offsets are immutable.
+-- 'unverified' to 'verified'/'rejected'/'quarantined', but text and offsets are immutable.
 CREATE TABLE IF NOT EXISTS quotes (
     quote_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     canonical_quote_id  TEXT NOT NULL UNIQUE,  -- Q-YYYYMMDD-NNNN
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS quotes (
     extraction_method   TEXT NOT NULL,
     extractor_version   TEXT NOT NULL,
     verification_status TEXT NOT NULL DEFAULT 'unverified'
-                        CHECK (verification_status IN ('unverified','verified','rejected')),
+                        CHECK (verification_status IN ('unverified','verified','rejected','quarantined')),
     verification_details JSONB NOT NULL DEFAULT '{}'::jsonb,
     quote_metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
     -- Acquisition provenance is stored per quote so an article upgrade cannot
@@ -138,6 +138,10 @@ CREATE TABLE IF NOT EXISTS quotes (
     UNIQUE (article_id, quote_text_normalised, char_start, char_end),
     CONSTRAINT quotes_topic_accepted_only CHECK (topic_status = 'accepted')
 );
+-- Existing databases predate quarantine support; reconcile the check idempotently.
+ALTER TABLE quotes DROP CONSTRAINT IF EXISTS quotes_verification_status_check;
+ALTER TABLE quotes ADD CONSTRAINT quotes_verification_status_check
+    CHECK (verification_status IN ('unverified','verified','rejected','quarantined'));
 CREATE INDEX IF NOT EXISTS quotes_article_idx ON quotes(article_id);
 CREATE INDEX IF NOT EXISTS quotes_status_idx ON quotes(verification_status);
 CREATE INDEX IF NOT EXISTS quotes_topic_status_idx ON quotes(topic_status);

@@ -105,6 +105,7 @@ EXPECTED_FLAGS: dict[str, set[str]] = {
     },
     "maintenance prune": {"--tombstones", "--execute", "--dry-run", "--ack-no-references"},
     "maintenance purge-fixtures": {"--execute", "--dry-run"},
+    "maintenance reverify": {"--execute"},
     "maintenance retention": set(),
     "maintenance restore-drill": {"--date", "--topic", "--provenance", "--reference"},
     "graph init": set(),
@@ -287,6 +288,7 @@ def test_nested_commands_dispatch_to_handlers(
     _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_review", calls, "review")
     _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_blob_prune", calls, "prune")
     _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_purge_fixtures", calls, "purge")
+    _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_reverify", calls, "reverify")
     _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_retention", calls, "retention")
     _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_restore_drill", calls, "drill")
 
@@ -296,6 +298,7 @@ def test_nested_commands_dispatch_to_handlers(
     assert main(["maintenance", "review", "--quote-id", "Q-1"]) == EXIT_OK
     assert main(["maintenance", "prune", "--tombstones", "t.json"]) == EXIT_OK
     assert main(["maintenance", "purge-fixtures"]) == EXIT_OK
+    assert main(["maintenance", "reverify"]) == EXIT_OK
     assert main(["maintenance", "retention"]) == EXIT_OK
     assert main(["maintenance", "restore-drill"]) == EXIT_OK
 
@@ -306,6 +309,7 @@ def test_nested_commands_dispatch_to_handlers(
         "review",
         "prune",
         "purge",
+        "reverify",
         "retention",
         "drill",
     ]
@@ -313,7 +317,7 @@ def test_nested_commands_dispatch_to_handlers(
     assert calls[1]["limit"] == 3 and calls[1]["execute"] is True
     assert calls[2]["apply"] is True
     assert calls[3]["quote_id"] == "Q-1"
-    assert calls[6]["dry_run"] is False  # retention still observes Postgres read-only
+    assert calls[7]["dry_run"] is False  # retention still observes Postgres read-only
 
 
 @pytest.mark.parametrize(
@@ -455,6 +459,27 @@ def test_purge_honours_dry_run(
 
     assert main(argv) == EXIT_OK
     assert calls == [{"handler": "purge", "execute": expected_execute}]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_execute"),
+    [
+        (["maintenance", "reverify"], False),
+        (["maintenance", "reverify", "--execute"], True),
+    ],
+)
+def test_reverify_honours_execute_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any, argv: list[str], expected_execute: bool
+) -> None:
+    calls: list[dict[str, Any]] = []
+    _install_settings(monkeypatch, tmp_path)
+    _install_handler(monkeypatch, "media_quotes.cli.maintenance._do_reverify", calls, "reverify")
+
+    assert main(argv) == EXIT_OK
+    assert calls == [{"handler": "reverify", "execute": expected_execute}]
+
+    with pytest.raises(SystemExit):
+        _build_parser().parse_args(["maintenance", "reverify", "--dry-run"])
 
 
 def test_bootstrap_passes_allow_legacy_retag_flag(

@@ -7,7 +7,7 @@ import os
 import threading
 import time
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,12 @@ import pytest
 
 from conftest import settings_for
 from media_quotes.cli.common import exit_code_for
-from media_quotes.cli.maintenance import _do_restore_drill, _do_retention, _do_review
+from media_quotes.cli.maintenance import (
+    _do_restore_drill,
+    _do_retention,
+    _do_reverify,
+    _do_review,
+)
 from media_quotes.config import Settings
 from media_quotes.exceptions import ConfigError
 from media_quotes.risk_controls.models import ObsolescenceEvidence, ObsolescenceFlag
@@ -369,3 +374,170 @@ def test_restore_drill_uses_topic_export_dir(
 
     assert _do_restore_drill(settings, reference=reference, topic_id="ai-policy") == 0
     assert str(current) in capsys.readouterr().out
+
+
+def _reverify_summary(out: str) -> dict[str, Any]:
+    lines = out.splitlines()
+    start = next(i for i, line in enumerate(lines) if line == "{")
+    end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
+    return json.loads("\n".join(lines[start : end + 1]))
+
+
+def test_reverify_empty_tree_prints_summary_and_succeeds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = settings_for(tmp_path)
+    assert _do_reverify(settings, execute=False) == 0
+    summary = _reverify_summary(capsys.readouterr().out)
+    assert summary["files_scanned"] == 0
+    assert summary["status"] == "planned"
+    assert summary["execute"] is False
+
+
+def test_reverify_runs_under_advisory_lock(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.cli import maintenance as maint
+    from media_quotes.processing import reverify as rv
+
+    settings = settings_for(tmp_path)
+    seen: list[str] = []
+
+    @contextmanager
+    def _lock(_settings: Settings) -> Any:
+        seen.append("lock")
+        yield
+
+    class _Result:
+        ok = True
+
+        def as_dict(self) -> dict[str, Any]:
+            return {"status": "planned"}
+
+    def _reverify(_settings: Settings, *, execute: bool) -> _Result:
+        seen.append("reverify")
+        return _Result()
+
+    monkeypatch.setattr(maint, "advisory_lock", _lock)
+    monkeypatch.setattr(rv, "reverify", _reverify)
+
+    assert _do_reverify(settings, execute=True) == 0
+    assert seen == ["lock", "reverify"]
+
+
+def test_reverify_quarantine_returns_failure_in_both_modes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.models import ExportQuoteRecord, VerificationRecord
+    from media_quotes.processing import reverify as rv
+
+    settings = settings_for(tmp_path)
+    record = ExportQuoteRecord(
+        quote_id="Q-20261123-0001",
+        quote_text_original="Air defence deliveries will accelerate this winter.",
+        source_id="guardian",
+        source_name="The Guardian",
+        source_tier=2,
+        source_country_region="United Kingdom",
+        source_type="independent",
+        rights_status="license_held",
+        access_mode="public_rss_permitted",
+        discovery_method="rss",
+        claim_only=False,
+        original_reporting_flag="first-hand",
+        source_language="en",
+        publication_date=date(2026, 11, 23),
+        article_name="Article",
+        article_author="Jane Doe",
+        article_url="https://example.invalid/article",
+        extraction_date=datetime.fromisoformat("2026-11-23T10:00:00Z"),
+        section_id="war_intensity",
+        is_obsolete=False,
+        content_hash="a" * 64,
+        provenance="live_feed",
+        verification=VerificationRecord(
+            verbatim_match=True,
+            metadata_verified=True,
+            method="nfc_exact_span_v1",
+            verified_at=datetime.fromisoformat("2026-11-23T10:00:00Z"),
+        ),
+    )
+    path = settings.export_dir / "quotes-2026-11-23.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record.model_dump(mode="json")) + "\n", encoding="utf-8")
+    monkeypatch.setattr(rv, "_load_registry", lambda _settings: [])
+    monkeypatch.setattr(rv, "apply_reverification_to_postgres", lambda *a, **kw: None)
+
+    assert _do_reverify(settings, execute=False) == 1
+    planned = _reverify_summary(capsys.readouterr().out)
+    assert planned["quarantined"] == 1
+    assert planned["status"] == "planned" and planned["backups"] == []
+
+    assert _do_reverify(settings, execute=True) == 1
+    applied = _reverify_summary(capsys.readouterr().out)
+    assert applied["status"] == "executed"
+    assert applied["backups"] and applied["quarantine_files"]
+    assert applied["digests"] and applied["context_packs"]
+
+
+def _tombstones_file(tmp_path: Path) -> Path:
+    path = tmp_path / "tombstones.json"
+    path.write_text("[]", encoding="utf-8")
+    return path
+
+
+def test_blob_prune_pinned_today_reaches_prune_blobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.cli import maintenance
+    from media_quotes.governance import blob_prune
+
+    seen: list[date] = []
+    monkeypatch.setattr(blob_prune, "load_tombstones", lambda _path: frozenset())
+
+    def fake_prune(
+        _settings: Settings,
+        *,
+        today: date,
+        tombstones: frozenset[str],
+        dry_run: bool,
+        referenced: frozenset[str],
+    ) -> dict[str, Any]:
+        seen.append(today)
+        return {"dry_run": dry_run, "today": today.isoformat()}
+
+    monkeypatch.setattr(blob_prune, "prune_blobs", fake_prune)
+    settings = settings_for(tmp_path, report_date=date(2026, 11, 19))
+    tombstones = _tombstones_file(tmp_path)
+
+    assert (
+        maintenance._do_blob_prune(
+            settings, tombstones_path=tombstones, execute=False, today=date(2026, 10, 1)
+        )
+        == 0
+    )
+    assert seen == [date(2026, 10, 1)]
+
+    assert maintenance._do_blob_prune(settings, tombstones_path=tombstones, execute=False) == 0
+    assert seen == [date(2026, 10, 1), date(2026, 11, 19)]
+
+
+def test_blob_prune_lock_is_noop_by_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.cli import maintenance
+    from media_quotes.governance import blob_prune
+
+    def forbid(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("no psycopg connection may be opened")
+
+    monkeypatch.setattr("psycopg.connect", forbid)
+    monkeypatch.setattr(blob_prune, "load_tombstones", lambda _path: frozenset())
+    monkeypatch.setattr(blob_prune, "prune_blobs", lambda *_a, **_kw: {})
+
+    assert (
+        maintenance._do_blob_prune(
+            settings_for(tmp_path), tombstones_path=_tombstones_file(tmp_path), execute=False
+        )
+        == 0
+    )

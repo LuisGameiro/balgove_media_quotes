@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time
 from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from ..config import DEFAULT_TOPIC_ID
 from ..enums import AcquisitionProvenance
 from ..text_utils import normalise_text
+from .engine import create_db_engine, session_scope
 from .tables import (
     articles_table,
     audit_events_table,
@@ -34,6 +35,7 @@ from .tables import (
 )
 
 if TYPE_CHECKING:
+    from ..config import Settings
     from ..governance.gold_set import GoldSet
     from ..models import ExportQuoteRecord
     from ..registry import SourceRegistryRow
@@ -1103,3 +1105,85 @@ def sync_sources(session: Session, rows: list[SourceRegistryRow], *, commit: boo
     if commit:
         session.commit()
     return len(values)
+
+
+def apply_reverification_to_postgres(
+    settings: Settings,
+    *,
+    repaired: Sequence[ExportQuoteRecord],
+    quarantined: Mapping[str, str],
+    run_id: str,
+) -> None:
+    """Repair speaker attribution on quotes and quarantine reverification failures.
+
+    Quote id, text, offsets, content hash and provenance are never rewritten; only
+    speaker fields and verification details may change. Failures are quarantined, not
+    deleted, so the rows stay auditable and cannot be re-projected as verified.
+    """
+    if not settings.persist_to_postgres:
+        return
+    if not repaired and not quarantined:
+        return
+
+    events: list[dict[str, Any]] = []
+    # session_scope commits once on success and rolls back + re-raises on any DB error.
+    with session_scope(create_db_engine(settings)) as session:
+        start_pipeline_run(
+            session,
+            run_id=run_id,
+            pipeline="reverify",
+            partition_date=settings.report_date,
+            commit=False,
+        )
+        for record in repaired:
+            session.execute(
+                update(quotes_table)
+                .where(quotes_table.c.canonical_quote_id == record.quote_id)
+                .values(
+                    speaker=record.speaker,
+                    speaker_resolved=bool(record.speaker_resolved),
+                    verification_status="verified",
+                    verification_details=_jsonable(record.verification.model_dump(mode="json")),
+                )
+            )
+            events.append(
+                {
+                    "run_id": run_id,
+                    "step": "reverify",
+                    "entity_type": "quote",
+                    "entity_id": record.quote_id,
+                    "status": "repaired",
+                    "reason": "reverify_v1: speaker attribution repaired",
+                }
+            )
+        for quote_id, reason in quarantined.items():
+            session.execute(
+                update(quotes_table)
+                .where(quotes_table.c.canonical_quote_id == quote_id)
+                .values(
+                    verification_status="quarantined",
+                    verification_details={
+                        "method": "reverify_v1",
+                        "status": "quarantined",
+                        "reason": reason,
+                    },
+                )
+            )
+            events.append(
+                {
+                    "run_id": run_id,
+                    "step": "reverify",
+                    "entity_type": "quote",
+                    "entity_id": quote_id,
+                    "status": "quarantined",
+                    "reason": reason,
+                }
+            )
+        append_audit_events(session, events, commit=False)
+        finish_pipeline_run(
+            session,
+            run_id=run_id,
+            status="succeeded",
+            stats={"repaired": len(repaired), "quarantined": len(quarantined)},
+            commit=False,
+        )

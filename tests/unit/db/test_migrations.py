@@ -102,6 +102,13 @@ def test_missing_nullable_timestamp_does_not_get_an_invalid_empty_default(
     assert "DEFAULT" not in created_at
 
 
+def test_schema_allows_quarantined_quotes_and_upgrades_existing_constraint() -> None:
+    sql = _sql()
+    assert "'unverified','verified','rejected','quarantined'" in sql
+    assert "DROP CONSTRAINT IF EXISTS quotes_verification_status_check" in sql
+    assert "ADD CONSTRAINT quotes_verification_status_check" in sql
+
+
 def test_schema_has_no_revision_or_alembic_markers() -> None:
     sql = _sql()
     assert "alembic" not in sql.lower()

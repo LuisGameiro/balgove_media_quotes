@@ -55,7 +55,7 @@ def test_restore_integrity_detects_metadata_changes(field: str, value: object) -
     assert not ok and any("hash_changed" in reason for reason in reasons)
 
 
-def test_restore_integrity_detects_verification_changes() -> None:
+def test_restore_integrity_detects_reverify_metadata_tampering() -> None:
     from media_quotes.cli.run import _collect
 
     settings = Settings(_env_file=None)
@@ -64,7 +64,10 @@ def test_restore_integrity_detects_verification_changes() -> None:
         pytest.skip("no fixture records in this environment")
     changed = [
         item.model_copy(
-            update={"verification": item.verification.model_copy(update={"method": "changed"})}
+            update={
+                "verification": item.verification.model_copy(update={"method": "reverify_v1"}),
+                "speaker": "",
+            }
         )
         for item in records
     ]
