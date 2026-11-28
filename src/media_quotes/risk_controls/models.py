@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 STRICT = ConfigDict(strict=True, extra="forbid")
 ReviewState = Literal["pending", "needs_evidence", "confirmed", "rejected", "escalated"]
@@ -50,6 +50,12 @@ class ObsolescenceFlag(BaseModel):
     reviewed_at: datetime | None = None
     raised_at: datetime | None = None
     reason_code: str | None = None
+
+    @field_validator("reviewed_at", "raised_at", mode="after")
+    @classmethod
+    def _assume_utc_when_naive(cls, value: datetime | None) -> datetime | None:
+        # Naive review timestamps must not raise (or shift hold windows) on subtraction.
+        return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
 
     def may_hide_quote(self, *, now: datetime, hold_hours: int = 24) -> bool:
         """A confirmed flag hides only after the provisional hold expires."""

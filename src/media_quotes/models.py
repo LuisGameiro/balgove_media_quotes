@@ -145,7 +145,7 @@ class ExportQuoteRecord(BaseModel):
     translation_model_snapshot: str = ""
     translation_prompt_version: str = ""
     translation_hash: str = Field(default="", pattern=r"^([a-f0-9]{64})?$")
-    translation_status: str = ""
+    translation_status: Literal["translated", "skipped", "failed", "fixture", ""] = ""
 
     @field_validator("publication_date", mode="before")
     @classmethod
