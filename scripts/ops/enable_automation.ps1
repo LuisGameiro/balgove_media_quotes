@@ -20,6 +20,15 @@ $Python = if (Test-Path ".\.venv\Scripts\python.exe") { ".\.venv\Scripts\python.
 $DagsterHome = Join-Path (Get-Location) "var\dagster"
 New-Item -ItemType Directory -Force -Path $DagsterHome | Out-Null
 $env:DAGSTER_HOME = $DagsterHome
+# Dagster does not read .env itself; export it so instance config can use env references.
+$envFile = Join-Path (Get-Location) ".env"
+if (Test-Path -LiteralPath $envFile) {
+    foreach ($line in Get-Content -LiteralPath $envFile) {
+        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
+            [Environment]::SetEnvironmentVariable($matches[1], $matches[2])
+        }
+    }
+}
 
 if (-not $EnableSchedules -and -not $EnableSensor) {
     Write-Error "Pass -EnableSchedules and/or -EnableSensor to start existing Dagster automations."

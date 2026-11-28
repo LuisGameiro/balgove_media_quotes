@@ -19,7 +19,7 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -35,7 +35,9 @@ from .observability import configure_observability, redact_sensitive
 from .pipeline import DailyPipelineResult, run_daily_pipeline
 
 PARTITION_START = "2026-10-01"
-CODE_VERSION = "c4-daily-pipeline-v2"
+CODE_VERSION = "c4-daily-pipeline-v3"
+COLLECTION_CODE_VERSION = "c4-collection-actions-v1"
+GOVERNANCE_CODE_VERSION = "c4-governance-v1"
 # 07:00 avoids the 06:00 tier-1 slot (0 */6) so the two schedules never write one partition
 # concurrently.
 SCHEDULE_CRON = "0 7 * * *"
@@ -152,7 +154,14 @@ class SourceActionConfig(dg.Config):
     source_id: str
     topic_id: str | None = None
     live: bool = False
-    limit: int = 10
+    limit: int = Field(default=10, gt=0)
+
+
+class BlobPruneConfig(dg.Config):
+    """Tombstone-gated blob prune; deletions require ``execute: true``."""
+
+    tombstones_path: str
+    execute: bool = False
 
 
 class CheckConfig(dg.Config):
@@ -167,9 +176,10 @@ class CheckConfig(dg.Config):
 
 
 class GoldSetCheckConfig(dg.Config):
-    """Gold set whose evaluation report this check validates; mirrors the evaluation asset."""
+    """Gold set and report date whose evaluation report this check validates."""
 
     gold_set: str = "live-feed-v3"
+    report_date: str | None = None
 
 
 class GoldSetEvalConfig(dg.Config):
@@ -307,6 +317,39 @@ def _check_topic(
     return settings.active_topic
 
 
+def _check_topic_for_context(
+    context: dg.AssetCheckExecutionContext,
+    settings: Settings,
+    report_date: date,
+    requested: str | None,
+) -> str:
+    """Prefer the topic recorded by the materialization this check accompanies."""
+    if requested:
+        return _clean_slug(requested, settings.active_topic)
+    try:
+        asset_key = next(iter(context.check_specs)).asset_key
+        records = context.instance.get_asset_records([asset_key])
+        run_id = str(getattr(getattr(context, "run", None), "run_id", "") or "")
+        partition_key = getattr(context, "partition_key", None)
+        for record in records:
+            materialization = record.asset_entry.last_materialization_record
+            if materialization is None:
+                continue
+            if run_id and str(materialization.run_id) != run_id:
+                continue
+            if partition_key and getattr(materialization, "partition_key", None) != partition_key:
+                continue
+            topic_metadata = cast(
+                "Mapping[str, Any]", getattr(materialization, "metadata", {})
+            ).get("topic_id")
+            topic_value = getattr(topic_metadata, "value", topic_metadata)
+            if topic_value:
+                return _clean_slug(str(topic_value), settings.active_topic)
+    except Exception:  # noqa: S110 - fall back to the configured topic
+        pass
+    return _check_topic(settings, report_date, requested)
+
+
 def _context_partition_key(context: dg.AssetCheckExecutionContext) -> str | None:
     """Read the partition from any AssetCheckContext variant Dagster may expose."""
     for attribute in ("asset_partition_key", "partition_key"):
@@ -432,16 +475,10 @@ def build_definitions() -> dg.Definitions:
     if not _OBSERVABILITY_CONFIGURED:
         configure_observability(runtime_settings)  # once per process, not once per asset run
         _OBSERVABILITY_CONFIGURED = True
-    schedule_status = (
-        dg.DefaultScheduleStatus.RUNNING
-        if runtime_settings.enable_tier1_schedules
-        else dg.DefaultScheduleStatus.STOPPED
-    )
-    sensor_status = (
-        dg.DefaultSensorStatus.RUNNING
-        if runtime_settings.enable_review_sla_sensor
-        else dg.DefaultSensorStatus.STOPPED
-    )
+    # Automation always starts STOPPED in code. Persisted Dagster state, the UI, or
+    # scripts/ops/enable_automation.ps1 are the only activation paths.
+    schedule_status = dg.DefaultScheduleStatus.STOPPED
+    sensor_status = dg.DefaultSensorStatus.STOPPED
     partitions_def = dg.DailyPartitionsDefinition(
         start_date=PARTITION_START, end_offset=1, timezone=SCHEDULE_TIMEZONE
     )
@@ -556,8 +593,18 @@ def build_definitions() -> dg.Definitions:
                 g_driver = get_driver(app_settings)
                 with graph_session(g_driver, app_settings.neo4j_database) as g_sess:
                     init_schema(g_sess)
-                    g_stats = project_records_to_graph(result.records, g_sess)
+                    g_stats = project_records_to_graph(
+                        result.records,
+                        g_sess,
+                        allow_fixtures=False,
+                        topic_id=result.topic_id,
+                        provenance=str(result.provenance),
+                        scope="dagster",
+                        report_date=result.report_date,
+                        run_id=str(getattr(getattr(context, "run", None), "run_id", "") or ""),
+                    )
                 metadata["neo4j_quotes_projected"] = g_stats.quotes_projected
+                metadata["neo4j_fixture_records_skipped"] = g_stats.fixture_records_skipped
             except Exception as g_err:
                 # Enabled sync is mandatory: a projection failure must fail the asset.
                 context.log.error(f"Neo4j sync failed: {g_err}")
@@ -764,7 +811,7 @@ def build_definitions() -> dg.Definitions:
         return {"execute": True, "batches": batches, **totals}
 
     @dg.asset(
-        code_version=CODE_VERSION,
+        code_version=COLLECTION_CODE_VERSION,
         name="manual_source_fetch",
         group_name="media_quotes_collection",
         owners=["team:Balgove Innovations"],
@@ -823,7 +870,7 @@ def build_definitions() -> dg.Definitions:
         }
 
     @dg.asset(
-        code_version=CODE_VERSION,
+        code_version=COLLECTION_CODE_VERSION,
         name="source_admission_probe",
         group_name="media_quotes_collection",
         owners=["team:Balgove Innovations"],
@@ -870,6 +917,38 @@ def build_definitions() -> dg.Definitions:
 
     @dg.asset(
         code_version=CODE_VERSION,
+        name="scheduled_blob_prune",
+        group_name="media_quotes_maintenance",
+        owners=["team:Balgove Innovations"],
+        tags={"domain": "media_quotes", "contract": "RETENTION"},
+        description=(
+            "Tombstone-gated blob prune; plan-only by default, deletions require execute=true."
+        ),
+    )
+    def scheduled_blob_prune(
+        context: dg.AssetExecutionContext,
+        config: BlobPruneConfig,
+        settings: dg.ResourceParam[Settings],
+    ) -> dict[str, Any]:
+        from pathlib import Path as _Path
+
+        from .cli.maintenance import _do_blob_prune
+
+        tombstones = _Path(config.tombstones_path)
+        if not tombstones.is_file():
+            raise ValueError(f"tombstone file not found: {config.tombstones_path}")
+        exit_code = _do_blob_prune(settings, tombstones_path=tombstones, execute=config.execute)
+        result = {
+            "tombstones": str(tombstones),
+            "execute": config.execute,
+            "exit_code": exit_code,
+            "orchestrator_run_id": _dagster_run_id(context),
+        }
+        context.add_output_metadata(result)
+        return result
+
+    @dg.asset(
+        code_version=GOVERNANCE_CODE_VERSION,
         name="gold_set_evaluation",
         group_name="media_quotes_governance",
         owners=["team:Balgove Innovations"],
@@ -949,7 +1028,7 @@ def build_definitions() -> dg.Definitions:
         return metrics
 
     @dg.asset(
-        code_version=CODE_VERSION,
+        code_version=GOVERNANCE_CODE_VERSION,
         name="retention_readiness_report",
         group_name="media_quotes_governance",
         owners=["team:Balgove Innovations"],
@@ -1011,6 +1090,7 @@ def build_definitions() -> dg.Definitions:
         return report
 
     @dg.asset_check(
+        blocking=True,
         asset=retention_readiness_report,
         name="retention_index_bloat_within_limit",
         description="Verify measured index bloat does not exceed the agreed threshold.",
@@ -1054,6 +1134,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="export_schema_valid",
         description="The dated JSONL export reads back as strict ExportQuoteRecord values.",
@@ -1067,7 +1148,7 @@ def build_definitions() -> dg.Definitions:
 
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, provenance = _selected_audit(app_settings, report_date, topic)
         records = read_jsonl(
             _store_path(
@@ -1088,6 +1169,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="audit_gates_pass",
         description="The deterministic audit report reports gates_pass=true.",
@@ -1099,7 +1181,7 @@ def build_definitions() -> dg.Definitions:
     ) -> dg.AssetCheckResult:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, _ = _selected_audit(app_settings, report_date, topic)
         gates_pass = bool(report.get("checks", {}).get("gates_pass", False))
         return dg.AssetCheckResult(
@@ -1110,6 +1192,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="coverage_gaps_disclosed",
         description="Blocked sources are disclosed as coverage gaps rather than silently skipped.",
@@ -1121,7 +1204,7 @@ def build_definitions() -> dg.Definitions:
     ) -> dg.AssetCheckResult:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, _ = _selected_audit(app_settings, report_date, topic)
         if not report:
             return dg.AssetCheckResult(
@@ -1140,6 +1223,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="t0_rights_boundary_enforced",
         description=(
@@ -1157,7 +1241,7 @@ def build_definitions() -> dg.Definitions:
 
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, provenance = _selected_audit(app_settings, report_date, topic)
         path = _store_path(
             app_settings, report_date, topic, provenance, scope=report.get("artifact_scope")
@@ -1199,6 +1283,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="quote_rights_limits_respected",
         description=(
@@ -1216,7 +1301,7 @@ def build_definitions() -> dg.Definitions:
 
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, provenance = _selected_audit(app_settings, report_date, topic)
         path = _store_path(
             app_settings, report_date, topic, provenance, scope=report.get("artifact_scope")
@@ -1251,6 +1336,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=daily_quotes_digest,
         name="live_export_has_no_fixture_records",
         description=(
@@ -1267,7 +1353,7 @@ def build_definitions() -> dg.Definitions:
 
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
-        topic = _check_topic(app_settings, report_date, config.topic_id)
+        topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
         report, provenance = _selected_audit(app_settings, report_date, topic)
         source_mode = str(report.get("source_mode", "fixtures"))
         is_live = source_mode in {"live", "blobs"} or provenance != "fixture"
@@ -1316,6 +1402,7 @@ def build_definitions() -> dg.Definitions:
         )
 
     @dg.asset_check(
+        blocking=True,
         asset=gold_set_evaluation,
         name="gold_set_thresholds_met",
         description=(
@@ -1329,26 +1416,39 @@ def build_definitions() -> dg.Definitions:
     ) -> dg.AssetCheckResult:
         del context
         safe_gold_set = _clean_slug(config.gold_set, "live-feed-v3")
+        expected_date = config.report_date or settings.report_date.isoformat()
         path = settings.audit_dir / f"eval-{safe_gold_set}.json"
         if not path.is_file():
             return dg.AssetCheckResult(
                 passed=False,
-                severity=dg.AssetCheckSeverity.WARN,
+                severity=dg.AssetCheckSeverity.ERROR,
                 description="Gold set evaluation report not yet materialized",
             )
         payload = cast(dict[str, Any], json.loads(path.read_text(encoding="utf-8")))
-        passed = bool(payload.get("pass", False))
+        report_date = str(payload.get("report_date") or "")
+        date_ok = report_date == expected_date
+        passed = bool(payload.get("pass", False)) and date_ok
         failed_checks = payload.get("failed_checks", [])
+        description = (
+            "Evaluation report date does not match the requested date "
+            f"({report_date or 'none'} != {expected_date})"
+            if not date_ok
+            else f"Failed thresholds: {', '.join(failed_checks)}"
+            if failed_checks
+            else None
+        )
         return dg.AssetCheckResult(
             passed=passed,
             severity=dg.AssetCheckSeverity.ERROR,
             metadata={
                 "passed": passed,
+                "report_date": report_date,
+                "expected_report_date": expected_date,
                 "false_quote_rate": float(payload.get("false_quote_rate", 1.0)),
                 "quote_recall": float(payload.get("quote_recall", 0.0)),
                 "failed_checks": ", ".join(failed_checks) if failed_checks else "none",
             },
-            description=f"Failed thresholds: {', '.join(failed_checks)}" if not passed else None,
+            description=description,
         )
 
     job = dg.define_asset_job(
@@ -1372,6 +1472,11 @@ def build_definitions() -> dg.Definitions:
         name="source_admission_probe_job",
         selection=[source_admission_probe],
         tags={"domain": "media_quotes", "work": "live_collection", "collection": "media_quotes"},
+    )
+    prune_job = dg.define_asset_job(
+        name="scheduled_blob_prune_job",
+        selection=[scheduled_blob_prune],
+        tags={"domain": "media_quotes", "contract": "RETENTION"},
     )
 
     governance_job = dg.define_asset_job(
@@ -1523,6 +1628,7 @@ def build_definitions() -> dg.Definitions:
             archive_backfill,
             manual_source_fetch,
             source_admission_probe,
+            scheduled_blob_prune,
             gold_set_evaluation,
             retention_readiness_report,
         ],
@@ -1536,7 +1642,7 @@ def build_definitions() -> dg.Definitions:
             gold_set_thresholds_met,
             retention_index_bloat_within_limit,
         ],
-        jobs=[job, backfill_job, source_fetch_job, source_probe_job, governance_job],
+        jobs=[job, backfill_job, source_fetch_job, source_probe_job, prune_job, governance_job],
         schedules=[daily_digest_schedule, tier1_six_hourly_schedule],
         sensors=[review_queue_sla_sensor],
         resources=job_resource_defs,

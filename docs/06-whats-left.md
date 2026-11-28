@@ -106,20 +106,18 @@ while offline fixture/blob runs remain available from the CLI.
 
 ### Production operations
 
-- Rehearse a production backup/restore: apply `migrations/schema.sql` with `mq bootstrap` to a
-  restored database, then run `mq maintenance restore-drill --provenance live_feed`. Use
-  `--allow-legacy-retag` only when the restored database still contains `live_bing` rows. There is no
-  downgrade migration.
-- Provision the production OTLP collector from `docker-compose.yml` (`otel-collector` service) and
-  set `OTEL_ENABLED=true` with `OTEL_EXPORTER_OTLP_ENDPOINT`; add a durable exporter before treating
-  traces as production evidence.
-- Replace local Dagster SQLite storage with Postgres-backed storage and run `dagster-daemon` for
-  schedules and the sensor.
-- Add distributed locking or move backfill manifests to Postgres before allowing multiple hosts.
+- A workspace restore drill passes against an identical exported reference. A full production
+  backup/restore rehearsal remains pending; there is no downgrade migration.
+- The OTLP collector is defined in `docker-compose.yml` and `OTEL_ENABLED=true`, but a durable
+  production exporter still needs deployment before traces count as production evidence.
+- Dagster instance storage now uses a separate Postgres `dagster` database via
+  `DAGSTER_DATABASE_URL`; the launcher scripts export `.env` values and the daemon is live.
+- Collection jobs share the `collection=media_quotes` concurrency limit of 1; multi-host operation
+  still requires distributed locking or Postgres-backed manifests.
 - Browser setup is standardised on the locked `render` dependency group:
   `uv sync --frozen --all-extras --group render`.
-- Register scheduled tombstone-gated `mq maintenance prune --tombstones PATH --execute` runs using
-  `scripts/ops/blob_prune_scheduled.ps1` (helper added; scheduler registration pending).
+- A `scheduled_blob_prune` Dagster asset and job are registered. It is plan-only unless
+  `execute: true`, and the standalone `scripts/ops/blob_prune_scheduled.ps1` helper remains available.
 
 ## Completed
 

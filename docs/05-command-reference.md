@@ -37,7 +37,7 @@ through hidden aliases.
 | `batch` | `--requests`, `--max-cost`, `--execute`, `--status`, `--apply` | OpenRouter batch plan, submit, status and apply |
 | `graph init` | none | Apply Neo4j constraints and indexes |
 | `graph status` | none | Check Neo4j connectivity and counts |
-| `graph sync` | `--date`, `--topic`, `--from-db` | Project local or Postgres quotes into Neo4j |
+| `graph sync` | `--date`, `--topic`, `--from-db`, `--include-fixtures` | Project local or Postgres quotes into Neo4j; fixtures are excluded from `--from-db` unless explicitly allowed |
 | `graph lineage` | `--quote-id` | Show a quote's supersession chain |
 | `graph speaker` | `--name`, `--topic` | Show quotes by speaker over time |
 | `graph divergence` | `--section`, `--topic` | Show tier and regional distribution |
@@ -92,13 +92,21 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `POSTGRES_USER`, `POSTGRES_DB` | `news` | Compose database identity |
-| `POSTGRES_PASSWORD` | empty; set in `.env` | Compose and Python share it; `DATABASE_URL` is derived from these three values |
+| `POSTGRES_PASSWORD` | empty; set in `.env` | Required when persistence is enabled unless an explicit `DATABASE_URL` is supplied |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | `127.0.0.1`, `5432` | Host and port used by the derived `DATABASE_URL` |
+| `POSTGRES_CONNECT_TIMEOUT` | `10` | Connection timeout in seconds |
+| `POSTGRES_STATEMENT_TIMEOUT_MS` | `30000` | Runtime statement timeout; bootstrap DDL disables it |
+| `POSTGRES_POOL_SIZE`, `POSTGRES_POOL_MAX_OVERFLOW` | `5`, `10` | SQLAlchemy pool bounds for Postgres |
 | `PERSIST_TO_POSTGRES` | `false` | Enable database writes |
+| `DAGSTER_DATABASE_URL` | empty | Separate Postgres database for Dagster instance storage; keep the credential in `.env` |
 | `OTEL_ENABLED` | `false` | Emit traces to the Compose OTLP collector |
 | `SYNC_TO_NEO4J` | `false` | Enable the derived graph projection (needs `docker compose --profile graph up -d`) |
 | `NEO4J_URI` | `bolt://127.0.0.1:7687` | Neo4j Bolt URI |
 | `NEO4J_USER` | `neo4j` | Neo4j user |
 | `NEO4J_PASSWORD` | empty; required when `SYNC_TO_NEO4J=true` | Neo4j password |
+| `NEO4J_MAX_CONNECTION_POOL_SIZE` | `50` | Bolt connection pool bound |
+| `NEO4J_CONNECTION_ACQUISITION_TIMEOUT` | `30` | Seconds to wait for a pooled connection |
+| `NEO4J_CONNECTION_TIMEOUT` | `10` | Bolt connection timeout |
 | `NEO4J_DATABASE` | `neo4j` | Target database |
 | `OUTPUT_DIR` | `var/output` | Shared generated-output root |
 | `ACTIVE_TOPIC` | `ukraine-war` | Active topic pack |
@@ -116,7 +124,8 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 
 An explicit `DATABASE_URL` still overrides the derived one. Set `POSTGRES_PASSWORD` (and
 `NEO4J_PASSWORD` before enabling the graph) before the first `docker compose up`: the named volumes
-keep the credentials they were created with. `REPORT_DATE` defaults to today, `BACKFILL_START` is
+keep the credentials they were created with. Persistence rejects the unconfigured default
+`news:news` local URL; supply a password or explicit `DATABASE_URL`. `REPORT_DATE` defaults to today, `BACKFILL_START` is
 2026-10-01, and the report window is 14 days. Translation also needs route-level
 `translation_rights_confirmed=true`; Reuters and BBC do not have that approval. Never commit a real
 key.
