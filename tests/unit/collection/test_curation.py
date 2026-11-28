@@ -91,7 +91,8 @@ def test_digest_quote_newlines_cannot_create_headings() -> None:
     assert "Official  said talks  continued.\n" in markdown
     # The leading '#' is escaped, so the quote cannot become a heading.
     assert "\n## Fake heading" not in markdown
-    assert "\n\\## Fake heading" in markdown
+    # Continuation lines are indented to stay inside the Markdown list item.
+    assert "\n  \\## Fake heading" in markdown
 
 
 def test_write_digest_and_load_sections(tmp_path: Path) -> None:

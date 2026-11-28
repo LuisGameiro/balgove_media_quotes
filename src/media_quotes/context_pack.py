@@ -38,7 +38,7 @@ def build_context_pack(
     kept: list[dict[str, Any]] = []
     used = 0
     for record in records:
-        if record.topic_id != safe_topic:
+        if record.topic_id != safe_topic or getattr(record, "is_obsolete", False):
             continue
         item = {
             "quote_id": record.quote_id,
@@ -46,6 +46,7 @@ def build_context_pack(
             "source_id": record.source_id,
             "section_id": record.section_id,
             "content_hash": record.content_hash,
+            "claim_only": getattr(record, "claim_only", False),
         }
         cost = estimate_tokens(json.dumps(item, ensure_ascii=False))
         if used + cost > max_tokens:
@@ -79,6 +80,8 @@ def build_graph_context_pack(
     kept: list[dict[str, Any]] = []
     used = 0
     for quote in subgraph_quotes:
+        if str(quote.get("topic_id") or safe_topic) != safe_topic:
+            continue
         item: dict[str, Any] = {
             "quote_id": quote.get("quote_id"),
             "quote_text": quote.get("quote_text_en") or quote.get("quote_text"),

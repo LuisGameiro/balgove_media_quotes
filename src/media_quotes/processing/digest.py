@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 _INFERENCE_FAILURE_MARKER = (
     "_Section inference unavailable (provider error); quotes above are unaffected._"
 )
+_CLAIM_ONLY_MARKER = "  - Claim only: attributed perspective, not established fact"
 
 __all__ = ["load_sections", "render_digest", "write_digest"]
 
@@ -34,6 +35,12 @@ def _escape_quote_text(text: str) -> str:
     """Keep quote text verbatim while neutralising Markdown link/heading syntax."""
     escaped = text.replace("[", r"\[").replace("]", r"\]")
     return "\n".join(f"\\{line}" if line.startswith("#") else line for line in escaped.split("\n"))
+
+
+def _indent_continuations(text: str, indent: int) -> str:
+    """Keep every line of a multiline value inside its Markdown list item."""
+    head, *tail = text.split("\n")
+    return "\n".join([head, *(f"{' ' * indent}{line}" for line in tail)])
 
 
 def load_sections(path: Path) -> list[tuple[str, str]]:
@@ -72,7 +79,6 @@ def render_digest(
         section_list = load_sections(sections_csv)
     else:
         section_list = []
-    default_section = topic_pack.default_section if topic_pack is not None else "other"
     inference_provider = provider or LocalStandInProvider(topic_pack=topic_pack)
     hidden = {
         flag.evidence.old_quote_id
@@ -83,8 +89,9 @@ def render_digest(
     for record in records:
         if record.is_obsolete or record.quote_id in hidden:
             continue
-        target_section = str(record.section_id) if record.section_id in grouped else default_section
-        grouped.setdefault(target_section, []).append(record)
+        if record.section_id not in grouped:
+            continue  # fail closed: never render a quote under a section nobody will see
+        grouped[record.section_id].append(record)
     for group in grouped.values():
         group.sort(key=lambda item: (item.publication_date, item.quote_id))
 
@@ -112,16 +119,16 @@ def render_digest(
             for record in selected:
                 # Preserve quote text verbatim; only neutralise Markdown-significant syntax.
                 clean_orig = _escape_quote_text(record.quote_text_original)
-                lines.append(f"- {clean_orig}")
+                lines.append(f"- {_indent_continuations(clean_orig, 2)}")
                 quote_language = record.quote_language or record.source_language
                 if record.quote_text_en and quote_language != "en":
                     clean_en = _escape_quote_text(record.quote_text_en)
-                    lines.append(f"  - Translation (EN): {clean_en}")
-                src_clean = " ".join((record.source_name or "").split())
+                    lines.append(f"  - Translation (EN): {_indent_continuations(clean_en, 4)}")
+                src_clean = _escape_quote_text(" ".join((record.source_name or "").split()))
                 pub_name = record.publication_name or record.source_name or ""
-                pub_clean = " ".join(pub_name.split())
+                pub_clean = _escape_quote_text(" ".join(pub_name.split()))
                 lines.append(f"  - Source: {src_clean}; publication: {pub_clean}")
-                art_name = " ".join((record.article_name or "").split())
+                art_name = _escape_quote_text(" ".join((record.article_name or "").split()))
                 # URL sanitization: ensure https:// scheme and encode parens/newlines
                 safe_url = (
                     record.article_url.replace("(", "%28")
@@ -137,11 +144,13 @@ def render_digest(
                     f"[Original article]({safe_url})"
                 )
                 if record.article_author:
-                    byline_clean = " ".join(record.article_author.split())
+                    byline_clean = _escape_quote_text(" ".join(record.article_author.split()))
                     lines.append(f"  - Byline: {byline_clean}")
                 attribution = attribution_label(record.speaker, record.article_author)
                 if attribution:
-                    lines.append(f"  - Speaker: {attribution}")
+                    lines.append(f"  - Speaker: {_escape_quote_text(attribution)}")
+                if record.claim_only:
+                    lines.append(_CLAIM_ONLY_MARKER)
                 badge = (review_badges or {}).get(record.quote_id, "")
                 if badge:
                     lines.append(f"  - Status: {badge} (provisional hold)")
