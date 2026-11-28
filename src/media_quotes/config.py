@@ -217,8 +217,10 @@ class Settings(BaseSettings):
     @classmethod
     def _validate_batch_model_snapshot(cls, value: object) -> str:
         snapshot = str(value).strip()
-        if snapshot.lower() in {"unset", "latest"}:
-            raise ValueError("batch_model_snapshot must be pinned (no 'unset'/'latest')")
+        if snapshot.lower() in {"unset", "latest", "null", "none"}:
+            raise ValueError(
+                "batch_model_snapshot must be pinned (no 'unset'/'latest'/'null'/'none')"
+            )
         return snapshot
 
     @field_validator("extraction_fallback", mode="before")
@@ -240,8 +242,10 @@ class Settings(BaseSettings):
     @staticmethod
     def _require_pinned_snapshot(value: str, name: str) -> None:
         snapshot = value.strip()
-        if not snapshot or snapshot.lower() in {"unset", "latest"}:
-            raise ValueError(f"{name} must be a pinned snapshot id (no 'unset'/'latest')")
+        if not snapshot or snapshot.lower() in {"unset", "latest", "null", "none"}:
+            raise ValueError(
+                f"{name} must be a pinned snapshot id (no 'unset'/'latest'/'null'/'none')"
+            )
 
     @model_validator(mode="after")
     def _validate_llm_provider(self) -> Settings:
@@ -254,7 +258,7 @@ class Settings(BaseSettings):
         if self.openrouter_api_key is None or not self.openrouter_api_key.get_secret_value():
             raise ValueError("OPENROUTER_API_KEY is required when LLM_PROVIDER=openrouter")
         model = self.llm_model_snapshot.strip()
-        if not model or model.lower() in {"unset", "latest"}:
+        if not model or model.lower() in {"unset", "latest", "null", "none"}:
             raise ValueError(
                 "LLM_MODEL_SNAPSHOT must be a pinned OpenRouter model id when "
                 "LLM_PROVIDER=openrouter"

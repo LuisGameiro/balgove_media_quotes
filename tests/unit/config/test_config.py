@@ -125,6 +125,27 @@ def test_openrouter_max_completion_tokens_default_and_bounds(monkeypatch):
         Settings(_env_file=None, openrouter_max_completion_tokens=0)
 
 
+@pytest.mark.parametrize("bad", ["null", "none", "NULL", "None"])
+def test_null_and_none_model_snapshots_are_rejected(bad):
+    with pytest.raises(ValidationError, match="must be pinned"):
+        Settings(_env_file=None, batch_model_snapshot=bad)
+    with pytest.raises(ValidationError, match="pinned"):
+        Settings(
+            _env_file=None,
+            llm_provider="openrouter",
+            openrouter_api_key=SecretStr("key"),
+            llm_model_snapshot=bad,
+        )
+    with pytest.raises(ValidationError, match="pinned"):
+        Settings(
+            _env_file=None,
+            llm_provider="openrouter",
+            openrouter_api_key=SecretStr("key"),
+            ai_judge_mode="shadow",
+            ai_judge_model_snapshot=bad,
+        )
+
+
 def test_archive_article_limit_default_and_override(monkeypatch):
     assert Settings(_env_file=None).archive_article_limit == 10000
     monkeypatch.setenv("ARCHIVE_ARTICLE_LIMIT", "12")
