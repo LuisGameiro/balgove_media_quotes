@@ -411,17 +411,33 @@ _engine_lock = threading.Lock()
 _shared_engine_state: dict[str, Any] = {}
 
 
-def _shared_session_factory(database_url: str) -> Any:
-    """Reuse one engine/factory, replacing (and disposing) it when the URL changes."""
+def _shared_session_factory(
+    database_url: str,
+    *,
+    connect_timeout: int = 10,
+    statement_timeout_ms: int = 30_000,
+    pool_size: int = 5,
+    max_overflow: int = 10,
+) -> Any:
+    """Reuse one engine/factory, replacing it when URL or runtime options change."""
     from .db.engine import create_db_engine_from_url, make_session_factory
 
-    key = hashlib.sha256(database_url.encode("utf-8")).hexdigest()
+    key_material = (
+        f"{database_url}|{connect_timeout}|{statement_timeout_ms}|{pool_size}|{max_overflow}"
+    )
+    key = hashlib.sha256(key_material.encode("utf-8")).hexdigest()
     with _engine_lock:
         if _shared_engine_state.get("key") != key:
             previous_engine = _shared_engine_state.get("engine")
             if previous_engine is not None:
                 previous_engine.dispose()
-            engine = create_db_engine_from_url(database_url)
+            engine = create_db_engine_from_url(
+                database_url,
+                connect_timeout=connect_timeout,
+                statement_timeout_ms=statement_timeout_ms,
+                pool_size=pool_size,
+                max_overflow=max_overflow,
+            )
             _shared_engine_state.update(
                 key=key, engine=engine, factory=make_session_factory(engine)
             )
@@ -431,7 +447,13 @@ def _shared_session_factory(database_url: str) -> Any:
 @contextmanager
 def default_session_context(settings: Settings) -> Any:
     """Yield a caller-owned session from the process-wide engine."""
-    with _shared_session_factory(settings.database_url_value)() as session:
+    with _shared_session_factory(
+        settings.database_url_value,
+        connect_timeout=settings.postgres_connect_timeout,
+        statement_timeout_ms=settings.postgres_statement_timeout_ms,
+        pool_size=settings.postgres_pool_size,
+        max_overflow=settings.postgres_pool_max_overflow,
+    )() as session:
         yield session
 
 

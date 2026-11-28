@@ -168,7 +168,21 @@ def configure_tracing(settings: Settings) -> Any | None:
         return None
 
 
+_CONFIGURED_SIGNATURE: tuple[Any, ...] | None = None
+
+
 def configure_observability(settings: Settings, force: bool = True) -> Any | None:
-    """Combined logging and tracing entry point."""
+    """Configure logging/tracing once per distinct settings signature unless forced."""
+    global _CONFIGURED_SIGNATURE
+    signature = (
+        settings.log_level,
+        settings.log_json,
+        settings.otel_enabled,
+        settings.otel_exporter_otlp_endpoint,
+    )
+    if not force and signature == _CONFIGURED_SIGNATURE:
+        return None
     configure_logging(settings, force=force)
-    return configure_tracing(settings)
+    tracer = configure_tracing(settings)
+    _CONFIGURED_SIGNATURE = signature
+    return tracer

@@ -53,6 +53,31 @@ def test_configure_logging_force_flag(monkeypatch: Any) -> None:
     assert calls[1]["force"] is False  # Dagster must preserve its own handlers
 
 
+def test_configure_observability_default_resets_and_no_force_dedupes(monkeypatch: Any) -> None:
+    basic_calls: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        observability.logging, "basicConfig", lambda **kwargs: basic_calls.append(kwargs)
+    )
+    configure = MagicMock()
+    monkeypatch.setattr(observability.structlog, "configure", configure)
+    settings = Settings(_env_file=None)
+
+    # Default calls keep the CLI/bootstrap contract: handlers are reset every time.
+    monkeypatch.setattr(observability, "_CONFIGURED_SIGNATURE", None)
+    observability.configure_observability(settings)
+    observability.configure_observability(settings)
+    assert [call["force"] for call in basic_calls] == [True, True]
+    assert configure.call_count == 2
+
+    # Explicit no-force calls dedupe by settings signature; Dagster keeps its handlers.
+    monkeypatch.setattr(observability, "_CONFIGURED_SIGNATURE", None)
+    observability.configure_observability(settings, force=False)
+    observability.configure_observability(settings, force=False)
+    assert len(basic_calls) == 3
+    assert basic_calls[-1]["force"] is False
+    assert configure.call_count == 3
+
+
 def test_secret_scrub_covers_project_keys() -> None:
     event = observability.redact_sensitive(
         None, "event", {"detail": "key=sk-proj-abcdefghijklmnopqrstuvwxyz012345"}

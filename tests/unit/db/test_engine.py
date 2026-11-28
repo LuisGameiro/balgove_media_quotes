@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
+from media_quotes import pipeline
 from media_quotes.config import Settings
 from media_quotes.db import engine as engine_module
 
@@ -54,6 +56,32 @@ def test_bootstrap_engine_can_disable_statement_timeout(monkeypatch) -> None:
     assert seen["statement_timeout_ms"] == 0
     assert seen["pool_size"] == 4
     assert seen["max_overflow"] == 1
+
+
+def test_default_session_context_passes_runtime_options_to_shared_engine(monkeypatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def fake_factory(_database_url: str, **kwargs: Any) -> Any:
+        seen.update(kwargs)
+        return lambda: nullcontext(object())
+
+    monkeypatch.setattr(pipeline, "_shared_session_factory", fake_factory)
+    settings = Settings(
+        _env_file=None,
+        postgres_connect_timeout=8,
+        postgres_statement_timeout_ms=4321,
+        postgres_pool_size=3,
+        postgres_pool_max_overflow=2,
+    )
+    with pipeline.default_session_context(settings):
+        pass
+
+    assert seen == {
+        "connect_timeout": 8,
+        "statement_timeout_ms": 4321,
+        "pool_size": 3,
+        "max_overflow": 2,
+    }
 
 
 def test_non_postgres_engine_does_not_receive_postgres_pool_options(monkeypatch) -> None:

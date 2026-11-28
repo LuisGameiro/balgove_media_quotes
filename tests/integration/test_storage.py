@@ -118,7 +118,7 @@ def test_shared_session_factory_disposes_engine_when_url_changes(monkeypatch) ->
     factory_a = pipeline._shared_session_factory(url_a)
     assert pipeline._shared_session_factory(url_a) is factory_a
     assert created == [url_a]
-    expected_key_material = url_a
+    expected_key_material = f"{url_a}|10|30000|5|10"
     assert (
         pipeline._shared_engine_state["key"]
         == hashlib.sha256(expected_key_material.encode()).hexdigest()
