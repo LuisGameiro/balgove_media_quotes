@@ -10,14 +10,42 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-news} -d ${POSTGRES_DB:-news}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  dagster-daemon:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DAGSTER_HOME: /var/dagster
+      # Compose targets its own Postgres service; deployment overrides can point elsewhere.
+      DAGSTER_DATABASE_URL: postgresql://${POSTGRES_USER:-news}:${POSTGRES_PASSWORD}@postgres:5432/dagster
+      # Clear any loopback DATABASE_URL inherited from .env; Settings derives the
+      # SQLAlchemy URL from these service-network values.
+      DATABASE_URL: ""
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      PERSIST_TO_POSTGRES: "true"
+      MULTI_HOST: "true"
+      OTEL_ENABLED: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
+      SYNC_TO_NEO4J: "false"
+    volumes:
+      - ./var/dagster:/var/dagster
+      - ./var/output:/app/var/output
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   otel-collector:
-    # Pinned collector; the app sends traces here and it forwards to the managed OTLP endpoint.
+    # Pinned to the 0.111.x otelcol release used by otelcol-config.yaml. The app still
+    # sends traces here over the compose network; the collector forwards to the managed
+    # OTLP endpoint configured in .env.otel.example (no longer local-only debug output).
     image: otel/opentelemetry-collector:0.111.0
     command: ["--config=/etc/otelcol/config.yaml"]
     env_file: .env

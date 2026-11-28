@@ -81,7 +81,7 @@ Scope: commits `5eacfb7..9d2ed41` plus the 2026-11-28 blocker fixes on `omos/sen
 | 18:00 UTC scheduled Tier-1 run | Fail — stale Dagster code server; historical evidence |
 | Dagster control plane | Pass — one daemon, webserver on 3000, schedules/sensor RUNNING |
 | Build, CLI smoke and requirements freshness | Pass |
-| Full pytest | 1,928 passed; coverage was not re-measured in this reconciliation run |
+| Full pytest with coverage | 1,928 passed; coverage 91.81% |
 | Reuters one-day brute-force sample | Executed — 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
 | Scratch restore rehearsal | Pass — bootstrap, doctor, database-backed restore-drill and reverify; 1 expected quarantine |
 | Quarterly restore runner/task | Pass — real run cleaned up scratch DB/artifacts; task registered for 2027-01-01 |

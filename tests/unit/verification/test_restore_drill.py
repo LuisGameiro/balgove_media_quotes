@@ -63,7 +63,10 @@ def test_restore_integrity_ignores_intentional_reverify_metadata() -> None:
         pytest.skip("no fixture records in this environment")
     changed = [
         item.model_copy(
-            update={"verification": item.verification.model_copy(update={"method": "changed"})}
+            update={
+                "verification": item.verification.model_copy(update={"method": "reverify_v1"}),
+                "speaker": "",
+            }
         )
         for item in records
     ]

@@ -182,8 +182,8 @@ while offline fixture/blob runs remain available from the CLI.
 - RV-21 confirmed by the authorized manual Tier-1 partition: zero relevant quotes degraded to
   `partial` with disclosed gaps and a digest, and every asset check passed. Archive/backfill remains
   fail-closed.
-- Full repository gate passes: 1,928 tests, build, smoke, requirements, static
-  checks and both synthetic evaluations. Restore follow-up tests also pass.
+- Full repository gate passes: 1,928 tests, 91.81% coverage, build, smoke, requirements, static
+  checks and both synthetic evaluations.
 - One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
   pages returned HTTP 401 and two sitemap parts returned 404.
 - Real Postgres 16 scratch restore rehearsal passed: bootstrap, doctor, database-backed

@@ -399,7 +399,7 @@ and drops its own scratch database and records evidence under `var/output/audit/
 
 ## Current workspace evidence
 
-The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,928 tests. Coverage was not re-measured in this reconciliation run. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,928 tests with 91.81% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
 Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real database-backed scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. The manual Tier-1 Dagster partition succeeded with `partial` status and all asset checks passing. The quarterly restore task is registered for 2027-01-01; managed OTLP is deferred and the public dashboard still needs its actual domain and certificate.
 
