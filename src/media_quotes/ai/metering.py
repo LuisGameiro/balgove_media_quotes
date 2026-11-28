@@ -25,8 +25,8 @@ class CallMeter:
     _seen_keys: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
-        if self.max_calls <= 0:
-            raise ValueError("max_calls must be positive")
+        if self.max_calls < 0:
+            raise ValueError("max_calls must not be negative")
 
     def record(self, cache_key: str | None = None) -> bool:
         """Reserve a billable call unless this key was already billed in this run."""

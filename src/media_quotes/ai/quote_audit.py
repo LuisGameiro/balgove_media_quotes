@@ -184,9 +184,9 @@ def _load_articles(
                 if blob_cache is not None:
                     source_url = str(sidecar.get("url") or "")
                     metadata = (
-                        adapter.parse_metadata(raw, source_url=source_url)
+                        adapter.parse_metadata(raw, source_url=source_url, allow_json_fixture=True)
                         if source_url
-                        else adapter.parse_metadata(raw)
+                        else adapter.parse_metadata(raw, allow_json_fixture=True)
                     )
                     if not metadata.get("canonical_url") and sidecar.get("url"):
                         metadata["canonical_url"] = str(sidecar["url"])

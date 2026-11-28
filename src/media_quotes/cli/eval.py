@@ -9,9 +9,10 @@ from typing import Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from ..adapters import BlobCache, FixtureSource, SourceAdapter, build_adapter
+from ..ai.metering import CallMeter, call_meter
 from ..config import Settings
 from ..enums import SECTION_IDS, AcquisitionProvenance
-from ..exceptions import BudgetExceededError, SourceNotPermitted
+from ..exceptions import BudgetExceededError, ConfigError, SourceNotPermitted
 from ..governance.evaluation import (
     AcceptanceThresholds,
     cohen_kappa,
@@ -24,6 +25,7 @@ from ..models import QuoteCandidate
 from ..pipeline import detect_language, normalise_language_decision
 from ..processing.verification import verify_quote
 from ..risk_controls.obsolescence import obsoletion_allowed
+from ..source_configs import load_source_configs
 from ..text_utils import normalise_text, require_safe_id
 from .common import (
     EXIT_FAILURE,
@@ -60,6 +62,7 @@ def evaluate_gold_set_report(
     report_date: date | None = None,
     split: str | None = None,
     full: bool = False,
+    judge_meter: CallMeter | None = None,
 ) -> dict[str, Any]:
     """Run deterministic gold-set evaluation and write the JSON report (shared by CLI & Dagster)."""
     require_safe_id(gold_set, "gold_set")
@@ -125,6 +128,13 @@ def evaluate_gold_set_report(
     splits = split_articles(gold_data)
     rows = {row.source_id: row for row in _load_registry(settings)}
     source_configs = _load_source_configs(settings)
+    # Retired configs are evaluation-only: approved historical labels stay measurable without
+    # returning the source to active collection or route selection.
+    retired_dir = settings.sources_dir.parent / "retired_sources"
+    if retired_dir.is_dir():
+        for config in load_source_configs(retired_dir):
+            rows.setdefault(config.source_id, config.to_registry_row())
+            source_configs.setdefault(config.source_id, config)
     active_pack = _load_topic_pack(settings)
     blob_cache = None if is_fixture else BlobCache(settings.blob_dir)
     window_start, _ = _window(verification_date, settings)
@@ -148,7 +158,7 @@ def evaluate_gold_set_report(
 
                 judge = make_judge(settings)
                 judge_model_snapshot = str(settings.ai_judge_model_snapshot)
-            except (ImportError, ValueError, KeyError, TypeError) as exc:
+            except (ImportError, ValueError, KeyError, TypeError, ConfigError) as exc:
                 judge_error = f"judge unavailable: {type(exc).__name__}: {exc}"
     labels = 0
     verified = 0
@@ -208,9 +218,9 @@ def evaluate_gold_set_report(
                     )
                     source_url = str(sidecar.get("url") or "")
                     metadata = (
-                        adapter.parse_metadata(raw, source_url=source_url)
+                        adapter.parse_metadata(raw, source_url=source_url, allow_json_fixture=True)
                         if source_url
-                        else adapter.parse_metadata(raw)
+                        else adapter.parse_metadata(raw, allow_json_fixture=True)
                     )
                     if not metadata.get("canonical_url") and sidecar.get("url"):
                         metadata["canonical_url"] = str(sidecar["url"])
@@ -336,27 +346,28 @@ def evaluate_gold_set_report(
             judge_items += 1
             judged_verdict = "escalate"
             try:
-                decision = judge.decide(
-                    task="topic_relevance",
-                    context={
-                        "question": (
-                            "Does the Russia-Ukraine war constitute a major subject of the "
-                            "article, even if it also covers diplomacy, domestic policy or "
-                            "security? Return confirm if the war is a major theme, reject if "
-                            "it is only incidental, and escalate if unclear. Return confidence "
-                            "as a number between 0 and 1."
-                        ),
-                        "topic_id": str(settings.active_topic),
-                        "article": {
-                            "article_text": text,
-                            "title": str(metadata.get("title") or ref),
-                            "canonical_url": str(metadata.get("canonical_url") or ""),
-                            "tags": [],
-                            "article_ref": ref,
-                            "language": str(metadata.get("language") or ""),
+                with call_meter(judge_meter):
+                    decision = judge.decide(
+                        task="topic_relevance",
+                        context={
+                            "question": (
+                                "Does the Russia-Ukraine war constitute a major subject of the "
+                                "article, even if it also covers diplomacy, domestic policy or "
+                                "security? Return confirm if the war is a major theme, reject if "
+                                "it is only incidental, and escalate if unclear. Return confidence "
+                                "as a number between 0 and 1."
+                            ),
+                            "topic_id": str(settings.active_topic),
+                            "article": {
+                                "article_text": text,
+                                "title": str(metadata.get("title") or ref),
+                                "canonical_url": str(metadata.get("canonical_url") or ""),
+                                "tags": [],
+                                "article_ref": ref,
+                                "language": str(metadata.get("language") or ""),
+                            },
                         },
-                    },
-                )
+                    )
                 raw_verdict = str(getattr(decision, "verdict", "")).strip().lower()
                 if raw_verdict in {"confirm", "confirmed"}:
                     judged_verdict = "confirm"

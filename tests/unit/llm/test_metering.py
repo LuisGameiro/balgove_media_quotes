@@ -60,6 +60,12 @@ def test_failed_call_releases_billed_slot_and_cache_key() -> None:
         assert meter.billed == 1
 
 
+def test_zero_budget_fails_closed() -> None:
+    meter = CallMeter(max_calls=0)
+    with call_meter(meter), pytest.raises(BudgetExceededError, match="call limit reached"):
+        record_call()
+
+
 def test_meter_stats_are_directly_reportable() -> None:
     meter = CallMeter(max_calls=2)
 

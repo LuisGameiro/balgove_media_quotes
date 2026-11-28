@@ -12,8 +12,10 @@ from typing import Any
 import pytest
 
 from conftest import settings_for
+from media_quotes.ai.metering import CallMeter, record_call
 from media_quotes.cli import eval as eval_cli
 from media_quotes.config import Settings
+from media_quotes.exceptions import BudgetExceededError
 from media_quotes.governance.evaluation import AcceptanceThresholds, evaluate_metrics
 from media_quotes.governance.gold_set import GoldArticle, GoldQuoteLabel, GoldSet
 from media_quotes.pipeline import TopicAssessment
@@ -191,6 +193,45 @@ def test_approved_live_gold_set_has_no_full_mode_label_blockers(tmp_path: Path) 
     assert "full_requires_negative_candidates" not in metrics["failed_checks"]
     assert "full_requires_obsolete_labels" not in metrics["failed_checks"]
     assert metrics["pass"] is False
+
+
+def test_retired_anadolu_config_keeps_approved_gold_labels_evaluable(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    gold_dir = tmp_path / "gold_set"
+    gold_dir.mkdir()
+    gold = GoldSet(
+        version="retired-anadolu",
+        provenance="live_feed",
+        articles=[
+            GoldArticle(
+                article_ref=(
+                    "blob://anadolu/"
+                    "f678f0342f84bedcb2f8e3d5cea062b060839a12f1b0fe9a7efb2f4f785d1ab5.html"
+                ),
+                source_id="anadolu",
+                publication_date="2026-11-26",
+                relevant=True,
+            )
+        ],
+        negative_candidates=[],
+    )
+    (gold_dir / "retired-anadolu.json").write_text(gold.model_dump_json(indent=2), encoding="utf-8")
+    settings = _settings(tmp_path).model_copy(
+        update={"gold_set_dir": gold_dir, "blob_dir": ROOT / "var/output/raw"}
+    )
+    seen_sources: list[str] = []
+    real_build_adapter = eval_cli.build_adapter
+
+    def recording_build_adapter(row: SourceRegistryRow, *args: Any, **kwargs: Any) -> Any:
+        seen_sources.append(row.source_id)
+        return real_build_adapter(row, *args, **kwargs)
+
+    monkeypatch.setattr(eval_cli, "build_adapter", recording_build_adapter)
+
+    eval_cli.evaluate_gold_set_report(settings, gold_set="retired-anadolu")
+
+    assert "anadolu" in seen_sources
 
 
 def _write_live_blob_gold_set(
@@ -447,6 +488,24 @@ def test_live_full_eval_one_judge_api_failure_cannot_pass_calibration(
     assert "judge_kappa" not in metrics["failed_checks"]
     assert "judge_call_failures" in metrics["failed_checks"]
     assert metrics["pass"] is False
+
+
+def test_full_eval_zero_judge_budget_fails_closed(tmp_path: Path, monkeypatch: Any) -> None:
+    settings, _quote = _write_live_blob_gold_set(tmp_path, human_label=True)
+    settings = settings.model_copy(
+        update={"ai_judge_mode": "shadow", "ai_judge_model_snapshot": "test/judge-model"}
+    )
+
+    class MeteringJudge:
+        def decide(self, *, task: str, context: Any) -> Any:
+            record_call()  # every judge call is a billable provider call
+            return SimpleNamespace(verdict="confirm")
+
+    monkeypatch.setattr("media_quotes.ai.judge.make_judge", lambda _settings: MeteringJudge())
+    with pytest.raises(BudgetExceededError, match="call limit reached"):
+        eval_cli.evaluate_gold_set_report(
+            settings, gold_set="live-blob-v1", full=True, judge_meter=CallMeter(0)
+        )
 
 
 def test_eval_uses_source_config_reporting_flag(tmp_path: Path, monkeypatch: Any) -> None:
