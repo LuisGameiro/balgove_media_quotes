@@ -90,8 +90,13 @@ class _FakePage:
 
 
 class _FakeLaunch:
-    def __init__(self, context: Any) -> None:
-        self.chromium = SimpleNamespace(launch_persistent_context=lambda **_kwargs: context)
+    def __init__(self, context: Any, record: dict[str, Any] | None = None) -> None:
+        def launch(**kwargs: Any) -> Any:
+            if record is not None:
+                record.update(kwargs)
+            return context
+
+        self.chromium = SimpleNamespace(launch_persistent_context=launch)
 
     def __enter__(self) -> _FakeLaunch:
         return self
@@ -100,13 +105,15 @@ class _FakeLaunch:
         return None
 
 
-def _fake_launch(page: _FakePage, state: dict[str, bool]) -> Any:
+def _fake_launch(
+    page: _FakePage, state: dict[str, bool], record: dict[str, Any] | None = None
+) -> Any:
     context = SimpleNamespace(
         pages=[page],
         new_page=lambda: page,
         close=lambda: state.update(closed=True),
     )
-    return _FakeLaunch(context)
+    return _FakeLaunch(context, record)
 
 
 def test_browser_fetcher_returns_html_and_rejects_other_hosts(tmp_path: Path) -> None:
@@ -127,6 +134,24 @@ def test_browser_fetcher_returns_html_and_rejects_other_hosts(tmp_path: Path) ->
             fetcher.fetch("http://www.reuters.com/sitemap/2026-10/01/1/")
 
     assert page.visited == [url]
+    assert state["closed"] is True
+
+
+def test_browser_uses_bundled_chromium_without_a_channel(tmp_path: Path) -> None:
+    """Production images ship Playwright's browser, not a system Chrome channel."""
+    page = _FakePage("<html>ok</html>")
+    state = {"closed": False}
+    launch_kwargs: dict[str, Any] = {}
+    with BrowserPageFetcher(
+        _config().to_registry_row(),
+        profile_dir=tmp_path,
+        launch=lambda: _fake_launch(page, state, launch_kwargs),
+        delay_seconds=0,
+    ) as fetcher:
+        fetcher.fetch("https://www.reuters.com/sitemap/2026-10/01/1/")
+
+    assert "channel" not in launch_kwargs
+    assert launch_kwargs["user_data_dir"] == str(tmp_path)
     assert state["closed"] is True
 
 

@@ -1,6 +1,6 @@
 """Opt-in real-browser page fetch for rights-gated sources.
 
-The page's own JavaScript runs in a normal Chrome session; this module never injects
+The page's own JavaScript runs in Playwright's bundled Chromium; this module never injects
 scripts or solves challenges. Playwright is an optional dependency group (``render``).
 
 Playwright's sync API owns an event loop in its calling thread, so the browser lives in
@@ -54,7 +54,7 @@ _SHUTDOWN_TIMEOUT_S = _FUTURE_TIMEOUT_S + _CLEANUP_MARGIN_S
 
 
 class BrowserPageFetcher:
-    """Fetch page HTML through a persistent, headful Chrome profile.
+    """Fetch page HTML through a persistent, bundled-Chromium profile.
 
     Use as a context manager so one browser session serves a whole backfill run.
     ``launch`` is injectable for offline tests; by default it is Playwright's
@@ -113,7 +113,6 @@ class BrowserPageFetcher:
             with self._launch() as playwright:
                 context = playwright.chromium.launch_persistent_context(
                     user_data_dir=str(self._profile_dir),
-                    channel="chrome",
                     headless=self._headless,
                     args=["--disable-blink-features=AutomationControlled"],
                 )
