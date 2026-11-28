@@ -1165,3 +1165,137 @@ def test_digest_inference_failure_does_not_block_artifacts_or_persistence(
     audit = json.loads(result.audit_json_path.read_text(encoding="utf-8"))
     assert audit["checks"]
     assert result.persistence["digest_id"] != ""
+
+
+def test_original_quote_text_keeps_published_en_dash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The export keeps the published span even when the candidate folds the dash."""
+    from media_quotes.ingestion import collect as ingest
+
+    settings = _settings(tmp_path)
+    row = next(r for r in _load_registry(settings) if r.source_id == "reuters")
+    raw_quote = "Talks \u2013 and support \u2013 continued overnight in Kyiv."
+    folded_quote = raw_quote.replace("\u2013", "-")
+    text = (
+        "Ukraine and Kyiv discussed air defence talks. "
+        "Minister Anna Smith said that " + raw_quote + " The briefing ended."
+    )
+    start = text.index(raw_quote)
+
+    class DashAdapter:
+        mode = "fixture_replay"
+
+        def fetch(self, ref: str) -> bytes:
+            return b"dash-fixture"
+
+        def parse_metadata(self, raw: bytes, source_url: str | None = None) -> dict[str, Any]:
+            return {
+                "article_text": text,
+                "canonical_url": "https://example.invalid/dash",
+                "title": "Dash test",
+                "byline": "Jane Reporter",
+                "publication_date": REPORT_DATE.isoformat(),
+                "tags": ["Ukraine"],
+                "quote_spans": [
+                    {
+                        "quote_text": raw_quote,
+                        "char_start": start,
+                        "char_end": start + len(raw_quote),
+                        "speaker": "Anna Smith",
+                        "attribution_span": "said",
+                        "section_id": "war_intensity",
+                    }
+                ],
+            }
+
+        def policy_flags(self) -> dict[str, Any]:
+            return dict(row.policy_flags)
+
+        def extract_quotes(self, article_text: str) -> list[dict[str, Any]]:
+            return [
+                {
+                    "quote_text": folded_quote,
+                    "char_start": start,
+                    "char_end": start + len(folded_quote),
+                }
+            ]
+
+    monkeypatch.setattr(
+        "media_quotes.ingestion.collect.build_adapter", lambda *args, **kwargs: DashAdapter()
+    )
+    records, coverage, *_ = ingest._process_source(
+        row,
+        settings=settings,
+        run_id="run-dash",
+        window_start=REPORT_DATE,
+        report_date=REPORT_DATE,
+        used_quote_ids=set(),
+        refs=["fixture://dash"],
+    )
+    assert records, coverage
+    assert records[0].quote_text_original == raw_quote
+    assert records[0].quote_text_original != folded_quote
+
+
+def test_byline_is_never_stamped_as_a_speaker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Byline fallback can attribute a quote, but must not become its speaker."""
+    from media_quotes.ingestion import collect as ingest
+
+    settings = _settings(tmp_path)
+    row = next(r for r in _load_registry(settings) if r.source_id == "reuters")
+    quote = "Officials confirmed the timetable for the new aid package."
+    text = (
+        "Ukraine and Kyiv discussed air defence talks. "
+        "Jane Reporter wrote that " + quote + " The briefing ended."
+    )
+    start = text.index(quote)
+
+    class BylineAdapter:
+        mode = "fixture_replay"
+
+        def fetch(self, ref: str) -> bytes:
+            return b"byline-fixture"
+
+        def parse_metadata(self, raw: bytes, source_url: str | None = None) -> dict[str, Any]:
+            return {
+                "article_text": text,
+                "canonical_url": "https://example.invalid/byline",
+                "title": "Byline test",
+                "byline": "Jane Reporter",
+                "publication_date": REPORT_DATE.isoformat(),
+                "tags": ["Ukraine"],
+                "quote_spans": [
+                    {
+                        "quote_text": quote,
+                        "char_start": start,
+                        "char_end": start + len(quote),
+                        "speaker": "Jane Reporter",
+                        "attribution_span": "wrote",
+                    }
+                ],
+            }
+
+        def policy_flags(self) -> dict[str, Any]:
+            return dict(row.policy_flags)
+
+        def extract_quotes(self, article_text: str) -> list[dict[str, Any]]:
+            return [{"quote_text": quote, "char_start": start, "char_end": start + len(quote)}]
+
+    monkeypatch.setattr(
+        "media_quotes.ingestion.collect.build_adapter", lambda *args, **kwargs: BylineAdapter()
+    )
+    records, coverage, *_ = ingest._process_source(
+        row,
+        settings=settings,
+        run_id="run-byline",
+        window_start=REPORT_DATE,
+        report_date=REPORT_DATE,
+        used_quote_ids=set(),
+        refs=["fixture://byline"],
+    )
+    assert records, coverage
+    assert records[0].speaker == ""
+    assert records[0].speaker_resolved is False

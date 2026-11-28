@@ -484,7 +484,18 @@ def normalise_speaker_name(name: str, article_text: str = "") -> str:
         "volodymyr zelenskyy",
         "volodymyr zelenskiy",
     }:
-        return "Volodymyr Zelenskyy"
+        # Keep the spelling the article actually published; an explicit-name check
+        # downstream compares against the article text, so canonicalising it hides
+        # the only name the reader can verify. Mixed spellings stay ambiguous.
+        variants: dict[str, str] = {}
+        for match in re.finditer(
+            rf"\bVolodymyr{_NAME_GAP}(?:Zelensky|Zelenskyy|Zelenskiy)\b",
+            article_text,
+            re.IGNORECASE,
+        ):
+            full_name = " ".join(match.group(0).split())
+            variants.setdefault(full_name.casefold(), full_name)
+        return next(iter(variants.values())) if len(variants) == 1 else "Volodymyr Zelenskyy"
     if cleaned.casefold() == "finland" and re.search(
         r"\bFinnish defence ministry\b", article_text, re.I
     ):

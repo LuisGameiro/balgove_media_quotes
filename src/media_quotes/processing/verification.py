@@ -84,6 +84,11 @@ def verify_quote(
         "attribution_present": _attribution_ok(
             context, near_text, speaker, author, candidate.attribution_span, quote
         ),
+        "speaker_resolved": bool(
+            speaker
+            and speaker != author
+            and re.search(rf"\b{re.escape(speaker)}\b", near_text, re.IGNORECASE)
+        ),
         "junk_free": _junk_free(norm_quote),
         "policy_flags_preserved": (
             "claim_only" in policy_flags
@@ -141,15 +146,18 @@ def _attribution_ok(
 ) -> bool:
     """Require the named speaker (or byline) in the clause-local context of the span.
 
-    A cue plus any two capitalized words in the surrounding window is not an
-    attribution: it silently verified quotes whose speaker was never stated.
+    An attribution cue is not a speaker, and a byline quoted as the speaker is not an
+    independent attribution: either case silently verified quotes nobody was quoted as
+    saying. Only an explicit name in ``near_text`` counts.
     """
-    del context  # kept in the signature for callers; only near_text is searched
+    del context, attribution_span  # cues are not names; only near_text is searched
     if not normalise_text(quote):
         return False
-    names = [name for name in (speaker, normalise_text(attribution_span or "")) if name]
-    if names and any(
-        name and re.search(rf"\b{re.escape(name)}\b", near_text, re.IGNORECASE) for name in names
+    # A byline is valid attribution context but never a named speaker.
+    if (
+        speaker
+        and speaker != author
+        and re.search(rf"\b{re.escape(speaker)}\b", near_text, re.IGNORECASE)
     ):
         return True
     return bool(author and re.search(rf"\b{re.escape(author)}\b", near_text, re.IGNORECASE))

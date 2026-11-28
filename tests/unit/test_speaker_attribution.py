@@ -306,6 +306,16 @@ def test_speaker_normalisation_skips_headline_verbs_and_role_prefixed_matches(
     assert normalise_speaker_name(name, article_text) == expected
 
 
+def test_speaker_normalisation_preserves_published_zelensky_spelling() -> None:
+    text = (
+        '"Additional air defence systems will arrive before winter," '
+        "President Volodymyr Zelensky said in Kyiv."
+    )
+    assert normalise_speaker_name("Zelensky", text) == "Volodymyr Zelensky"
+    mixed = text + " Volodymyr Zelenskyy told reporters later."
+    assert normalise_speaker_name("Zelensky", mixed) == "Volodymyr Zelenskyy"
+
+
 def test_verification_rejects_cue_plus_two_capitalised_words() -> None:
     """A cue and adjacent capitalized words are not an explicit attribution."""
     assert not _attribution_ok(

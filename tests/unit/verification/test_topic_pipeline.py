@@ -169,7 +169,9 @@ def test_duplicate_quote_spans_keep_their_own_metadata(tmp_path: Path, monkeypat
         def parse_metadata(self, raw: bytes) -> dict[str, Any]:
             metadata = super().parse_metadata(raw)
             base = metadata["quote_spans"][0]
-            metadata["article_text"] = "Synthetic Official said: " + QUOTE + " Separately, " + QUOTE
+            metadata["article_text"] = (
+                "First Speaker said: " + QUOTE + " Separately, Second Speaker said: " + QUOTE
+            )
             metadata["quote_spans"] = [
                 {**base, "section_id": "war_intensity", "speaker": "First Speaker"},
                 {**base, "section_id": "sanctions", "speaker": "Second Speaker"},

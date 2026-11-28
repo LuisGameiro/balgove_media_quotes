@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
@@ -176,3 +177,66 @@ def test_verify_quote_rejection_and_unverified() -> None:
         window_end=date(2026, 11, 30),
     )
     assert res.status == "rejected"
+
+
+# --- attribution gate regressions ---------------------------------------------------------
+
+
+_QUOTE = "Negotiations would proceed after the meeting in Geneva."
+_GHOST_META = {
+    "canonical_url": "https://example.invalid/attribution",
+    "title": "Attribution regression",
+    "byline": "Jane Reporter",
+    "publication_date": "2026-11-19",
+}
+
+
+def _attribution_case(speaker: str | None, *, span: str | None, text: str) -> Any:
+    start = text.index(_QUOTE)
+    cand = QuoteCandidate(
+        quote_text=_QUOTE,
+        article_id=uuid5(NAMESPACE_URL, FIXTURE),
+        char_start=start,
+        char_end=start + len(_QUOTE),
+        speaker=speaker,
+        attribution_span=span,
+    )
+    return verify_quote(
+        cand,
+        article_text=text,
+        source_row=ROW,
+        policy_flags=FLAGS,
+        metadata=_GHOST_META,
+        window_start=date(2026, 11, 1),
+        window_end=date(2026, 11, 30),
+    )
+
+
+def test_attribution_cue_cannot_verify_a_ghost_speaker() -> None:
+    text = "A spokesperson said that " + _QUOTE + " The briefing ended."
+    result = _attribution_case("Ghost Name", span="said", text=text)
+    assert result.checks["attribution_present"] is False
+    assert result.checks["speaker_resolved"] is False
+    assert result.status == "unverified"
+
+
+def test_byline_cannot_become_a_verified_speaker() -> None:
+    text = "Jane Reporter wrote that " + _QUOTE + " The briefing ended."
+    result = _attribution_case("Jane Reporter", span=None, text=text)
+    # The byline may attribute the quote, but it must not be recorded as a speaker.
+    assert result.checks["attribution_present"] is True
+    assert result.checks["speaker_resolved"] is False
+
+
+def test_named_speaker_in_context_is_resolved() -> None:
+    text = "Foreign Minister Anna Smith said that " + _QUOTE + " The briefing ended."
+    result = _attribution_case("Anna Smith", span=None, text=text)
+    assert result.checks["attribution_present"] is True
+    assert result.checks["speaker_resolved"] is True
+
+
+def test_byline_attribution_does_not_resolve_a_different_speaker() -> None:
+    text = "Jane Reporter reported that " + _QUOTE + " The briefing ended."
+    result = _attribution_case("Ghost Name", span=None, text=text)
+    assert result.checks["attribution_present"] is True
+    assert result.checks["speaker_resolved"] is False

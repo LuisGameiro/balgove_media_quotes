@@ -738,6 +738,10 @@ def _process_source(  # pragma: no cover
                 now=verified_at,
             )
             rejected += sum(pipeline_outcome.prefilter.rejected.values())
+            resolved_speakers = {
+                id(v_res.candidate): v_res.checks.get("speaker_resolved", False)
+                for v_res in pipeline_outcome.results
+            }
             for v_res in pipeline_outcome.results:
                 if v_res.status != "verified":
                     rejected += 1
@@ -755,6 +759,11 @@ def _process_source(  # pragma: no cover
                     )
 
             for candidate in pipeline_outcome.publishable:
+                speaker_resolved = resolved_speakers.get(id(candidate), False)
+                # An unresolved speaker (notably the byline) must never be stamped as one.
+                speaker = candidate.speaker if speaker_resolved and candidate.speaker else ""
+                # Store the exact published span; candidate text may be dash/quote folded.
+                quote_original = text[candidate.char_start : candidate.char_end]
                 language = _detect_language_safe(candidate.quote_text)
                 translation = _translation_for_quote(
                     settings,
@@ -850,7 +859,7 @@ def _process_source(  # pragma: no cover
                 records.append(
                     quote_record(
                         quote_id=quote_id,
-                        quote_text_original=candidate.quote_text,
+                        quote_text_original=quote_original,
                         quote_html=str(offsets[quote_id].get("quote_html") or ""),
                         source_id=row.source_id,
                         source_name=row.source_name,
@@ -867,8 +876,8 @@ def _process_source(  # pragma: no cover
                         publication_date=publication_date,
                         article_name=article_ref_name,
                         article_author=str(metadata.get("byline") or ""),
-                        speaker=candidate.speaker or "",
-                        speaker_resolved=bool(candidate.speaker),
+                        speaker=speaker,
+                        speaker_resolved=speaker_resolved,
                         article_url=canonical_url,
                         extraction_date=verified_at.isoformat(),
                         section_id=section_id,
@@ -877,7 +886,7 @@ def _process_source(  # pragma: no cover
                             [
                                 row.source_id,
                                 canonical_url,
-                                candidate.quote_text,
+                                quote_original,
                                 str(candidate.char_start),
                                 raw_hash,
                             ]
@@ -906,8 +915,8 @@ def _process_source(  # pragma: no cover
                         step="verify",
                         status="verified",
                         quote_id=quote_id,
-                        speaker=candidate.speaker or "",
-                        speaker_resolved=bool(candidate.speaker),
+                        speaker=speaker,
+                        speaker_resolved=speaker_resolved,
                         fixture_replay=replay,
                         provenance=provenance,
                         discovery_route=route,
