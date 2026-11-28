@@ -22,9 +22,9 @@ from .llm_live import (
     PinnedOpenAIClient,
     build_section_prompt,
     contains_instruction_override,
+    prompt_hash,
     schema_hash,
 )
-from .metering import record_call, release_cached
 
 _SYSTEM_PROMPT = (
     "You write concise internal research notes. Use only the supplied quotes. "
@@ -52,7 +52,7 @@ def make_openrouter_client(settings: Settings) -> Any:
         api_key=settings.openrouter_api_key.get_secret_value(),
         base_url=settings.openrouter_base_url,
         timeout=settings.openrouter_timeout_seconds,
-        max_retries=settings.openrouter_max_retries,
+        max_retries=0,  # one metered call per decision; SDK retries would bypass the cap
         default_headers={
             "HTTP-Referer": settings.openrouter_app_url,
             "X-Title": settings.openrouter_app_title,
@@ -83,6 +83,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
             cache_lookup=cache_lookup,
             cache_write=cache_write,
             cache_hooks=cache_hooks,
+            max_completion_tokens=settings.openrouter_max_completion_tokens,
         )
 
     def infer(self, *, section_id: str, section_name: str, quote_texts: Sequence[str]) -> str:
@@ -99,6 +100,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
                     self.client.model_snapshot,
                     self.client.prompt_version,
                     self.client.schema_hash,
+                    prompt_hash(_SYSTEM_PROMPT),
                 ],
                 ensure_ascii=False,
                 sort_keys=True,
@@ -116,26 +118,19 @@ class OpenRouterInferenceProvider(InferenceProvider):
             user_prompt=user_prompt,
             decoding_params={"temperature": 0.0},
         )
-        meter = record_call()
-        try:
-            decision = self.client.respond(request)
-        except Exception:
-            if meter is not None:
-                meter.release()
-            raise
-        release_cached(meter, decision)
+        decision = self.client.respond(request)
         if decision.refusal or decision.incomplete:
             raise ConfigError("OpenRouter response was refused or incomplete")
         raw = str(decision.output.get("text", "")).strip()
-        text = raw
-        if raw.startswith("{") or raw.startswith("["):
-            try:
-                payload = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise ConfigError("OpenRouter returned invalid JSON inference") from exc
-            if not isinstance(payload, dict):
-                raise ConfigError("OpenRouter inference JSON must be an object")
-            text = str(payload.get("inference", "")).strip()
+        if not raw.startswith(("{", "[")):
+            raise ConfigError("OpenRouter inference must be a JSON object")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ConfigError("OpenRouter returned invalid JSON inference") from exc
+        if not isinstance(payload, dict):
+            raise ConfigError("OpenRouter inference JSON must be an object")
+        text = str(payload.get("inference", "")).strip()
         if not text:
             raise ConfigError("OpenRouter returned an empty inference")
         if len(text.split()) > 80:

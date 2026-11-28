@@ -101,7 +101,7 @@ class Settings(BaseSettings):
     openrouter_app_url: str = "https://github.com/LuisGameiro/balgove_media_quotes"
     openrouter_app_title: str = "Media Quotes Collection System"
     openrouter_timeout_seconds: float = 30.0
-    openrouter_max_retries: int = 2
+    openrouter_max_completion_tokens: int = Field(default=200, gt=0)
 
     # Optional workstreams: classify/translate quotes and AI-assisted review.
     translation_mode: str = "off"

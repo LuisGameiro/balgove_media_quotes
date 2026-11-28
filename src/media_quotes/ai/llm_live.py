@@ -18,6 +18,7 @@ from typing import Any, Final, Protocol, cast
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..exceptions import ConfigError
+from .metering import record_call
 
 STRICT = ConfigDict(strict=True, extra="forbid")
 _FORBIDDEN_PATTERNS = (
@@ -130,6 +131,11 @@ def schema_hash(path: Path | str) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def prompt_hash(system_prompt: str) -> str:
+    """SHA-256 of the actual system prompt; a prompt edit must change every cache key."""
+    return hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
+
+
 def build_section_prompt(section_id: str, quote_texts: Sequence[str]) -> str:
     """Delimit untrusted quote text; never interpolate it into the system prompt."""
     parts = [f"Section: {section_id}", "Write 1-2 sentences grounded ONLY in these quotes:"]
@@ -199,11 +205,13 @@ class PinnedOpenAIClient:
         cache_write: Callable[[str, LLMDecision], None] | None = None,
         cache_hooks: Any | None = None,
         decoding_params: dict[str, Any] | None = None,
+        max_completion_tokens: int = 200,
     ) -> None:
         self.model_snapshot = validate_pinned_snapshot(model_snapshot)
         self.client = client
         self.prompt_version = prompt_version
         self.schema_hash = schema_hash_value
+        self.max_completion_tokens = max_completion_tokens
         self.decoding_params = decoding_params or {"temperature": 0.0}
         self.cache_lookup = cache_lookup
         self.cache_write = cache_write
@@ -232,15 +240,23 @@ class PinnedOpenAIClient:
             if cached is not None:
                 return cached.model_copy(update={"cached": True})
 
-        response = self.client.chat.completions.create(
-            model=self.model_snapshot,
-            messages=[
-                {"role": "system", "content": request.system_prompt},
-                {"role": "user", "content": request.user_prompt},
-            ],
-            temperature=float(request.decoding_params.get("temperature", 0.0)),
-            response_format={"type": "json_object"},
-        )
+        # One hard-capped provider call: cache hits return above, failures release the slot.
+        meter = record_call()
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model_snapshot,
+                messages=[
+                    {"role": "system", "content": request.system_prompt},
+                    {"role": "user", "content": request.user_prompt},
+                ],
+                temperature=float(request.decoding_params.get("temperature", 0.0)),
+                max_completion_tokens=self.max_completion_tokens,
+                response_format={"type": "json_object"},
+            )
+        except Exception:
+            if meter is not None:
+                meter.release()
+            raise
         choice = response.choices[0]
         message = getattr(choice, "message", None)
         raw = str(getattr(message, "content", None) or "")

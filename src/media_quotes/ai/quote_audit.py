@@ -33,6 +33,7 @@ from .llm_live import (
     PinnedOpenAIClient,
     contains_instruction_override,
     escape_quote_delimiter,
+    prompt_hash,
 )
 from .llm_openrouter import make_openrouter_client
 
@@ -262,7 +263,8 @@ def _request(article: _Article, published: set[str], *, model_snapshot: str) -> 
     ).hexdigest()
     input_hash = hashlib.sha256(f"{article_hash}:{published_hash}".encode()).hexdigest()
     cache_key = hashlib.sha256(
-        f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{model_snapshot}:{input_hash}".encode()
+        f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{prompt_hash(_SYSTEM_PROMPT)}:"
+        f"{model_snapshot}:{input_hash}".encode()
     ).hexdigest()
     return LLMRequest(
         decision_type="missed-quote-audit",
@@ -355,6 +357,7 @@ def _client(
         prompt_version=PROMPT_VERSION,
         schema_hash_value=_SCHEMA_HASH,
         cache_hooks=cache_hooks,
+        max_completion_tokens=settings.openrouter_max_completion_tokens,
     )
 
 

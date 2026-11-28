@@ -188,8 +188,9 @@ def test_batch_apply_results_writes_cache(tmp_path: Path, monkeypatch: Any) -> N
         user_prompt="user",
     )
     result["custom_id"] = custom_id("cache-k")
-    applied, unmatched = batch_cli._apply_results(settings, [result], [request])
-    assert (applied, unmatched) == (1, 0)
+    result["response"]["body"]["model"] = request.model_snapshot
+    applied, unmatched, failed = batch_cli._apply_results(settings, [result], [request])
+    assert (applied, unmatched, failed) == (1, 0, 0)
     assert written[0].cache_key == "cache-k"
     assert written[0].model_snapshot == request.model_snapshot
     assert written[0].prompt_version == "p1"
@@ -223,8 +224,8 @@ def test_batch_apply_reports_unmatched_results(tmp_path: Path, monkeypatch: Any)
         user_prompt="user",
     )
     result = {"custom_id": "unmatched", "response": {"body": {"output_text": "x"}}}
-    applied, unmatched = batch_cli._apply_results(_settings(tmp_path), [result], [request])
-    assert (applied, unmatched) == (0, 1)
+    applied, unmatched, failed = batch_cli._apply_results(_settings(tmp_path), [result], [request])
+    assert (applied, unmatched, failed) == (0, 1, 0)
 
 
 def test_batch_cli_dry_run_writes_no_network(tmp_path: Path, monkeypatch: Any) -> None:

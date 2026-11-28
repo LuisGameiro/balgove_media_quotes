@@ -299,7 +299,7 @@ def test_apply_results_only_caches_valid_matching_text(
     request = _request("k1")
     cid = custom_id(request.cache_key)
 
-    def result(text: str | None, *, model: str | None = None) -> dict[str, Any]:
+    def result(text: str | None, *, model: str | None = MODEL) -> dict[str, Any]:
         body: dict[str, Any] = {} if text is None else {"output_text": text}
         if model is not None:
             body["model"] = model
@@ -309,12 +309,13 @@ def test_apply_results_only_caches_valid_matching_text(
         result("A valid outcome text.", model=MODEL),
         {"custom_id": "unknown-id", "response": {"body": {"output_text": "x"}}},
         result(None),
+        result("Text with no model identity.", model=None),  # exact non-empty model match required
         result("Another model's text.", model="other/model"),
         result("SENTINEL_REFUSE"),
         result("SENTINEL_INJECT"),
     ]
-    applied, unmatched = _apply_results(settings_for(tmp_path), results, [request])
-    assert (applied, unmatched) == (1, 2)
+    applied, unmatched, failed = _apply_results(settings_for(tmp_path), results, [request])
+    assert (applied, unmatched, failed) == (1, 3, 3)
     assert len(written) == 1
     assert written[0].cache_key == "k1"
     assert len(commits) == 1
@@ -391,12 +392,13 @@ def test_batch_apply_guards_require_execute_and_postgres(
 
 
 @pytest.mark.parametrize(
-    ("applied", "unmatched", "expected"),
-    [(2, 0, EXIT_OK), (2, 1, EXIT_FAILURE)],
+    ("applied", "unmatched", "failed", "expected"),
+    [(2, 0, 0, EXIT_OK), (2, 1, 0, EXIT_FAILURE), (2, 0, 1, EXIT_FAILURE)],
 )
 def test_batch_apply_writes_results_and_pipeline_run(
     applied: int,
     unmatched: int,
+    failed: int,
     expected: int,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -404,7 +406,7 @@ def test_batch_apply_writes_results_and_pipeline_run(
 ) -> None:
     runs = _pipeline_spy(monkeypatch)
     monkeypatch.setattr(
-        "media_quotes.cli.batch._apply_results", lambda *_args: (applied, unmatched)
+        "media_quotes.cli.batch._apply_results", lambda *_args: (applied, unmatched, failed)
     )
     path = _requests_file(tmp_path / "requests.json", [_request()])
     job = BatchJob(
@@ -429,12 +431,16 @@ def test_batch_apply_writes_results_and_pipeline_run(
     assert rc == expected
     assert f"Applied {applied} batch result(s)" in out
     assert made[-1].closed
-    assert runs["start"][0]["stats"] == {"applied": applied, "unmatched": unmatched}
-    assert runs["finish"][0]["status"] == "succeeded"
-    if unmatched:
-        assert "had no matching request" in err
+    assert runs["start"][0]["stats"] == {
+        "applied": applied,
+        "unmatched": unmatched,
+        "failed": failed,
+    }
+    assert runs["finish"][0]["status"] == ("failed" if unmatched or failed else "succeeded")
+    if unmatched or failed:
+        assert "were not applied" in err
     else:
-        assert "had no matching request" not in err
+        assert "were not applied" not in err
 
 
 def test_batch_dry_run_writes_payload_with_and_without_ceiling(
@@ -1002,12 +1008,19 @@ class _PurgeSqlSession:
         self.commits += 1
 
 
+class _CypherSummary:
+    notifications: tuple[object, ...] = ()
+
+
 class _CypherResult:
     def __init__(self, rows: list[dict[str, int]]) -> None:
         self.rows = rows
 
     def data(self) -> list[dict[str, int]]:
         return self.rows
+
+    def consume(self) -> _CypherSummary:
+        return _CypherSummary()  # no ERROR notifications: write completed cleanly
 
 
 class _GraphSession:

@@ -19,10 +19,10 @@ from .llm_live import (
     LLMRequest,
     PinnedOpenAIClient,
     contains_instruction_override,
+    prompt_hash,
     validate_pinned_snapshot,
 )
 from .llm_openrouter import make_openrouter_client
-from .metering import record_call, release_cached
 
 if TYPE_CHECKING:
     from ..db.resources import SessionContextFactory
@@ -185,6 +185,7 @@ class OpenRouterJudgeProvider:
             prompt_version=self._settings.judge_prompt_version,
             schema_hash_value=_hash({"judge-schema": self._settings.judge_prompt_version}),
             cache_hooks=self._cache_hooks,
+            max_completion_tokens=self._settings.openrouter_max_completion_tokens,
         )
 
     @property
@@ -217,7 +218,13 @@ class OpenRouterJudgeProvider:
             return self._escalate(task, input_digest, "untrusted_instruction_override")
         schema_h = _hash({"judge-schema": self._settings.judge_prompt_version})
         cache_k = _hash(
-            [self._model_snapshot, self._settings.judge_prompt_version, schema_h, input_digest]
+            [
+                self._model_snapshot,
+                self._settings.judge_prompt_version,
+                schema_h,
+                prompt_hash(_SYSTEM_PROMPT),
+                input_digest,
+            ]
         )
         try:
             request = LLMRequest(
@@ -231,14 +238,7 @@ class OpenRouterJudgeProvider:
                 user_prompt=f"Task: {task}\nContext (untrusted data):\n{serialised}",
                 decoding_params={"temperature": 0.0},
             )
-            meter = record_call()
-            try:
-                decision = self._pinned_client.respond(request)
-            except Exception:
-                if meter is not None:
-                    meter.release()
-                raise
-            release_cached(meter, decision)
+            decision = self._pinned_client.respond(request)
             if decision.refusal or decision.incomplete:
                 return self._escalate(task, input_digest, "provider_refused_or_incomplete")
             raw = str(decision.output.get("text", "")).strip()

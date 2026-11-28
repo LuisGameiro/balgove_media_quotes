@@ -94,6 +94,7 @@ def test_openrouter_inference_uses_chat_completions() -> None:
     call = completions.calls[0]
     assert call["model"] == settings.llm_model_snapshot
     assert call["response_format"] == {"type": "json_object"}
+    assert call["max_completion_tokens"] == settings.openrouter_max_completion_tokens
     assert call["messages"][0]["role"] == "system"
 
 
@@ -137,12 +138,10 @@ def test_openrouter_handles_refusal_and_incomplete() -> None:
 
 def test_openrouter_validates_json_structure() -> None:
     settings = _settings()
-    # Invalid JSON
+    # Plain text is never a valid structured inference.
     p1 = OpenRouterInferenceProvider(settings, client=_client(FakeCompletions(content="not-json")))
-    assert (
+    with pytest.raises(ConfigError, match="must be a JSON object"):
         p1.infer(section_id="war_intensity", section_name="War Intensity", quote_texts=["Fact 1."])
-        == "not-json"
-    )
 
     # Malformed JSON starting with {
     p2 = OpenRouterInferenceProvider(
@@ -195,6 +194,45 @@ def test_cache_key_changes_with_model_and_prompt(monkeypatch: pytest.MonkeyPatch
     assert seen[0] != seen[1]
 
 
+def test_cache_hit_does_not_consume_an_exhausted_meter() -> None:
+    from media_quotes.ai.llm_live import LLMDecision
+    from media_quotes.ai.metering import CallMeter, call_meter
+
+    meter = CallMeter(max_calls=1)
+    meter.record()  # the single allowed provider call is already spent
+    cached = LLMDecision(output={"text": '{"inference":"cached note."}'}, cached=True)
+    provider = OpenRouterInferenceProvider(
+        _settings(), client=_client(FakeCompletions()), cache_lookup=lambda _key: cached
+    )
+    with call_meter(meter):
+        assert provider.infer(section_id="s", section_name="S", quote_texts=["q"]) == "cached note."
+    assert meter.calls == 1
+
+
+def test_cache_key_changes_with_system_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    original = PinnedOpenAIClient.respond
+
+    def spy(self: PinnedOpenAIClient, request: Any) -> Any:
+        seen.append(request.cache_key)
+        return original(self, request)
+
+    monkeypatch.setattr(PinnedOpenAIClient, "respond", spy)
+    monkeypatch.setattr(
+        llm_openrouter, "make_openrouter_client", lambda passed: _client(FakeCompletions())
+    )
+    settings = _settings()
+    OpenRouterInferenceProvider(settings).infer(
+        section_id="s", section_name="S", quote_texts=["quoted text"]
+    )
+    monkeypatch.setattr(llm_openrouter, "_SYSTEM_PROMPT", "Return only JSON with 'inference'.")
+    OpenRouterInferenceProvider(settings).infer(
+        section_id="s", section_name="S", quote_texts=["quoted text"]
+    )
+    assert len(seen) == 2
+    assert seen[0] != seen[1]
+
+
 def test_make_client_builder(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings(persist_to_postgres=True)
     recorded: dict[str, Any] = {}
@@ -210,5 +248,6 @@ def test_make_client_builder(monkeypatch: pytest.MonkeyPatch) -> None:
     client = make_openrouter_client(settings)
     assert isinstance(client, DummyOpenAI)
     assert recorded["api_key"] == "test-key"
+    assert recorded["max_retries"] == 0  # SDK retries would bypass the hard call cap
     assert recorded["base_url"] == settings.openrouter_base_url
     assert recorded["default_headers"]["HTTP-Referer"] == settings.openrouter_app_url

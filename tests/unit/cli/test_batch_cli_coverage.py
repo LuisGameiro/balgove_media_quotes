@@ -165,10 +165,15 @@ def test_apply_results_never_caches_plain_text_refusal(monkeypatch: pytest.Monke
     request = _make_req()
     result = {
         "custom_id": custom_id(request.cache_key),
-        "response": {"body": {"output_text": "I refuse to answer this request."}},
+        "response": {
+            "body": {
+                "model": request.model_snapshot,
+                "output_text": "I refuse to answer this request.",
+            }
+        },
     }
-    applied, unmatched = _apply_results(Settings(_env_file=None), [result], [request])
-    assert (applied, unmatched) == (0, 0)
+    applied, unmatched, failed = _apply_results(Settings(_env_file=None), [result], [request])
+    assert (applied, unmatched, failed) == (0, 0, 1)
     assert written == []
 
     # Choices with refusal

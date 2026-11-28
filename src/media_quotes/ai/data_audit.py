@@ -24,7 +24,13 @@ from ..enums import AcquisitionProvenance
 from ..exceptions import ConfigError
 from ..processing.export import local_store_path, read_jsonl
 from ..text_utils import normalise_text
-from .llm_live import LLMRequest, PinnedOpenAIClient, escape_quote_delimiter
+from .llm_live import (
+    LLMDecision,
+    LLMRequest,
+    PinnedOpenAIClient,
+    escape_quote_delimiter,
+    prompt_hash,
+)
 from .llm_openrouter import make_openrouter_client
 from .quote_audit import _Article, _audit_path, _load_articles, write_report
 
@@ -170,7 +176,8 @@ def _request(
         ).encode()
     ).hexdigest()
     cache_key = hashlib.sha256(
-        f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{model_snapshot}:{input_hash}".encode()
+        f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{prompt_hash(_SYSTEM_PROMPT)}:"
+        f"{model_snapshot}:{input_hash}".encode()
     ).hexdigest()
     return LLMRequest(
         decision_type="data-audit",
@@ -203,6 +210,7 @@ def _client(
         prompt_version=PROMPT_VERSION,
         schema_hash_value=_SCHEMA_HASH,
         cache_hooks=cache_hooks,
+        max_completion_tokens=settings.openrouter_max_completion_tokens,
     )
 
 
@@ -439,6 +447,7 @@ def audit_data(
     pinned = client or _client(settings, session_context=session_context)
     run_id = f"data-audit-{report_date.isoformat()}-{provenance}"
     items: list[dict[str, Any]] = []
+    decisions: list[LLMDecision] = []
     validated: list[_ValidatedProposal] = []
     spent = 0.0
     for article in articles:
@@ -453,6 +462,7 @@ def audit_data(
         ]
         request = _request(article, article_records, model_snapshot=pinned.model_snapshot)
         decision = pinned.respond(request)
+        decisions.append(decision)
         if decision.refusal or decision.incomplete:
             items.append(
                 {
@@ -499,7 +509,7 @@ def audit_data(
         **plan,
         "executed": True,
         "model_snapshot": pinned.model_snapshot,
-        "provider_calls": len(items),
+        "provider_calls": sum(1 for decision in decisions if not decision.cached),
         "validated_speaker_proposals": len(validated),
         "articles": items,
     }

@@ -96,6 +96,8 @@ def _response_identity(result: dict[str, Any]) -> tuple[str, str]:
 
 def _require_matching_model(requests: list[LLMRequest], model: str) -> None:
     """Cache keys encode the model, so a batch must run under that same model."""
+    if not model.strip():
+        raise ConfigError("BATCH_MODEL_SNAPSHOT must be pinned before applying a batch")
     if any(item.model_snapshot != model for item in requests):
         raise ConfigError(
             "every request model_snapshot must equal BATCH_MODEL_SNAPSHOT; "
@@ -107,7 +109,7 @@ def _apply_results(
     settings: Settings,
     results: list[dict[str, Any]],
     requests: list[LLMRequest],
-) -> tuple[int, int]:
+) -> tuple[int, int, int]:
     from ..ai.llm_cache import _ENVELOPE
     from ..db.repository import DecisionCacheEntry, upsert_decision_cache
     from ..pipeline import default_session_context
@@ -115,6 +117,7 @@ def _apply_results(
     by_cache_key = {custom_id(item.cache_key): item for item in requests}
     applied = 0
     unmatched = 0
+    failed = 0
     with default_session_context(settings) as session:
         for result in results:
             request = by_cache_key.get(str(result.get("custom_id") or ""))
@@ -123,13 +126,15 @@ def _apply_results(
                 unmatched += 1
                 continue
             if text is None:
-                continue  # failed provider result, not a mapping mismatch
+                failed += 1  # failed/refused/unusable provider result
+                continue
             model, response_id = _response_identity(result)
-            if model and model != request.model_snapshot:
+            if model != request.model_snapshot:
                 unmatched += 1
-                continue  # never cache another model's output under the pinned model
+                continue  # never cache output whose model identity is absent or mismatched
             if contains_instruction_override(text) or is_refusal_text(text):
-                continue  # never cache a refusal or an injected instruction
+                failed += 1  # never cache a refusal or an injected instruction
+                continue
             entry = DecisionCacheEntry(
                 cache_key=request.cache_key,
                 model_snapshot=request.model_snapshot,
@@ -148,7 +153,7 @@ def _apply_results(
             upsert_decision_cache(session, entry, commit=False)
             applied += 1
         session.commit()
-    return applied, unmatched
+    return applied, unmatched, failed
 
 
 def _do_batch(
@@ -178,10 +183,12 @@ def _do_batch(
             if job.status == "completed":
                 requests = _load_requests(requests_path)
                 _require_matching_model(requests, settings.batch_model_snapshot)
-                applied, unmatched = _apply_results(settings, job.results, requests)
+                applied, unmatched, failed = _apply_results(settings, job.results, requests)
                 from ..db.repository import finish_pipeline_run, start_pipeline_run
                 from ..pipeline import default_session_context
 
+                failures = unmatched + failed
+                stats = {"applied": applied, "unmatched": unmatched, "failed": failed}
                 run_id = f"batch-{status_id}"
                 with default_session_context(settings) as session:
                     start_pipeline_run(
@@ -189,20 +196,20 @@ def _do_batch(
                         run_id=run_id,
                         pipeline="mq-batch",
                         partition_date=settings.report_date,
-                        stats={"applied": applied, "unmatched": unmatched},
+                        stats=stats,
                         commit=False,
                     )
                     finish_pipeline_run(
                         session,
                         run_id=run_id,
-                        status="succeeded",
-                        stats={"applied": applied, "unmatched": unmatched},
+                        status="failed" if failures else "succeeded",
+                        stats=stats,
                     )
                 print(f"Applied {applied} batch result(s) to decision_cache.")
-                if unmatched:
+                if failures:
                     print(
-                        f"warning: {unmatched} result(s) had no matching request; "
-                        "check that --requests matches the submitted batch",
+                        f"warning: {failed} failed/refused/unusable and {unmatched} unmatched "
+                        "batch result(s) were not applied",
                         file=sys.stderr,
                     )
                     return EXIT_FAILURE
@@ -290,7 +297,7 @@ def _do_batch(
         from ..db.repository import finish_pipeline_run, start_pipeline_run
         from ..pipeline import default_session_context
 
-        stats = {
+        submit_stats: dict[str, Any] = {
             "batch_id": batch_id,
             "requests": len(requests),
             "estimated_cost": estimate.cost,
@@ -302,8 +309,8 @@ def _do_batch(
                 run_id=run_id,
                 pipeline="mq-batch",
                 partition_date=settings.report_date,
-                stats=stats,
+                stats=submit_stats,
                 commit=False,
             )
-            finish_pipeline_run(session, run_id=run_id, status="succeeded", stats=stats)
+            finish_pipeline_run(session, run_id=run_id, status="succeeded", stats=submit_stats)
     return EXIT_OK

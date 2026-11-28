@@ -81,6 +81,22 @@ def test_request_cache_key_is_model_specific_and_quotes_stored_payload() -> None
     assert contains_instruction_override(strip_quote_blocks(first.user_prompt)) is False
 
 
+@pytest.mark.parametrize("module_name", ["quote_audit", "data_audit"])
+def test_audit_cache_key_changes_with_system_prompt(
+    monkeypatch: pytest.MonkeyPatch, module_name: str
+) -> None:
+    import importlib
+
+    module = importlib.import_module(f"media_quotes.ai.{module_name}")
+    from media_quotes.ai.quote_audit import _Article
+
+    article = _Article(row=None, ref="r", metadata={}, text="Article text.")
+    first = module._request(article, [], model_snapshot="model-a")
+    monkeypatch.setattr(module, "_SYSTEM_PROMPT", "A different system prompt")
+    second = module._request(article, [], model_snapshot="model-a")
+    assert first.cache_key != second.cache_key
+
+
 def test_validate_proposals_accepts_near_name_and_rejects_byline_and_fabrication() -> None:
     response = _Response.model_validate(
         {

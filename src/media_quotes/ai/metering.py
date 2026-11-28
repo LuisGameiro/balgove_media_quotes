@@ -6,7 +6,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
 
 from ..exceptions import BudgetExceededError
 
@@ -56,8 +55,3 @@ def record_call() -> CallMeter | None:
     if meter is not None:
         meter.record()
     return meter
-
-
-def release_cached(meter: CallMeter | None, decision: Any) -> None:
-    if meter is not None and bool(getattr(decision, "cached", False)):
-        meter.release()

@@ -109,6 +109,29 @@ def test_openrouter_judge_returns_validated_decision() -> None:
     assert completions.calls
 
 
+def test_judge_cache_key_changes_with_system_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    from media_quotes.ai import judge as judge_module
+    from media_quotes.ai.llm_live import PinnedOpenAIClient
+
+    seen: list[str] = []
+    original = PinnedOpenAIClient.respond
+
+    def spy(self: PinnedOpenAIClient, request: Any) -> Any:
+        seen.append(request.cache_key)
+        return original(self, request)
+
+    monkeypatch.setattr(PinnedOpenAIClient, "respond", spy)
+    OpenRouterJudgeProvider(_settings(), client=_client(FakeCompletions(_CONFIRMED))).decide(
+        task="topic_uncertain", context={"title": "War in Ukraine"}
+    )
+    monkeypatch.setattr(judge_module, "_SYSTEM_PROMPT", "A different system prompt")
+    OpenRouterJudgeProvider(_settings(), client=_client(FakeCompletions(_CONFIRMED))).decide(
+        task="topic_uncertain", context={"title": "War in Ukraine"}
+    )
+    assert len(seen) == 2
+    assert seen[0] != seen[1]
+
+
 @pytest.mark.parametrize(
     ("content", "reason"),
     [
