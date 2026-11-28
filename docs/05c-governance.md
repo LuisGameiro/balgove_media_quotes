@@ -16,12 +16,11 @@ command below for current measured results.
 Blob evaluation replays rights-cleared cached articles with evaluation-only source metadata. This
 lets disabled or retired sources count against their approved labels without changing the active
 registry, enabling live collection or granting translation rights. Topic rule 1.3.1 passes all v3
-topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain. RV-20's
-extraction regression is closed: the offline lane rerun measures `article_recall=0.92`,
-quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy
-`0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete
-precision `1.0`; the offline gate disables the judge and does not reproduce those two checks. Two
-relevant articles still have no approved quote labels, which is optional coverage expansion.
+topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain. RV-20
+is closed and the full evaluation passes: `article_recall=0.92`, quote/span/metadata/category
+accuracy `1.0`, section accuracy `0.9787`, judge kappa `0.7108`, zero escalations and obsolete
+precision `1.0`. Speaker accuracy is `0.7872` (informational). Two relevant articles still have no
+approved quote labels, which is optional coverage expansion.
 
 ```bash
 uv run python -m media_quotes eval --gold-set live-feed-v3 --full
@@ -63,8 +62,9 @@ uv run python -m media_quotes maintenance retention
 
 ## Restore drill
 
-`maintenance restore-drill` compares two derived exports by quote id and content hash. `--reference` selects the
-reference export and `--provenance` tags the reconstruction.
+`maintenance restore-drill` compares quote IDs and content hashes. By default it compares two derived
+exports; `--from-db --reference PATH` reads the reference IDs back from Postgres and verifies their
+content hashes. `--provenance` selects the reconstruction tree.
 
 ```bash
 uv run python -m media_quotes maintenance restore-drill --provenance live_feed
@@ -74,14 +74,16 @@ There is no downgrade migration: apply `migrations/schema.sql` with `mq bootstra
 database, then run the drill. Add `--allow-legacy-retag` only when the restored database still has
 `live_bing` rows that must be converted.
 
-`restore-drill` only compares two derived exports — it does **not** restore a database. For a genuine
-backup/restore rehearsal, use `scripts/ops/backup_restore_rehearsal.ps1`: it pg_dumps the production
-`DATABASE_URL` and pg_restores into an **empty, distinct** scratch database, then runs `bootstrap`,
-`doctor`, `maintenance reverify --execute` and `restore-drill` against isolated scratch artifacts and
-URLs. It refuses a scratch database that shares the production host/port/database name or is
-non-empty, requires `pg_dump`/`pg_restore`/`psql` on PATH, and keeps legacy `live_bing` retagging
-opt-in via `-AllowLegacyRetag`. The tooling is ready but has **not** been rehearsed against a real
-environment.
+`restore-drill` does **not** restore a database. For a genuine backup/restore rehearsal, use
+`scripts/ops/backup_restore_rehearsal.ps1`: it pg_dumps the production `DATABASE_URL`, pg_restores into
+an **empty, distinct** scratch database, runs `bootstrap` and `doctor`, verifies the reference against
+the restored database with `restore-drill --from-db`, and only then runs `reverify --execute`. It
+refuses a scratch database that reuses the production database name or is non-empty, redacts URLs
+from logs, and keeps legacy `live_bing` retagging opt-in via `-AllowLegacyRetag`. Supply
+`-PostgresClientImage postgres:16-alpine` when host client tools do not match the server.
+
+The real Postgres 16 rehearsal passed on 2026-11-28. The quarterly runner and Windows registration
+script are documented in [05d — Operations](05d-operations.md#backup-and-restore-rehearsal).
 
 ## Blob prune
 

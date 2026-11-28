@@ -161,16 +161,18 @@ Idempotent upserts protect business rows; decision-cache writes survive later pi
 | Review fixture rows before deletion | `mq maintenance purge-fixtures` |
 | Delete fixture rows | `mq maintenance purge-fixtures --execute` |
 | Inspect retention readiness | `mq maintenance retention` |
-| Compare a restored export | `mq maintenance restore-drill --provenance live_feed` |
+| Compare a restored export | `mq maintenance restore-drill --provenance live_feed`; add `--from-db --reference PATH` to verify Postgres |
 | Repair rejected speakers | `python scripts/migrations/repair_speakers.py [--execute]` |
 | Re-verify exported quotes against stored evidence | `mq maintenance reverify` (dry-run); recovers speakers from stored text, then `--execute` backs up, repairs, quarantines and regenerates derived artifacts |
 | Rehearse a real backup/restore into scratch | `powershell -File .\scripts\ops\backup_restore_rehearsal.ps1 -ScratchDatabaseUrl URL -DrillDate DATE` (local scratch rehearsal passed 2026-11-28) |
 | Audit stored data and optionally apply validated speakers | `mq audit data --date DATE [--execute --apply] --max-cost N` |
 | Ad-hoc queries | `psql` with the connection string, or the Neon SQL editor |
 
-The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `pipeline_runs` and an estimate for `audit_events`. It is not a SQL console. `restore-drill` compares exports; it does not restore a database.
+The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `pipeline_runs` and an estimate for `audit_events`. It is not a SQL console. `restore-drill` compares exports or Postgres records; it does not restore a database.
 
-`scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill` against the untouched snapshot, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL sharing the production host/port/database or reusing its database name, refuse a non-empty scratch database, require `pg_dump`/`pg_restore`/`psql` on PATH, and redact URLs from logs. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. The 2026-11-28 local Postgres 16 rehearsal passed: 7 records repaired and 1 expected quarantine; evidence is in `var/output/audit/production-readiness-2026-11-28.json`.
+`scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill --from-db` against the restored database and untouched reference, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL reusing the production database name, refuse a non-empty scratch database, and redact URLs from logs. Native client tools are required unless `-PostgresClientImage` is supplied. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. The 2026-11-28 local Postgres 16 rehearsal passed: 7 records repaired and 1 expected quarantine; evidence is in `var/output/audit/production-readiness-2026-11-28.json`.
+
+`scripts/ops/quarterly_restore_rehearsal.py` automates that guarded path with a unique scratch database and cleanup. `scripts/ops/schedule_restore_rehearsal.ps1` registers the approved 02:00 quarter-boundary Windows task; the next local run is 2027-01-01. Results are written under `var/output/audit/restore-rehearsals/`.
 
 Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and set `MULTI_HOST=true` (with `PERSIST_TO_POSTGRES=true` and a shared blob volume) so Postgres advisory locks serialize artifact writes; local filesystem locks and manifests do not coordinate multiple hosts. Cost ceilings are estimates, not provider spend caps.
 
@@ -381,32 +383,33 @@ uv run python -m media_quotes blob-prune --tombstones var/tombstones.json --exec
 uv run python -m media_quotes purge-fixtures
 ```
 
-Take a database backup before either destructive `--execute` command. `restore-drill` only compares
-exports; for a real backup/restore rehearsal, supply a distinct, **empty** scratch database and a
-canonical `live_feed` export for the drill date:
+Take a database backup before either destructive `--execute` command. For a real backup/restore
+rehearsal, supply a distinct, **empty** scratch database and a canonical `live_feed` export for the
+drill date:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\ops\backup_restore_rehearsal.ps1 `
-  -ScratchDatabaseUrl 'postgresql+psycopg://news:news@127.0.0.1:5432/mq_scratch' -DrillDate 2026-11-23
+  -ScratchDatabaseUrl 'postgresql+psycopg://news:news@127.0.0.1:5432/mq_scratch' -DrillDate 2026-11-23 `
+  -PostgresClientImage postgres:16-alpine -CleanupArtifacts
 ```
 
-Operator evidence records a successful real scratch restore rehearsal; the tooling remains ready for
-repeat runs. After a successful rehearsal, drop the scratch database and retain the scratch artifact
-directory for diagnosis.
+The 2026-11-28 real Postgres 16 rehearsal passed. The drill verified the restored database against
+the reference before reverification; it did not compare copied exports. The quarterly runner creates
+and drops its own scratch database and records evidence under `var/output/audit/restore-rehearsals/`.
 
 ## Current workspace evidence
 
-The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,915 tests with 91.65% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,928 tests. Coverage was not re-measured in this reconciliation run. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
-Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Managed OTLP credentials, public dashboard DNS/certificate and recurring restore cadence remain pending.
+Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real database-backed scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. The manual Tier-1 Dagster partition succeeded with `partial` status and all asset checks passing. The quarterly restore task is registered for 2027-01-01; managed OTLP is deferred and the public dashboard still needs its actual domain and certificate.
 
-The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-26. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
+The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-28. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 
 Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, and false-quote rate is `0.0`. `synthetic-v2` measures topic recall at `0.859` and topic precision at `1.0`, both above the unchanged thresholds. These are synthetic checks, not proof of real-source completeness.
 
-Dagster defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. RV-20's extraction regression is closed: the offline rerun measures article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. Labels and thresholds are unchanged. Cached blobs from disabled or retired sources are replayed with evaluation-only source metadata; production collection rights remain unchanged.
+Dagster defaults to approved `live-feed-v3` in full mode: 32 real articles across ten sources, 47 human-approved quote labels, seven non-relevant controls, three real page-furniture negatives and three human-confirmed obsolete IDs. RV-20 is closed and the full evaluation passes: article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, speaker accuracy `0.7872` (informational), judge kappa `0.7108`, zero escalations and obsolete precision `1.0`. Topic rule 1.3.1 accepts all 25 relevant articles and rejects all seven controls: topic recall and precision are `1.0`, with false-positive rate `0.0`. Labels and thresholds are unchanged. Cached blobs from disabled or retired sources are replayed with evaluation-only source metadata; production collection rights remain unchanged.
 
-A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The approved historical v3 run measured `speaker_accuracy=0.9149`; the current offline extraction run measures `0.7872`. This remains informational rather than an acceptance threshold. Surface-name aliases such as `Peskov` → `Dmitry Peskov` now verify correctly, while bare cues and byline-as-speaker remain invalid. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
+A speaker cleanup on 2026-11-27 found 370 stored speakers rejected by the deterministic name policy (pronouns, countries, organisations, all-caps acronyms and page furniture). With `--execute`, `scripts/migrations/repair_speakers.py` cleared those fields and appended 370 `speaker_repair` audit events; a preview re-run now reports zero suspects. The approved historical v3 run measured `speaker_accuracy=0.9149`; the current passing run measures `0.7872`. This remains informational rather than an acceptance threshold. Surface-name aliases such as `Peskov` → `Dmitry Peskov` now verify correctly, while bare cues and byline-as-speaker remain invalid. Speaker extraction remains partial, especially for live BBC text, so a fresh backfill will leave some quotes unresolved rather than inventing a name.
 
 The completed 57-day run is local point-in-time evidence. It does not establish production
 readiness, legal sign-off or real-source completeness. Live collection paths are not yet centralized

@@ -709,15 +709,14 @@ def reverify(settings: Settings, *, execute: bool = False) -> ReverifyResult:
             stage = "backup"
             result.backups = _backups(settings, plans, result.run_id)
             result.last_successful_stage = "backup"
-            # Graph purge precedes the Postgres unpublish: a required graph failure must
-            # abort before Postgres changes, leaving no stale Quote nodes behind.
-            stage = "graph_delete"
-            result.graph = "deleted" if _delete_graph(settings, plans) else "skipped"
-            result.last_successful_stage = "graph_delete"
+            # Unpublish before mutating source files so a failed run always converges on rerun.
             stage = "postgres"
             _apply_postgres(settings, plans, result.run_id)
             result.postgres = "ok" if settings.persist_to_postgres else "skipped"
             result.last_successful_stage = "postgres"
+            stage = "graph_delete"
+            result.graph = "deleted" if _delete_graph(settings, plans) else "skipped"
+            result.last_successful_stage = "graph_delete"
             stage = "jsonl"
             result.quarantine_files = _write_exports(plans, result.run_id)
             result.last_successful_stage = "jsonl"

@@ -414,6 +414,11 @@ def _build_parser() -> argparse.ArgumentParser:
     _add_topic(drill)
     _add_provenance(drill, default="fixture")
     drill.add_argument("--reference", dest="reference")
+    drill.add_argument(
+        "--from-db",
+        action="store_true",
+        help="compare restored Postgres records with the reference",
+    )
 
     graph_parser = subparsers.add_parser("graph", help="manage derived Neo4j graph projection")
     graph_sub = graph_parser.add_subparsers(dest="graph_action", required=True)
@@ -613,6 +618,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 reference=Path(reference) if reference else None,
                 topic_id=topic_arg,
                 provenance=cast(AcquisitionProvenance, str(getattr(args, "provenance", "fixture"))),
+                from_db=bool(getattr(args, "from_db", False)),
             )
         if command == "sources":
             action = str(getattr(args, "action", "list"))

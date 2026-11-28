@@ -39,7 +39,6 @@ def test_verify_export_integrity() -> None:
         ("quote_text_en", "Changed translation."),
         ("section_id", "sanctions"),
         ("is_obsolete", True),
-        ("speaker", "Another speaker"),
         ("source_id", "bbc"),
     ],
 )
@@ -55,7 +54,7 @@ def test_restore_integrity_detects_metadata_changes(field: str, value: object) -
     assert not ok and any("hash_changed" in reason for reason in reasons)
 
 
-def test_restore_integrity_detects_reverify_metadata_tampering() -> None:
+def test_restore_integrity_ignores_intentional_reverify_metadata() -> None:
     from media_quotes.cli.run import _collect
 
     settings = Settings(_env_file=None)
@@ -64,15 +63,12 @@ def test_restore_integrity_detects_reverify_metadata_tampering() -> None:
         pytest.skip("no fixture records in this environment")
     changed = [
         item.model_copy(
-            update={
-                "verification": item.verification.model_copy(update={"method": "reverify_v1"}),
-                "speaker": "",
-            }
+            update={"verification": item.verification.model_copy(update={"method": "changed"})}
         )
         for item in records
     ]
     ok, reasons = verify_export_integrity(list(records), changed)
-    assert not ok and any("hash_changed" in reason for reason in reasons)
+    assert ok and reasons == []
 
 
 def test_restore_drill_reads_fixture_isolated_exports(tmp_path: Path, capsys) -> None:

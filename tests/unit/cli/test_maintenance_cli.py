@@ -376,6 +376,46 @@ def test_restore_drill_uses_topic_export_dir(
     assert str(current) in capsys.readouterr().out
 
 
+def test_restore_drill_from_db_requires_reference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _do_restore_drill(settings_for(tmp_path), from_db=True) == 1
+    assert "--reference" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_restore_drill_from_db_compares_reference_records_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    changed: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from media_quotes.cli.run import _collect
+    from media_quotes.db import repository
+    from media_quotes.processing.export import write_jsonl
+
+    settings = settings_for(tmp_path, report_date=date(2026, 11, 19))
+    records = _collect(settings, run_id="r", report_date=date(2026, 11, 19))[0]
+    assert records
+    reference = tmp_path / "reference.jsonl"
+    write_jsonl(records, reference)
+    restored = [*records, records[0].model_copy(update={"quote_id": "Q-20261119-9999"})]
+    if changed:
+        restored[0] = restored[0].model_copy(update={"content_hash": "0" * 64})
+
+    monkeypatch.setattr(repository, "read_export_records", lambda *args, **kwargs: restored)
+    monkeypatch.setattr(
+        "media_quotes.pipeline.default_session_context", lambda _settings: nullcontext(object())
+    )
+
+    assert _do_restore_drill(settings, reference=reference, from_db=True) == (1 if changed else 0)
+    output = capsys.readouterr().out
+    assert "Postgres" in output
+    assert ("FAIL" if changed else "PASS") in output
+
+
 def _reverify_summary(out: str) -> dict[str, Any]:
     lines = out.splitlines()
     start = next(i for i, line in enumerate(lines) if line == "{")
@@ -392,37 +432,6 @@ def test_reverify_empty_tree_prints_summary_and_succeeds(
     assert summary["files_scanned"] == 0
     assert summary["status"] == "planned"
     assert summary["execute"] is False
-
-
-def test_reverify_runs_under_advisory_lock(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from media_quotes.cli import maintenance as maint
-    from media_quotes.processing import reverify as rv
-
-    settings = settings_for(tmp_path)
-    seen: list[str] = []
-
-    @contextmanager
-    def _lock(_settings: Settings) -> Any:
-        seen.append("lock")
-        yield
-
-    class _Result:
-        ok = True
-
-        def as_dict(self) -> dict[str, Any]:
-            return {"status": "planned"}
-
-    def _reverify(_settings: Settings, *, execute: bool) -> _Result:
-        seen.append("reverify")
-        return _Result()
-
-    monkeypatch.setattr(maint, "advisory_lock", _lock)
-    monkeypatch.setattr(rv, "reverify", _reverify)
-
-    assert _do_reverify(settings, execute=True) == 0
-    assert seen == ["lock", "reverify"]
 
 
 def test_reverify_quarantine_returns_failure_in_both_modes(

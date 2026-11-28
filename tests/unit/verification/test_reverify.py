@@ -518,7 +518,7 @@ def test_storage_and_graph_calls_receive_correct_ids_in_order(
     assert kept_call.kwargs["allow_fixtures"] is False
     assert kept_call.kwargs["report_date"] == REPORT_DATE
     assert kept_call.kwargs["run_id"] == result.run_id
-    assert order == ["delete", "postgres", "project", "project"]
+    assert order == ["postgres", "delete", "project", "project"]
     assert driver.close.call_count == 2
 
 
@@ -566,7 +566,7 @@ def test_graph_failure_reports_last_successful_stage(
     result = rv.reverify(settings, execute=True)
 
     assert result.status == "failed" and result.failed_stage == "graph_delete"
-    assert result.last_successful_stage == "backup"
+    assert result.last_successful_stage == "postgres"
     assert "graph down" in (result.error or "")
     assert result.ok is False
     assert result.backups and not result.digests

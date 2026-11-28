@@ -49,17 +49,34 @@ no-op for offline and single-host runs. See [06 — What is left](06-whats-left.
 
 `scripts/ops/backup_restore_rehearsal.ps1` performs a real scratch rehearsal: it pg_dumps the
 production `DATABASE_URL`, pg_restores into an **empty, distinct** scratch database, then runs
-`mq bootstrap`, `mq doctor`, `mq maintenance reverify --execute` and `mq maintenance restore-drill`
-against isolated scratch artifacts and URLs. Safety guards refuse a scratch URL pointing at the
-production host/port/database or reusing its database name, refuse a non-empty scratch database,
-require `pg_dump`/`pg_restore`/`psql` on PATH, and redact URLs from logs. Production is read only by
-pg_dump. Legacy `live_bing` retagging is destructive and stays explicit via `-AllowLegacyRetag`.
+`mq bootstrap`, `mq doctor`, `mq maintenance restore-drill --from-db --reference ...` and
+`mq maintenance reverify --execute` against isolated scratch artifacts and URLs. The drill reads
+records back from the restored Postgres database and compares their IDs and content hashes with the
+untouched reference; it never compares two copies of the same export. Safety guards refuse a scratch
+URL pointing at the production database or reusing its database name, refuse a non-empty scratch
+database, and redact URLs from logs. Native `pg_dump`/`pg_restore`/`psql` are required unless
+`-PostgresClientImage postgres:16-alpine` is supplied. Legacy `live_bing` retagging stays explicit via
+`-AllowLegacyRetag`. Production is read only by pg_dump.
 
-The tooling is ready but has **not** been executed against a real environment; rehearsal evidence
-remains pending. `mq maintenance restore-drill` alone only compares two derived exports — it does
-**not** restore a database. After a successful rehearsal, drop the scratch database and delete the
-scratch artifact directory; both contain a full production copy. See
-[05c — Governance](05c-governance.md#restore-drill).
+The 2026-11-28 Postgres 16 rehearsal passed: the database-backed drill matched the 2026-11-27
+reference, then reverification repaired 7 records and quarantined 1 expected evidence-missing record.
+`mq maintenance restore-drill` without `--from-db` only compares derived exports — it does **not**
+restore a database. Drop the scratch database after a successful manual rehearsal; use
+`-CleanupArtifacts` to remove its temporary production-copy artifacts as well.
+
+The approved quarterly runner is `scripts/ops/quarterly_restore_rehearsal.py`. It selects the newest
+non-empty canonical export with passing audit gates, creates a uniquely named scratch database,
+uses the guarded Postgres 16 rehearsal, drops only that generated database, removes successful-run
+artifacts and writes a secret-free result under `var/output/audit/restore-rehearsals/`. Register the
+Windows task with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\ops\schedule_restore_rehearsal.ps1
+```
+
+The task runs at 02:00 on 01 Jan/Apr/Jul/Oct as the current interactive Windows user; the next local
+run is 2027-01-01. An unattended server needs a dedicated service-account principal instead. Use
+`-Unregister` on the scheduler script to remove it. See [05c — Governance](05c-governance.md#restore-drill).
 
 ### Dagster automation
 

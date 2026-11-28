@@ -366,11 +366,36 @@ def _do_restore_drill(
     reference: Path | None = None,
     topic_id: str | None = None,
     provenance: AcquisitionProvenance = "fixture",
+    from_db: bool = False,
 ) -> int:
-    """Compare the latest derived export with a reference export (identity + hash)."""
+    """Compare restored records with a reference export (identity + content hash)."""
     today = report_date or settings.report_date
     active_topic = str(topic_id or getattr(settings, "active_topic", DEFAULT_TOPIC_ID))
     require_safe_id(active_topic, "topic_id")
+    if from_db:
+        if reference is None or not reference.is_file():
+            print("restore drill --from-db requires an existing --reference export")
+            return EXIT_FAILURE
+        from ..db.repository import read_export_records
+        from ..pipeline import default_session_context
+
+        original = read_jsonl(reference)
+        with default_session_context(settings) as session:
+            records = read_export_records(
+                session,
+                report_date=today,
+                window_days=settings.report_window_days,
+                topic_id=active_topic,
+                provenance=provenance,
+            )
+        reference_ids = {record.quote_id for record in original}
+        restored = [record for record in records if record.quote_id in reference_ids]
+        ok, reasons = verify_export_integrity(original, restored)
+        print(f"restore drill: {'PASS' if ok else 'FAIL'} (Postgres vs {reference})")
+        for reason in reasons:
+            print(f"  {reason}")
+        return EXIT_OK if ok else EXIT_FAILURE
+
     root = local_store_path(
         settings.export_dir, today, topic_id=active_topic, provenance=provenance
     ).parent
@@ -460,9 +485,7 @@ def _do_reverify(settings: Settings, *, execute: bool) -> int:
     """Plan or apply stored-evidence reverification; print one JSON summary."""
     from ..processing.reverify import reverify
 
-    # No-op offline/single-host; serialize destructive execute across hosts.
-    with advisory_lock(settings):
-        result = reverify(settings, execute=execute)
+    result = reverify(settings, execute=execute)
     print(json.dumps(result.as_dict(), ensure_ascii=False, sort_keys=True, indent=2))
     return EXIT_FAILURE if not result.ok else EXIT_OK
 

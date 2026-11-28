@@ -135,8 +135,8 @@ def test_database_summary_imports_engine_when_run_as_script(monkeypatch) -> None
     engine.connect.side_effect = SQLAlchemyError("unreachable")
     monkeypatch.setattr(db_engine, "create_db_engine_from_url", lambda url, **_kwargs: engine)
     settings = Settings(_env_file=None)
-    monkeypatch.setattr("media_quotes.config.get_settings", lambda: settings)
     namespace = runpy.run_path(str(DASHBOARD_SCRIPT), run_name="dashboard_script_test")
+    namespace["database_summary"].__globals__["get_settings"] = lambda: settings
     assert namespace["database_summary"](settings) == {"error": "SQLAlchemyError"}
 
 

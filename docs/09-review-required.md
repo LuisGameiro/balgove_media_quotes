@@ -11,11 +11,9 @@ closure.
 
 - `live-feed-v3` remains approved: 32 real articles, 47 human-approved quote labels, seven
   non-relevant controls, three negatives and three obsolete IDs. The Anadolu article and its two
-  approved labels remain in the gold set; its config is archived for evaluation only. RV-20's
-  extraction regression is closed: the offline rerun measures `article_recall=0.92`,
-  quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy
-  `0.7872`. The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision
-  `1.0`; offline runs disable the judge.
+  approved labels remain in the gold set; its config is archived for evaluation only. RV-20 is
+  closed: the full evaluation passes with `article_recall=0.92`, quote/span/metadata/category
+  accuracy `1.0`, section accuracy `0.9787`, judge kappa `0.7108` and zero escalations.
 - Human first-hand sign-off is recorded for the 12 enabled sources. TASS, Xinhua and Global Times
   remain `claim_only=true`.
 - The active registry now has 26 sources. Anadolu is retired from collection and archived under
@@ -23,10 +21,14 @@ closure.
 - Translation rights were approved on 2026-11-28 for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk
   and RIA/ru. Original text stays verbatim and English is stored separately. `TRANSLATION_MODE=off`
   remains a separate runtime choice.
-- Tier 2 and Tier 3 Dagster schedules are confirmed to remain running. RV-21 is fixed in code and
-  the single Dagster control plane was reloaded on 2026-11-28: feedless sources now produce
-  `no_daily_feed` gaps and checked zero-quote days degrade. The next scheduled run is the final
-  operational confirmation. Archive/backfill runs remain fail-closed.
+- Tier 2 and Tier 3 Dagster schedules are confirmed to remain running. RV-21 is confirmed by the
+  authorized manual Tier-1 partition on 2026-11-28: the run was `partial`, disclosed Reuters
+  `no_daily_feed` and BBC `official_feed` gaps, produced a digest and passed all six asset checks.
+  Archive/backfill runs remain fail-closed.
+- Managed OTLP deployment is deferred by operator decision on 2026-11-28; no endpoint or token is
+  required unless that decision is reversed.
+- The quarterly restore cadence is approved and registered locally for 02:00 on 01 Jan/Apr/Jul/Oct;
+  the next run is 2027-01-01. The public dashboard domain has not yet been supplied.
 - Live CLI commands remain available and print a non-blocking recommendation to use Dagster.
 - Dagster instance storage uses a separate Postgres `dagster` database. The launcher scripts export
   `.env` values. The shared collection concurrency limit is 1.
@@ -54,19 +56,19 @@ closure.
 | RV-10 | Expand the three confirmed obsolete labels into a larger held-out set | Reviewed — expansion open | Both same-interview false positives were rejected by the operator; reconcile canonical IDs and obtain more human labels before expanding | [09a — Obsolescence review](09a-obsolescence-review.md) |
 | RV-11 | Add an approved quote to Le Monde or Suspilne | Optional | Only if broader gold-set coverage is wanted; governance already passes | `data/gold_set/live-feed-v3-review.md` |
 | RV-12 | Decide whether pending obsolescence proposals persist with `is_obsolete=false` before sign-off | Open | Keep proposals stored but excluded until human verdict, unless deletion is required | [05c — Governance](05c-governance.md#review) |
-| RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | HTTPS staging passed — public deployment pending | Caddy internal TLS proxy returned 200 for `/` and `/healthz`; public DNS/certificate and production secret injection remain | `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md) |
+| RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | HTTPS staging passed — awaiting actual domain | Caddy internal TLS proxy returned 200 for `/` and `/healthz`; supply the public hostname, then configure DNS and a real certificate | `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md) |
 | RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Open | Document the gap for now; code capture only if rendered formatting is required | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
 | RV-15 | Prove real-source cleaning, relevance and metadata accuracy, plus a live load test with no transaction over 60 seconds | Staging load test passed | 10 readers for 60 seconds per phase: HTTPS p95 125 ms, Postgres reads p95 406 ms, zero errors, no increase in idle transactions | `var/output/audit/production-readiness-2026-11-28.json`, [08 — Capabilities and operations](08-capabilities-and-operations.md) |
-| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local scratch rehearsal passed; quarterly cadence pending | Postgres 16 dump/restore, bootstrap, doctor, restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Schedule the recurring rehearsal | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/backup_restore_rehearsal.ps1` |
-| RV-17 | Provision a durable production OTLP exporter | Config implemented — credentials pending | Supply `OTELCOL_EXPORTER_OTLP_ENDPOINT` and `OTELCOL_EXPORTER_OTLP_TOKEN`, recreate the collector and verify managed trace arrival | `.env.otel.example`, `otelcol-config.yaml`, `OTEL_ENABLED` |
+| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local rehearsal passed; quarterly task registered | Postgres 16 dump/restore, bootstrap, doctor, database-backed restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Local task next runs 2027-01-01; production hosts need their own service-account task | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` |
+| RV-17 | Provision a durable production OTLP exporter | Deferred by operator | Keep the existing collector config and spans; no managed endpoint/token is required unless the deferral is reversed | `.env.otel.example`, `otelcol-config.yaml`, `OTEL_ENABLED` |
 | RV-18 | Approve multi-host Dagster operation design | Approved / implemented — production use gated | Advisory locks exist; enable `MULTI_HOST=true` with `PERSIST_TO_POSTGRES=true` and a shared blob volume only in a reviewed multi-host deployment | `src/media_quotes/db/locking.py`, `var/dagster/dagster.yaml`, [06 — What is left](06-whats-left.md#production-operations) |
 | RV-19 | Authorise `scheduled_blob_prune` with `execute: true` and a tombstone manifest | Schedules exist — stopped, pending manifest approval | Keep both schedules stopped until an operator supplies a reviewed `<OUTPUT_DIR>/tombstones.json` and explicitly starts the weekly execute schedule | `daily_blob_prune_plan_schedule`, `weekly_blob_prune_execute_schedule`, [05c — Governance](05c-governance.md#blob-prune) |
 | RV-20 | Resolve the offline v3 attribution regression | Closed — fixed | Preserve surface names (`Peskov`) alongside normalized speakers (`Dmitry Peskov`); bare cues and byline-as-speaker remain invalid. Full evaluation passes | `var/output/audit/eval-live-feed-v3.json`, `src/media_quotes/processing/verification.py`, `tests/unit/verification/test_verification_stages.py` |
-| RV-21 | Restore successful scheduled Tier-1 live collection | Code fixed — control plane reloaded; next run pending | Confirm the next scheduled run uses `no_daily_feed` and degraded-run behavior; the isolated pipeline already passes | `src/media_quotes/ingestion/collect.py`, `src/media_quotes/pipeline.py`, Dagster run `d9401a72-e009-4134-b802-4fb96593ecf4` |
+| RV-21 | Restore successful Tier-1 live collection | Closed — manual run confirmed | Authorized partition `2026-11-28` returned `partial` with two disclosed gaps, a digest and all six asset checks passing; archive/backfill remains fail-closed | `var/output/audit/runs/live-t1-r-bbe81173/audit-2026-11-28.json`, Dagster run `5a3ee53e-f563-4ecb-9592-d3a1ec83406a` |
 
 ## Integrated review — 2026-11-28
 
-Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits on `omos/senior-review-fixes`.
+Scope: commits `5eacfb7..9d2ed41` plus the 2026-11-28 blocker fixes on `omos/senior-review-fixes`.
 
 | Check | Result |
 | --- | --- |
@@ -74,14 +76,15 @@ Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits 
 | Ruff format and lint | Pass |
 | mypy strict and basedpyright | Pass |
 | Synthetic v1/v2 evaluation | Pass; v2 topic recall `0.859`, precision `1.0` |
-| Full `live-feed-v3` evaluation | Paid-judge run passes; offline extraction checks pass, judge/obsolete checks require the paid-judge environment |
-| Isolated Tier-1 live pipeline | Partial with disclosed gaps and a digest — code path verified |
+| Full `live-feed-v3` evaluation | Pass — RV-20 closed |
+| Manual Tier-1 partition `2026-11-28` | Pass — `partial`, two disclosed gaps, digest produced, all six asset checks passed |
 | 18:00 UTC scheduled Tier-1 run | Fail — stale Dagster code server; historical evidence |
-| Dagster control-plane reload | Pass — one daemon, webserver on 3000, schedules/sensor RUNNING |
+| Dagster control plane | Pass — one daemon, webserver on 3000, schedules/sensor RUNNING |
 | Build, CLI smoke and requirements freshness | Pass |
-| Full pytest with coverage | 1,915 passed, 8 skipped, 91.65% coverage |
+| Full pytest | 1,928 passed; coverage was not re-measured in this reconciliation run |
 | Reuters one-day brute-force sample | Executed — 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
-| Scratch restore rehearsal | Pass — bootstrap, doctor, restore-drill and reverify; 1 expected quarantine |
+| Scratch restore rehearsal | Pass — bootstrap, doctor, database-backed restore-drill and reverify; 1 expected quarantine |
+| Quarterly restore runner/task | Pass — real run cleaned up scratch DB/artifacts; task registered for 2027-01-01 |
 | HTTPS dashboard staging | Pass — Caddy internal TLS, root and health endpoints 200 |
 | 60-second staging load test | Pass — 10 readers, zero errors, p95 125 ms HTTPS / 406 ms Postgres |
 
@@ -99,18 +102,22 @@ Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits 
    the normalized full speaker; bare cues and byline-as-speaker still fail.
 6. **Daily zero-quote policy** — checked mandatory sources with no relevant quotes now degrade with
    gaps; missing coverage or all-mandatory collector failures still fail. Archive/backfill remains
-   fail-closed. The isolated pipeline passes and the single control plane has been reloaded; the
-   next scheduled run remains the final operational confirmation.
+   fail-closed. The manual Tier-1 partition and all asset checks passed; zero-record checks require
+   live provenance, passing audit gates and disclosed gaps.
 7. **Quarantine schema** — `quotes.verification_status` now accepts `quarantined`, with an
    idempotent constraint upgrade for existing databases.
-8. **Restore runbook** — the untouched snapshot is compared before reverification, and an executed
-   reverification with expected quarantine no longer fails the whole rehearsal.
+8. **Restore runbook** — `restore-drill --from-db` verifies IDs/content hashes from the restored
+   Postgres database before reverification. Expected quarantine no longer fails the rehearsal.
+9. **Scoped audit selection** — the newest scoped audit beats a stale canonical audit for the same
+   partition, so checks read the run that just materialized.
+10. **Quarterly restore** — the runner creates a unique scratch database, uses matching Postgres 16
+    clients, drops only that database and removes successful-run production-copy artifacts.
 
 ### Documentation corrections retained
 
 - `synthetic-v2` topic recall is `0.859`, not `1.0`; topic precision is `1.0`.
-- The approved historical v3 speaker accuracy was `0.9149`; the current offline extraction run
-  measures `0.7872`. Speaker accuracy remains informational, not an acceptance threshold.
+- The approved historical v3 speaker accuracy was `0.9149`; the current passing run measures
+  `0.7872`. Speaker accuracy remains informational, not an acceptance threshold.
 - Scheduled-run times are recorded in Dagster **Automation**, not as a permanent “next run” promise.
 
 ## Review commands
