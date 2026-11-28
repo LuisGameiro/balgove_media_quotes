@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _ASSIGNMENT = re.compile(r"^\s*#?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 # config.py derives these output dirs from OUTPUT_DIR; they are not independent Settings inputs.
 _DERIVED_DIRS = frozenset({"DIGEST_DIR", "BLOB_DIR", "AUDIT_DIR", "EXPORT_DIR", "LOGS_DIR"})
+# Documented in .env.example but consumed by another tool (Dagster), not by Settings.
+_DOCUMENTED_NON_SETTINGS = frozenset({"DAGSTER_HOME"})
 
 
 def env_keys(path: Path, *, active_only: bool = False) -> set[str]:
@@ -37,7 +39,7 @@ def check_template(
     keys = env_keys(example)
     valid = known if known is not None else known_setting_keys()
     ignored = derived if derived is not None else _DERIVED_DIRS
-    stale = sorted(keys - valid)
+    stale = sorted(keys - valid - _DOCUMENTED_NON_SETTINGS)
     if stale:
         return f"env sync: FAIL template keys not consumed by Settings: {stale}", 1
     missing = sorted((valid - keys) - ignored)

@@ -26,6 +26,10 @@ dependencies = [
 [project.scripts]
 mq = "media_quotes.cli:cli_entry"
 
+# Source-checkout only: the editable install provides `mq`, but built wheels do not bundle the
+# runtime data, migrations or .env resolved relative to the checkout and are not the supported
+# runtime. See tests/contract/test_distribution_source_only.py.
+
 [project.optional-dependencies]
 dashboard = ["streamlit>=1.55"]
 orchestration = ["dagster>=1.8", "dagster-webserver>=1.8"]

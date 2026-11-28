@@ -59,6 +59,14 @@ def test_dec10_limits_accept_environment_override(monkeypatch):
     assert settings.batch_model_snapshot == ""
 
 
+def test_openrouter_max_completion_tokens_default_and_bounds(monkeypatch):
+    assert Settings(_env_file=None).openrouter_max_completion_tokens == 200
+    monkeypatch.setenv("OPENROUTER_MAX_COMPLETION_TOKENS", "512")
+    assert Settings(_env_file=None).openrouter_max_completion_tokens == 512
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, openrouter_max_completion_tokens=0)
+
+
 def test_archive_article_limit_default_and_override(monkeypatch):
     assert Settings(_env_file=None).archive_article_limit == 10000
     monkeypatch.setenv("ARCHIVE_ARTICLE_LIMIT", "12")

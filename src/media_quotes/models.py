@@ -109,7 +109,7 @@ class ExportQuoteRecord(BaseModel):
     source_id: str
     source_name: str
     publication_name: str = ""
-    source_tier: int
+    source_tier: int = Field(ge=1, le=5)
     source_country_region: str
     source_type: SourceType
     rights_status: RightsStatus
@@ -141,7 +141,7 @@ class ExportQuoteRecord(BaseModel):
     matched_terms: list[str] = Field(default_factory=list)
     # Detected *quote* language may differ from the source-level `source_language`.
     quote_language: str = Field(default="", pattern=r"^([a-z]{2}|und)?$")
-    language_confidence: float = 0.0
+    language_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     translation_model_snapshot: str = ""
     translation_prompt_version: str = ""
     translation_hash: str = Field(default="", pattern=r"^([a-f0-9]{64})?$")

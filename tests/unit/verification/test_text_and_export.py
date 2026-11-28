@@ -121,6 +121,23 @@ def test_invalid_id_is_rejected():
         _record("invalid-id")
 
 
+def test_source_tier_is_bounded_to_one_through_five() -> None:
+    payload = _record().model_dump(mode="json")
+    assert ExportQuoteRecord.model_validate({**payload, "source_tier": 5}).source_tier == 5
+    for tier in (0, 6):
+        with pytest.raises(ValidationError):
+            ExportQuoteRecord.model_validate({**payload, "source_tier": tier})
+
+
+def test_language_confidence_is_bounded_to_zero_one() -> None:
+    payload = _record().model_dump(mode="json")
+    bounded = ExportQuoteRecord.model_validate({**payload, "language_confidence": 1.0})
+    assert bounded.language_confidence == 1.0
+    for value in (-0.1, 1.1):
+        with pytest.raises(ValidationError):
+            ExportQuoteRecord.model_validate({**payload, "language_confidence": value})
+
+
 def test_legacy_record_without_provenance_is_valid() -> None:
     payload = _record().model_dump(mode="json")
     payload.pop("provenance")

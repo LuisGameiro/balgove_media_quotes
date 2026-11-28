@@ -58,6 +58,24 @@ def test_check_template_requires_every_consumed_key_except_derived_dirs(
     assert sync.check_template(example, {"FOO", "DIGEST_DIR"})[1] == 0
 
 
+def test_check_template_allows_documented_non_settings_keys(
+    sync: ModuleType, tmp_path: Path
+) -> None:
+    example = tmp_path / ".env.example"
+    example.write_text("FOO=1\n# DAGSTER_HOME=var/dagster\n", encoding="utf-8")
+    message, code = sync.check_template(example, {"FOO"})
+    assert code == 0
+    assert "DAGSTER_HOME" not in message
+
+
+def test_template_documents_dagster_home(sync: ModuleType) -> None:
+    example = ROOT / ".env.example"
+    lines = example.read_text(encoding="utf-8").splitlines()
+    assert any(line.lstrip().startswith("#") and "DAGSTER_HOME=" in line for line in lines)
+    message, code = sync.check_template(example)
+    assert code == 0, message
+
+
 def test_check_local_allows_extra_keys_but_requires_template_keys(
     sync: ModuleType, tmp_path: Path
 ) -> None:

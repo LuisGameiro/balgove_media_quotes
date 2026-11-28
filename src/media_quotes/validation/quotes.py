@@ -7,8 +7,35 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import jsonschema
+
+# jsonschema's built-in `date` check uses the stdlib, but `date-time` and `uri` need the
+# optional format extras. Register stdlib-backed checks so an unformatted validator never
+# silently accepts a broken timestamp or URL (no extra dependency or lockfile churn).
+_FORMAT_CHECKER = jsonschema.FormatChecker()
+
+
+def _is_date_time(value: object) -> bool:
+    if not isinstance(value, str):
+        return True
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return "T" in value
+
+
+def _is_uri(value: object) -> bool:
+    if not isinstance(value, str):
+        return True
+    parsed = urlsplit(value)
+    return bool(parsed.scheme and parsed.netloc)
+
+
+_FORMAT_CHECKER.checks("date-time")(_is_date_time)
+_FORMAT_CHECKER.checks("uri")(_is_uri)
 
 
 def check_quotes(
@@ -22,7 +49,7 @@ def check_quotes(
 ) -> None:
     if not store.exists():
         return
-    validator = jsonschema.Draft202012Validator(schema)
+    validator = jsonschema.Draft202012Validator(schema, format_checker=_FORMAT_CHECKER)
     with store.open(encoding="utf-8") as handle:
         for lineno, line in enumerate(handle, start=1):
             if not line.strip():
@@ -76,14 +103,21 @@ def check_quotes(
                 "Q-" + pub.replace("-", "") + "-"
             ):
                 errors.append(f"{where}: quote_id date does not match publication_date")
-            try:
-                extracted = datetime.fromisoformat(
-                    record["extraction_date"].replace("Z", "+00:00")
-                ).date()
-                if extracted < date.fromisoformat(pub):
-                    errors.append(f"{where}: extraction_date precedes publication_date")
-            except (KeyError, ValueError, TypeError):
-                pass
+            if "extraction_date" in record:
+                try:
+                    extracted = datetime.fromisoformat(
+                        str(record["extraction_date"]).replace("Z", "+00:00")
+                    ).date()
+                except (ValueError, TypeError):
+                    errors.append(f"{where}: invalid extraction_date {record['extraction_date']!r}")
+                else:
+                    try:
+                        published = date.fromisoformat(str(pub))
+                    except ValueError:
+                        pass  # invalid publication_date is reported by the schema format check
+                    else:
+                        if extracted < published:
+                            errors.append(f"{where}: extraction_date precedes publication_date")
             verification = record.get("verification", {})
             if (
                 not isinstance(verification, dict)

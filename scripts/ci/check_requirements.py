@@ -5,32 +5,29 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPORT_ARGS = (
-    "uv",
-    "export",
-    "--extra",
-    "dashboard",
-    "--extra",
-    "orchestration",
-    "--extra",
-    "extraction",
-    "--extra",
-    "llm",
-    "--extra",
-    "graph",
-    "--no-dev",
-    "--no-hashes",
-    "-o",
-)
+# Playwright is an opt-in dependency group for a specific extraction route, not a default extra.
+EXCLUDED_EXTRAS = frozenset({"render"})
+
+
+def export_args(root: Path) -> tuple[str, ...]:
+    """Build the export argv from the declared optional dependency groups."""
+    pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = pyproject["project"].get("optional-dependencies", {})
+    args = ["uv", "export"]
+    for extra in sorted(set(extras) - EXCLUDED_EXTRAS):
+        args.extend(("--extra", extra))
+    args.extend(("--no-dev", "--no-hashes", "-o"))
+    return tuple(args)
 
 
 def run_export(output: Path, root: Path) -> subprocess.CompletedProcess[str]:
     """Export the locked dependency set to ``output`` (injectable for contract tests)."""
     return subprocess.run(  # noqa: S603 - fixed argv, no untrusted input
-        [*EXPORT_ARGS, str(output)], cwd=root, capture_output=True, text=True, check=False
+        [*export_args(root), str(output)], cwd=root, capture_output=True, text=True, check=False
     )
 
 
