@@ -31,18 +31,26 @@ function Invoke-Step {
 function Invoke-EvalStep {
     param([string]$GoldSet)
     $saved = @{}
-    foreach ($key in @('LLM_PROVIDER', 'PERSIST_TO_POSTGRES', 'SYNC_TO_NEO4J')) {
+    foreach ($key in @('LLM_PROVIDER', 'AI_JUDGE_MODE', 'TRANSLATION_MODE', 'PERSIST_TO_POSTGRES', 'SYNC_TO_NEO4J')) {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
     }
     try {
         $env:LLM_PROVIDER = 'local'
+        $env:AI_JUDGE_MODE = 'off'
+        $env:TRANSLATION_MODE = 'off'
         $env:PERSIST_TO_POSTGRES = 'false'
         $env:SYNC_TO_NEO4J = 'false'
         Invoke-Step "eval $GoldSet" { & $Python -m media_quotes eval --gold-set $GoldSet }
     }
     finally {
         foreach ($key in $saved.Keys) {
-            [Environment]::SetEnvironmentVariable($key, $saved[$key], 'Process')
+            $value = $saved[$key]
+            if ([string]::IsNullOrEmpty($value)) {
+                Remove-Item -LiteralPath "Env:\$key" -ErrorAction SilentlyContinue
+            }
+            else {
+                [Environment]::SetEnvironmentVariable($key, $value, 'Process')
+            }
         }
     }
 }

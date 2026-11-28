@@ -104,6 +104,8 @@ class Settings(BaseSettings):
     # DEC-10 (docs/04): renderer-enforced rights limits; no change to quotes.schema.json.
     max_quote_words: int = Field(default=MAX_QUOTE_WORDS, gt=0)
     persist_to_postgres: bool = False  # C4: Dagster persists run/audit rows only when enabled
+    # Requires PERSIST_TO_POSTGRES plus a shared blob volume; enables advisory locks.
+    multi_host: bool = False
 
     # C4: Dagster automations stay STOPPED unless explicitly enabled (safe default).
     enable_tier1_schedules: bool = False
@@ -116,11 +118,14 @@ class Settings(BaseSettings):
     prompt_version: str = "standalone-inference-v1"
     openrouter_api_key: SecretStr | None = None
     dashboard_password: SecretStr | None = None
+    # Separate from the password: signing key for remember-me tokens. Not validated here;
+    # the dashboard refuses to start without it (CLI shares Settings).
+    dashboard_token_secret: SecretStr | None = None
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_app_url: str = "https://github.com/LuisGameiro/balgove_media_quotes"
     openrouter_app_title: str = "Media Quotes Collection System"
     openrouter_timeout_seconds: float = 30.0
-    openrouter_max_completion_tokens: int = Field(default=200, gt=0)
+    openrouter_max_completion_tokens: int = Field(default=4000, gt=0)
 
     # Optional workstreams: classify/translate quotes and AI-assisted review.
     translation_mode: str = "off"

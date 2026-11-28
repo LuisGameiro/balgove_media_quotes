@@ -17,6 +17,17 @@ def test_defaults_are_safe(monkeypatch):
     assert "psycopg" in settings.database_url_value
 
 
+def test_multi_host_defaults_off(monkeypatch):
+    monkeypatch.delenv("MULTI_HOST", raising=False)
+    assert Settings(_env_file=None).multi_host is False
+
+
+def test_multi_host_env_override(monkeypatch):
+    monkeypatch.setenv("MULTI_HOST", "true")
+    assert Settings(_env_file=None).multi_host is True
+    assert Settings(_env_file=None, multi_host=False).multi_host is False
+
+
 def test_log_json_env_override(monkeypatch):
     monkeypatch.setenv("LOG_JSON", "false")
     settings = Settings(_env_file=None)
@@ -118,7 +129,7 @@ def test_dec10_limits_accept_environment_override(monkeypatch):
 
 
 def test_openrouter_max_completion_tokens_default_and_bounds(monkeypatch):
-    assert Settings(_env_file=None).openrouter_max_completion_tokens == 200
+    assert Settings(_env_file=None).openrouter_max_completion_tokens == 4000
     monkeypatch.setenv("OPENROUTER_MAX_COMPLETION_TOKENS", "512")
     assert Settings(_env_file=None).openrouter_max_completion_tokens == 512
     with pytest.raises(ValidationError):
@@ -285,3 +296,18 @@ def test_get_settings_reflects_env_changes_between_calls(monkeypatch):
     assert get_settings().max_quote_words == 12
     monkeypatch.setenv("MAX_QUOTE_WORDS", "21")
     assert get_settings().max_quote_words == 21
+
+
+def test_dashboard_token_secret_is_optional_secret_from_env(monkeypatch):
+    monkeypatch.delenv("DASHBOARD_TOKEN_SECRET", raising=False)
+    assert Settings(_env_file=None).dashboard_token_secret is None
+    # The CLI shares Settings, so no startup validation lives here.
+    assert (
+        Settings(_env_file=None, dashboard_password=SecretStr("pw")).dashboard_token_secret is None
+    )
+
+    monkeypatch.setenv("DASHBOARD_TOKEN_SECRET", "env-token-secret")
+    settings = Settings(_env_file=None)
+    assert settings.dashboard_token_secret is not None
+    assert settings.dashboard_token_secret.get_secret_value() == "env-token-secret"
+    assert "env-token-secret" not in repr(settings.dashboard_token_secret)

@@ -33,7 +33,7 @@ basedpyright:
 typecheck: mypy basedpyright
 
 # Eval runs fully offline: a local .env must not enable Postgres/Neo4j or a paid provider.
-EVAL_ENV = LLM_PROVIDER=local PERSIST_TO_POSTGRES=false SYNC_TO_NEO4J=false
+EVAL_ENV = LLM_PROVIDER=local AI_JUDGE_MODE=off TRANSLATION_MODE=off PERSIST_TO_POSTGRES=false SYNC_TO_NEO4J=false
 eval:
 	$(EVAL_ENV) $(PYTHON) -m media_quotes eval --gold-set synthetic-v1
 	$(EVAL_ENV) $(PYTHON) -m media_quotes eval --gold-set synthetic-v2
