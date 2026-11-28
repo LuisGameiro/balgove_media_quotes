@@ -27,6 +27,7 @@ from media_quotes.dashboard import graph_projection_summary
 from media_quotes.graph import (
     CONSTRAINTS,
     INDEXES,
+    GraphSyncStats,
     fetch_cross_tier_divergence,
     fetch_graphrag_subgraph,
     fetch_speaker_timeline,
@@ -584,6 +585,30 @@ def test_graph_sync_uses_fixture_isolated_export(
     settings = Settings(_env_file=None, export_dir=tmp_path / "quotes")
     assert _do_graph_sync(settings, report_date=date(2026, 11, 19), topic_id="ukraine-war") == 1
     assert "fixtures" in capsys.readouterr().err
+
+
+def test_graph_sync_forwards_include_fixtures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from unittest.mock import MagicMock
+
+    from media_quotes.cli.graph import _do_graph_sync
+
+    mock_driver = MockDriver(MockSession({}))
+    engine = MagicMock()
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr("media_quotes.cli.graph.get_driver", lambda _: mock_driver)
+    monkeypatch.setattr("media_quotes.cli.graph.create_db_engine", lambda _: engine)
+
+    def fake_sync(_engine: object, _session: object, **kwargs: Any) -> GraphSyncStats:
+        seen.update(kwargs)
+        return GraphSyncStats()
+
+    monkeypatch.setattr("media_quotes.cli.graph.sync_postgres_to_graph", fake_sync)
+    settings = Settings(_env_file=None)
+    assert _do_graph_sync(settings, from_db=True, include_fixtures=True) == 0
+    assert seen["include_fixtures"] is True
+    engine.dispose.assert_called_once()
 
 
 def test_cli_graph_subcommands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

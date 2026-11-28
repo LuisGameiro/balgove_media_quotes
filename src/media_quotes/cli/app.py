@@ -409,6 +409,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sync_p.add_argument(
         "--from-db", action="store_true", help="sync directly from Postgres quotes table"
     )
+    sync_p.add_argument(
+        "--include-fixtures",
+        action="store_true",
+        help="include fixture quotes when syncing directly from Postgres",
+    )
     _add_date(sync_p)
     _add_topic(sync_p)
 
@@ -802,6 +807,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return _do_graph_sync(
                     settings,
                     from_db=bool(getattr(args, "from_db", False)),
+                    include_fixtures=bool(getattr(args, "include_fixtures", False)),
                     report_date=report_date,
                     topic_id=topic_arg,
                 )

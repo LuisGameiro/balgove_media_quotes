@@ -93,6 +93,7 @@ def _do_graph_sync(
     settings: Settings,
     *,
     from_db: bool = False,
+    include_fixtures: bool = False,
     report_date: date | None = None,
     topic_id: str | None = None,
     provenance: AcquisitionProvenance = "fixture",
@@ -108,7 +109,11 @@ def _do_graph_sync(
             if from_db:
                 engine = create_db_engine(settings)
                 stats = sync_postgres_to_graph(
-                    engine, session, topic_id=topic, report_date=report_date
+                    engine,
+                    session,
+                    topic_id=topic,
+                    report_date=report_date,
+                    include_fixtures=include_fixtures,
                 )
             else:
                 export_file = local_store_path(

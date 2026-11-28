@@ -109,7 +109,7 @@ EXPECTED_FLAGS: dict[str, set[str]] = {
     "maintenance restore-drill": {"--date", "--topic", "--provenance", "--reference"},
     "graph init": set(),
     "graph status": set(),
-    "graph sync": {"--date", "--topic", "--from-db"},
+    "graph sync": {"--date", "--topic", "--from-db", "--include-fixtures"},
     "graph lineage": {"--quote-id"},
     "graph speaker": {"--name", "--topic"},
     "graph divergence": {"--section", "--topic"},
