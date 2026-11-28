@@ -11,12 +11,13 @@ and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
 `max_articles_per_day` are JSON-only settings for brute routes and are not mirrored to CSV.
 
 The registry has **28 sources**. Twenty-seven record `rights_status=license_held`; AP is
-`pending_counsel_review`. Fourteen sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
-Interfax-Ukraine, Anadolu, Kyiv Independent, The Hindu, The Indian Express, Yonhap, TASS, Xinhua and
-Global Times). AP is Tier 5 with its route disabled, and Tier 4–5 (14 sources) remain disabled. The
-grant scope is operator-attested; this checkout cannot verify the legal grants. Reuters and BBC
-still mark translation rights as unconfirmed. Of 30 route rows, 29 are approved; AP's route is
-disabled pending review. Approval is separate from runtime health.
+`pending_counsel_review`. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
+Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
+Anadolu and Yonhap are rights-approved but operationally blocked; AP is Tier 5 with its route
+disabled, and Tier 4–5 (14 sources) remain disabled. The grant scope is operator-attested; this
+checkout cannot verify the legal grants. Reuters and BBC still mark translation rights as
+unconfirmed. Of 30 route rows, 29 are approved; AP's route is disabled pending review. Approval is
+separate from runtime health.
 Counts and route health are a snapshot as of 2026-11-24; re-run the proof runner before relying on
 them.
 
@@ -66,7 +67,7 @@ baseline is a scoped partial run, not a full run.
 | --- | --- | --- | --- |
 | BBC | Official RSS feed, priority 90 | Archive sitemap index, priority 100, backfill-only | en; translation rights unconfirmed |
 | Reuters | No route — public sitemap 401, disclosed gap | Dated HTML sitemap walk with `--browser` | en; translation rights unconfirmed |
-| Other 26 sources | Twelve are enabled alongside BBC/Reuters; 14 are disabled pending translation rights or by operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
+| Other 26 sources | Ten are enabled alongside BBC/Reuters; 16 are disabled pending translation rights, runtime fixes or operator choice. Routes can be enabled only after approval. | Same archive walk on the approved route where one exists | en, fr, uk, ru and others; per-route rights |
 
 ### Daily collection: RSS first
 
@@ -94,12 +95,12 @@ that gap is disclosed rather than hidden.
 
 ### Other sources and languages
 
-All Tier 2 and 3 sources are **enabled**. AP is Tier 5 pending counsel review, and Tier 4 and 5
-remain disabled by operator choice, not by a technical limitation. Several enabled sources have
-live-verified routes (Guardian, DW, Al Jazeera, Interfax-Ukraine and Global Times); Anadolu's
-archive canary is blocked by multiple `Transfer-Encoding` headers, and Xinhua still has a known
-access gap. To enable another source after rights review: set
-set `enabled: true` and an approved route in
+Most Tier 2 and 3 sources are **enabled**. Anadolu and Yonhap are rights-approved but operationally
+blocked after canary failures; AP is Tier 5 pending counsel review, and Tier 4 and 5 remain disabled
+by operator choice. Several enabled sources have live-verified routes (Guardian, DW, Al Jazeera,
+Interfax-Ukraine and Global Times); Anadolu's archive canary is blocked by multiple
+`Transfer-Encoding` headers, Yonhap produced no canary quotes, and Xinhua still has a known access
+gap. To enable another source after rights review: set `enabled: true` and an approved route in
 `data/sources/<id>.json`, run `mq sources --action sync-csv` and `mq doctor`, probe with
 `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill before
 widening the range. Approval and runtime health are separate facts; a probe grants no rights.
