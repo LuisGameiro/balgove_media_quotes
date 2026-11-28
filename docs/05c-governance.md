@@ -13,12 +13,15 @@ quality thresholds; those failures are intentional. See
 [the review record](../data/gold_set/live-feed-v3-review.md) for the approval history. Run the
 command below for current measured results.
 
-Blob evaluation replays rights-cleared cached articles with an evaluation-only enabled adapter
-row. This lets disabled sources count against their approved labels without changing the source
-registry, enabling live collection or granting translation rights. Topic rule 1.3.1 passes all
-v3 topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain.
-All acceptance checks pass, including `article_recall=0.92`; two relevant articles still have no
-approved quote labels, which is optional coverage expansion rather than a governance blocker.
+Blob evaluation replays rights-cleared cached articles with evaluation-only source metadata. This
+lets disabled or retired sources count against their approved labels without changing the active
+registry, enabling live collection or granting translation rights. Topic rule 1.3.1 still passes all
+v3 topic labels: exclusions in titles/URLs reject, while body-only exclusions remain uncertain. The
+approved historical run measured `article_recall=0.92`. A fresh offline lane rerun on 2026-11-28
+remains red: `article_recall=0.60`, quote/span/metadata accuracy `0.4894`, and speaker accuracy
+`0.7872`, with judge calibration disabled. See RV-20 in
+[09 — Review required](09-review-required.md). Two relevant articles still have no approved quote
+labels, which is optional coverage expansion rather than the cause of the current failure.
 
 ```bash
 uv run python -m media_quotes eval --gold-set live-feed-v3 --full
@@ -108,6 +111,13 @@ The graph is an optional, derived Neo4j projection; Postgres stays authoritative
 `SYNC_TO_NEO4J=true` and start the Compose `graph` profile (or point `NEO4J_URI` at an external
 instance). With sync enabled a projection failure fails the Dagster asset; with sync disabled no
 projection is attempted.
+
+Postgres sync excludes fixture-stamped quotes by default. Fixture exports can still be projected
+explicitly for offline work; all Quote nodes carry `provenance`, and analytical queries and
+GraphRAG context packs exclude fixtures. `mq graph sync --include-fixtures` is required to allow
+fixture records in a Postgres sync. `graph status` reports the latest non-fixture projection scope
+with its run id, counts, skipped fixtures, and errors; old singleton metadata is ignored and removed
+on the next sync. Each MERGE batch is one managed write transaction.
 
 ```bash
 uv sync --frozen --all-extras

@@ -10,18 +10,19 @@ import json
 import sys
 from datetime import date
 from typing import Any
+from uuid import uuid4
 
 from ..config import Settings
 from ..context_pack import build_graph_context_pack
 from ..db.engine import create_db_engine
 from ..enums import AcquisitionProvenance
 from ..graph import (
-    check_graph_connectivity,
     fetch_cross_tier_divergence,
     fetch_graphrag_subgraph,
     fetch_speaker_timeline,
     fetch_supersession_lineage,
     get_driver,
+    graph_connectivity_error,
     graph_session,
     init_schema,
     project_records_to_graph,
@@ -57,8 +58,17 @@ def _do_graph_status(settings: Settings) -> int:
     driver = None
     try:
         driver = get_driver(settings)
-        if not check_graph_connectivity(driver):
-            print(_json_dump({"status": "unreachable", "uri": settings.neo4j_uri}))
+        error = graph_connectivity_error(driver)
+        if error is not None:
+            print(
+                _json_dump(
+                    {
+                        "status": "unreachable",
+                        "uri": settings.neo4j_uri,
+                        "error": error,
+                    }
+                )
+            )
             return EXIT_FAILURE
 
         with graph_session(driver, settings.neo4j_database) as session:
@@ -93,10 +103,10 @@ def _do_graph_sync(
     settings: Settings,
     *,
     from_db: bool = False,
-    include_fixtures: bool = False,
     report_date: date | None = None,
     topic_id: str | None = None,
     provenance: AcquisitionProvenance = "fixture",
+    include_fixtures: bool = False,
 ) -> int:
     """Sync quotes from Postgres or JSONL exports into Neo4j."""
     topic = topic_id or settings.active_topic
@@ -106,6 +116,7 @@ def _do_graph_sync(
         driver = get_driver(settings)
         with graph_session(driver, settings.neo4j_database) as session:
             init_schema(session)
+            run_id = f"graph-cli-{uuid4()}"
             if from_db:
                 engine = create_db_engine(settings)
                 stats = sync_postgres_to_graph(
@@ -114,6 +125,7 @@ def _do_graph_sync(
                     topic_id=topic,
                     report_date=report_date,
                     include_fixtures=include_fixtures,
+                    run_id=run_id,
                 )
             else:
                 export_file = local_store_path(
@@ -130,7 +142,17 @@ def _do_graph_sync(
                     )
                     return EXIT_FAILURE
                 records = read_jsonl(export_file)
-                stats = project_records_to_graph(records, session)
+                allow_fixtures = include_fixtures or provenance == "fixture"
+                stats = project_records_to_graph(
+                    records,
+                    session,
+                    allow_fixtures=allow_fixtures,
+                    topic_id=topic,
+                    provenance=str(provenance),
+                    scope="jsonl",
+                    report_date=report_date or settings.report_date,
+                    run_id=run_id,
+                )
 
         print(
             _json_dump(
@@ -142,6 +164,7 @@ def _do_graph_sync(
                     "sources_projected": stats.sources_projected,
                     "articles_projected": stats.articles_projected,
                     "speakers_projected": stats.speakers_projected,
+                    "fixture_records_skipped": stats.fixture_records_skipped,
                     "errors": stats.errors,
                 }
             )

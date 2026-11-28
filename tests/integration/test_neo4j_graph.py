@@ -57,6 +57,7 @@ def test_real_neo4j_projection_is_idempotent() -> None:
             verified_at=datetime(2099, 1, 1, tzinfo=UTC),
         ),
         matched_terms=["integration term"],
+        provenance="live_feed",
     )
     driver = get_driver(settings)
     try:
@@ -84,4 +85,5 @@ def test_real_neo4j_projection_is_idempotent() -> None:
                 "MATCH (sp:Speaker {speaker_key: $id}) DETACH DELETE sp", {"id": speaker_key}
             )
             session.run("MATCH (tm:Term {term_key: $id}) DETACH DELETE tm", {"id": term_key})
+            session.run("MATCH (m:ProjectionMetadata) WHERE m.scope = 'adhoc' DETACH DELETE m")
         driver.close()

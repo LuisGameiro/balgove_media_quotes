@@ -611,6 +611,89 @@ def test_graph_sync_forwards_include_fixtures(
     engine.dispose.assert_called_once()
 
 
+def test_graph_status_reports_connectivity_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from media_quotes.cli.graph import _do_graph_status
+
+    mock_driver = MockDriver(MockSession({}))
+    mock_driver.connected = False
+    monkeypatch.setattr("media_quotes.cli.graph.get_driver", lambda _: mock_driver)
+
+    assert _do_graph_status(Settings(_env_file=None)) == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "unreachable"
+    assert report["error"] == "ConnectionError: Neo4j unreachable"
+
+
+def test_graph_sync_forwards_generated_run_id_from_db(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import MagicMock
+
+    from media_quotes.cli.graph import _do_graph_sync
+
+    mock_driver = MockDriver(MockSession({}))
+    engine = MagicMock()
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr("media_quotes.cli.graph.get_driver", lambda _: mock_driver)
+    monkeypatch.setattr("media_quotes.cli.graph.create_db_engine", lambda _: engine)
+
+    def fake_sync(_engine: object, _session: object, **kwargs: Any) -> GraphSyncStats:
+        seen.update(kwargs)
+        return GraphSyncStats()
+
+    monkeypatch.setattr("media_quotes.cli.graph.sync_postgres_to_graph", fake_sync)
+    assert _do_graph_sync(Settings(_env_file=None), from_db=True) == 0
+    assert seen["run_id"].startswith("graph-cli-")
+    engine.dispose.assert_called_once()
+
+
+def test_graph_sync_jsonl_forwards_scope_and_reports_fixture_skips(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from media_quotes.cli.graph import _do_graph_sync
+    from media_quotes.processing.export import local_store_path
+
+    report_date = date(2026, 11, 23)
+    export_file = local_store_path(
+        tmp_path / "exports", report_date, topic_id="ukraine-war", provenance="live_feed"
+    )
+    export_file.parent.mkdir(parents=True, exist_ok=True)
+    export_file.write_text("", encoding="utf-8")
+
+    seen: dict[str, Any] = {}
+
+    def fake_project(records: object, session: object, **kwargs: Any) -> GraphSyncStats:
+        seen.update(kwargs)
+        return GraphSyncStats(fixture_records_skipped=2)
+
+    monkeypatch.setattr("media_quotes.cli.graph.get_driver", lambda _: MockDriver(MockSession({})))
+    monkeypatch.setattr("media_quotes.cli.graph.project_records_to_graph", fake_project)
+
+    settings = Settings(_env_file=None, export_dir=tmp_path / "exports")
+    assert (
+        _do_graph_sync(
+            settings,
+            report_date=report_date,
+            topic_id="ukraine-war",
+            provenance="live_feed",
+            include_fixtures=True,
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["fixture_records_skipped"] == 2
+    assert seen["allow_fixtures"] is True
+    assert seen["topic_id"] == "ukraine-war"
+    assert seen["provenance"] == "live_feed"
+    assert seen["scope"] == "jsonl"
+    assert seen["report_date"] == report_date
+    assert seen["run_id"].startswith("graph-cli-")
+
+
 def test_cli_graph_subcommands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     mock_session = MockSession(
         {
