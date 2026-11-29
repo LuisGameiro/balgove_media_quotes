@@ -148,20 +148,8 @@ try {
     if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
         Fail "Missing $envFile; copy .env.example to .env and set the production DATABASE_URL."
     }
-    foreach ($line in [System.IO.File]::ReadAllLines($envFile)) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$') {
-            $name = $matches[1]
-            $value = $matches[2]
-            if ($value.Length -ge 2) {
-                $first = $value[0]
-                $last = $value[$value.Length - 1]
-                if (($first -eq '"' -and $last -eq '"') -or ($first -eq "'" -and $last -eq "'")) {
-                    $value = $value.Substring(1, $value.Length - 2)
-                }
-            }
-            [Environment]::SetEnvironmentVariable($name, $value, 'Process')
-        }
-    }
+    . (Join-Path $PSScriptRoot 'dotenv.ps1')
+    Import-DotEnv -Path $envFile
 
     $ProdUrl = [Environment]::GetEnvironmentVariable('DATABASE_URL', 'Process')
     if ([string]::IsNullOrWhiteSpace($ProdUrl)) {

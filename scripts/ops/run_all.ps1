@@ -88,6 +88,11 @@ if ($SkipCI) {
 # 6. Dagster Materialization
 $env:DAGSTER_HOME = Join-Path $Root 'var/dagster'
 New-Item -ItemType Directory -Force -Path $env:DAGSTER_HOME | Out-Null
+$envFile = Join-Path $Root '.env'
+if (Test-Path -LiteralPath $envFile) {
+    . (Join-Path $PSScriptRoot 'dotenv.ps1')
+    Import-DotEnv -Path $envFile
+}
 Step "Materializing Dagster Daily Digest (partition $Date)" {
     & $Dagster asset materialize -m media_quotes.orchestration --select daily_quotes_digest --partition $Date
 }

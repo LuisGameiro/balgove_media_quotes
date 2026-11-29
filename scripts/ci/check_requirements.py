@@ -9,8 +9,6 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-# Playwright is an opt-in dependency group for a specific extraction route, not a default extra.
-EXCLUDED_EXTRAS = frozenset({"render"})
 
 
 def export_args(root: Path) -> tuple[str, ...]:
@@ -18,7 +16,7 @@ def export_args(root: Path) -> tuple[str, ...]:
     pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
     extras = pyproject["project"].get("optional-dependencies", {})
     args = ["uv", "export"]
-    for extra in sorted(set(extras) - EXCLUDED_EXTRAS):
+    for extra in sorted(extras):
         args.extend(("--extra", extra))
     args.extend(("--no-dev", "--no-hashes", "-o"))
     return tuple(args)

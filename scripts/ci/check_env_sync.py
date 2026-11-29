@@ -10,8 +10,14 @@ ROOT = Path(__file__).resolve().parents[2]
 _ASSIGNMENT = re.compile(r"^\s*#?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 # config.py derives these output dirs from OUTPUT_DIR; they are not independent Settings inputs.
 _DERIVED_DIRS = frozenset({"DIGEST_DIR", "BLOB_DIR", "AUDIT_DIR", "EXPORT_DIR", "LOGS_DIR"})
-# Documented in .env.example but consumed by another tool (Dagster), not by Settings.
-_DOCUMENTED_NON_SETTINGS = frozenset({"DAGSTER_HOME"})
+# Documented outside Settings and consumed by Dagster or the OTLP collector.
+_DOCUMENTED_NON_SETTINGS = frozenset(
+    {
+        "DAGSTER_HOME",
+        "OTELCOL_EXPORTER_OTLP_ENDPOINT",
+        "OTELCOL_EXPORTER_OTLP_TOKEN",
+    }
+)
 
 
 def env_keys(path: Path, *, active_only: bool = False) -> set[str]:
@@ -50,12 +56,16 @@ def check_template(
 
 def check_local(example: Path, local: Path) -> tuple[str, int]:
     """Only active template assignments are mandatory; commented optional examples are not."""
-    template, actual = env_keys(example, active_only=True), env_keys(local, active_only=True)
-    missing = sorted(template - actual)
+    mandatory = env_keys(example, active_only=True)
+    known = env_keys(example) | _DOCUMENTED_NON_SETTINGS
+    actual = env_keys(local, active_only=True)
+    missing = sorted(mandatory - actual)
     if missing:
         return f"env sync: FAIL missing in .env: {missing}", 1
-    extra = sorted(actual - template)
-    return f"env sync: local ok ({len(actual)} keys; extra: {extra or 'none'})", 0
+    extra = sorted(actual - known)
+    if extra:
+        return f"env sync: FAIL unknown local keys: {extra}", 1
+    return f"env sync: local ok ({len(actual)} keys)", 0
 
 
 def main() -> int:

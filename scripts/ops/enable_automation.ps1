@@ -23,11 +23,8 @@ $env:DAGSTER_HOME = $DagsterHome
 # Dagster does not read .env itself; export it so instance config can use env references.
 $envFile = Join-Path (Get-Location) ".env"
 if (Test-Path -LiteralPath $envFile) {
-    foreach ($line in Get-Content -LiteralPath $envFile) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($matches[1], $matches[2])
-        }
-    }
+    . (Join-Path $PSScriptRoot 'dotenv.ps1')
+    Import-DotEnv -Path $envFile
 }
 
 if (-not $EnableSchedules -and -not $EnableSensor) {
@@ -42,13 +39,7 @@ if (-not $schedulesRequested -and -not $sensorRequested) {
 if ($schedulesRequested) {
     & $Python -m dagster schedule start daily_digest_schedule -m media_quotes.orchestration
     if ($LASTEXITCODE -ne 0) { throw "dagster schedule start daily_digest_schedule failed with exit code $LASTEXITCODE" }
-    & $Python -m dagster schedule start tier1_six_hourly_schedule -m media_quotes.orchestration
-    if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier1_six_hourly_schedule failed with exit code $LASTEXITCODE" }
-    & $Python -m dagster schedule start tier2_daily_schedule -m media_quotes.orchestration
-    if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier2_daily_schedule failed with exit code $LASTEXITCODE" }
-    & $Python -m dagster schedule start tier3_daily_schedule -m media_quotes.orchestration
-    if ($LASTEXITCODE -ne 0) { throw "dagster schedule start tier3_daily_schedule failed with exit code $LASTEXITCODE" }
-    Write-Host "Started daily, tier1, tier2 and tier3 schedules."
+    Write-Host "Started daily_digest_schedule."
 }
 if ($sensorRequested) {
     & $Python -m dagster sensor start review_queue_sla_sensor -m media_quotes.orchestration

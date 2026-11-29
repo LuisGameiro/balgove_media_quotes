@@ -115,7 +115,7 @@ def run_rehearsal(repo_root: Path = _REPO_ROOT) -> int:
         "script": "scripts/ops/backup_restore_rehearsal.ps1",
     }
     evidence_dir = settings.audit_dir / "restore-rehearsals"
-    evidence_path = evidence_dir / f"restore-{started:%Y%m%dT%H%M%SZ}.json"
+    evidence_path = evidence_dir / f"restore-{started:%Y%m%dT%H%M%SZ}-{scratch_name}.json"
     atomic_write_text(evidence_path, json.dumps(evidence, indent=2) + "\n")
     print(json.dumps({**evidence, "evidence": str(evidence_path)}, indent=2))
     return 0 if failure is None else 1

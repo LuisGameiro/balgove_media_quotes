@@ -15,11 +15,8 @@ $env:DAGSTER_HOME = $DagsterHome
 # Dagster does not read .env itself; export it so instance config can use env references.
 $envFile = Join-Path (Get-Location) ".env"
 if (Test-Path -LiteralPath $envFile) {
-    foreach ($line in Get-Content -LiteralPath $envFile) {
-        if ($line -match '^\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($matches[1], $matches[2])
-        }
-    }
+    . (Join-Path $PSScriptRoot 'dotenv.ps1')
+    Import-DotEnv -Path $envFile
 }
 
 & $Python -m media_quotes dagster
