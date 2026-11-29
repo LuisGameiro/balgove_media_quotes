@@ -6,8 +6,10 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
+import media_quotes.dashboard as dashboard
 from media_quotes.dashboard import (
     browse_all_quotes,
     browse_quotes,
@@ -151,7 +153,15 @@ def test_browse_all_quotes_skips_fixture_provenance(tmp_path: Path) -> None:
     assert [row["quote_id"] for row in browse_all_quotes(export_dir)] == ["Q-LIVE"]
 
 
-def test_coverage_from_quotes_counts_sources_and_window() -> None:
+def test_coverage_from_quotes_counts_sources_and_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> FixedDate:
+            return cls(2026, 11, 28)
+
+    monkeypatch.setattr(dashboard, "date", FixedDate)
     rows = [
         {**_row("Q-1"), "source_id": "bbc", "publication_date": "2026-11-27"},
         {**_row("Q-2"), "source_id": "bbc", "publication_date": "2026-11-27"},
