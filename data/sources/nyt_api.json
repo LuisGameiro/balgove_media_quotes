@@ -11,13 +11,13 @@
   "language": "en",
   "requires_translation": false,
   "paywalled": null,
-  "rights_status": "license_held",
-  "access_mode": "licensed_database",
-  "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
+  "rights_status": "blocked",
+  "access_mode": "pending_review",
+  "license_reference": "",
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
   "enabled": false,
-  "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Operator attested written rights on 2026-11-20; source-specific contract reference withheld from chat/repo by owner. T0 approved for engineering validation.",
+  "notes": "Blocked by operator on 2026-11-29: no licence for machine retrieval, storage, LLM grounding or verbatim quotes. Public RSS remains metadata-only and is not a quote source.",
   "routes": [
     {
       "route_id": "route-nyt-api-ukraine-default",
@@ -27,10 +27,10 @@
       "topic_id": "ukraine-war",
       "priority": 10,
       "fallback_route_id": "",
-      "approved": true,
-      "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
+      "approved": false,
+      "license_reference": "",
       "translation_rights_confirmed": false,
-      "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Approved official API route; query template out of scope; translation rights unverified. Official public feed/sitemap configured for proof; full-text retrieval remains rights-gated."
+      "notes": "Blocked by operator on 2026-11-29; no licence for this route."
     }
   ],
   "extractor_hints": {
@@ -44,6 +44,6 @@
     "strip_selectors": []
   },
   "tier_block": true,
-  "blocker_reason": "Public RSS/API provides metadata only and direct article pages return HTTP 403. Licensed NYT full-text access is required.",
+  "blocker_reason": "Operator confirmed no licensed NYT full-text route; public RSS/API is metadata only.",
   "availability_status": "blocked"
 }
