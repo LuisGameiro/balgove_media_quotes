@@ -72,6 +72,40 @@ def test_postgres_probe_success_and_failure(
     assert "unreachable" in out and "database is down" in out
 
 
+def test_invalid_database_url_is_reported_without_traceback(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path, persist_to_postgres=True).model_copy(
+        update={"database_url": SecretStr("not-a-url")}
+    )
+    status, detail = preflight._check_postgres(settings, probe=True)
+    assert status == "misconfigured"
+    assert "not-a-url" not in detail
+
+
+def test_engine_creation_error_keeps_detail_without_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from media_quotes.db import engine as engine_module
+
+    settings = settings_for(tmp_path, persist_to_postgres=True)
+
+    def fail(_settings: Any) -> Any:
+        raise RuntimeError(
+            "cannot load driver postgresql+psycopg://news:secret-password@db:5432/news"
+        )
+
+    monkeypatch.setattr(engine_module, "create_db_engine", fail)
+    status, detail = preflight._check_postgres(settings, probe=True)
+    assert status == "misconfigured"
+    assert "cannot load driver" in detail
+    assert "secret-password" not in detail
+    assert "postgresql+psycopg://***@db:5432/news" in detail
+
+
+def test_detect_only_translation_is_offline(tmp_path: Path) -> None:
+    settings = settings_for(tmp_path, translation_mode="detect_only")
+    assert preflight._check_llm(settings)[0] == "disabled"
+
+
 def test_llm_missing_cache_is_a_blocker(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     settings: Any = llm_settings()
     assert _do_preflight(settings, probe=False) == EXIT_FAILURE
@@ -183,7 +217,8 @@ def test_docker_daemon_down_is_a_blocker(
 def test_chat_probe_uses_one_completion(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Completions:
         def create(self, **kwargs: object) -> SimpleNamespace:
-            assert kwargs["max_tokens"] == 1
+            assert kwargs["max_completion_tokens"] == 1
+            assert "max_tokens" not in kwargs
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"))])
 
     class _FakeChatClient:

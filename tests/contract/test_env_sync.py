@@ -76,9 +76,7 @@ def test_template_documents_dagster_home(sync: ModuleType) -> None:
     assert code == 0, message
 
 
-def test_check_local_allows_extra_keys_but_requires_template_keys(
-    sync: ModuleType, tmp_path: Path
-) -> None:
+def test_check_local_rejects_missing_and_unknown_keys(sync: ModuleType, tmp_path: Path) -> None:
     example = tmp_path / ".env.example"
     local = tmp_path / ".env"
     example.write_text("FOO=1\nBAR=2\n", encoding="utf-8")
@@ -88,8 +86,8 @@ def test_check_local_allows_extra_keys_but_requires_template_keys(
     assert "missing in .env: ['BAR']" in message
     local.write_text("FOO=1\nBAR=changed\nEXTRA=3\n", encoding="utf-8")
     message, code = sync.check_local(example, local)
-    assert code == 0
-    assert "extra: ['EXTRA']" in message
+    assert code == 1
+    assert "unknown local keys: ['EXTRA']" in message
 
 
 def test_check_local_does_not_require_commented_optional_template_keys(
@@ -99,6 +97,29 @@ def test_check_local_does_not_require_commented_optional_template_keys(
     local = tmp_path / ".env"
     example.write_text("FOO=1\n# OPTIONAL=\n", encoding="utf-8")
     local.write_text("FOO=1\n", encoding="utf-8")
+    assert sync.check_local(example, local)[1] == 0
+
+
+def test_check_local_allows_optional_template_keys_when_enabled(
+    sync: ModuleType, tmp_path: Path
+) -> None:
+    example = tmp_path / ".env.example"
+    local = tmp_path / ".env"
+    example.write_text("FOO=1\n# OPTIONAL=\n", encoding="utf-8")
+    local.write_text("FOO=1\nOPTIONAL=changed\n", encoding="utf-8")
+    assert sync.check_local(example, local)[1] == 0
+
+
+def test_check_local_allows_documented_collector_keys(sync: ModuleType, tmp_path: Path) -> None:
+    example = tmp_path / ".env.example"
+    local = tmp_path / ".env"
+    example.write_text("FOO=1\n", encoding="utf-8")
+    local.write_text(
+        "FOO=1\n"
+        "OTELCOL_EXPORTER_OTLP_ENDPOINT=https://example.invalid:4318\n"
+        "OTELCOL_EXPORTER_OTLP_TOKEN=test-token\n",
+        encoding="utf-8",
+    )
     assert sync.check_local(example, local)[1] == 0
 
 

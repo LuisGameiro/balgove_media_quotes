@@ -37,7 +37,7 @@ def test_load_registry():
     assert by_id["nyt_api"].paywalled is None
     assert by_id["ap"].tier == 5
     assert by_id["ap"].enabled is False
-    assert by_id["ap"].rights_status == "pending_counsel_review"
+    assert by_id["ap"].rights_status == "blocked"
     assert by_id["ap"].tier_block is True
     assert by_id["ap"].availability_status == "blocked"
     assert by_id["thehindu"].availability_status == "partial_body"

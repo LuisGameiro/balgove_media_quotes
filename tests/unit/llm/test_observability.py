@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import sys
 import types
 from typing import Any, cast
@@ -91,6 +92,8 @@ def test_configure_tracing_disabled() -> None:
 
 
 def test_configure_tracing_enabled_with_fake_sdk(monkeypatch) -> None:
+    register_shutdown = MagicMock()
+    monkeypatch.setattr(atexit, "register", register_shutdown)
     tracer = object()
     trace = cast(Any, types.ModuleType("opentelemetry.trace"))
     trace.set_tracer_provider = MagicMock()
@@ -123,6 +126,7 @@ def test_configure_tracing_enabled_with_fake_sdk(monkeypatch) -> None:
     provider.add_span_processor.assert_called_once_with(export.BatchSpanProcessor.return_value)
     trace.set_tracer_provider.assert_called_once_with(provider)
     trace.get_tracer.assert_called_once_with("media_quotes")
+    register_shutdown.assert_called_once_with(provider.shutdown)
 
 
 def test_configure_tracing_uses_http_exporter(monkeypatch: Any) -> None:
@@ -238,3 +242,38 @@ def test_observation_span_propagates_exception(monkeypatch: Any) -> None:
 
     span = tracer.start_as_current_span.return_value
     assert span.__exit__.call_args.args[0] is ValueError
+
+
+def test_configure_tracing_survives_an_existing_provider(monkeypatch: Any) -> None:
+    """A second provider (e.g. from Dagster) must not lose all spans or crash startup."""
+    register_shutdown = MagicMock()
+    monkeypatch.setattr(atexit, "register", register_shutdown)
+    tracer = object()
+    trace = cast(Any, types.ModuleType("opentelemetry.trace"))
+    trace.set_tracer_provider = MagicMock(
+        side_effect=RuntimeError("Overriding of current TracerProvider is not allowed")
+    )
+    trace.get_tracer = MagicMock(return_value=tracer)
+
+    otel = cast(Any, types.ModuleType("opentelemetry"))
+    otel.trace = trace
+
+    provider = MagicMock()
+    sdk_trace = cast(Any, types.ModuleType("opentelemetry.sdk.trace"))
+    sdk_trace.TracerProvider = MagicMock(return_value=provider)
+    export = cast(Any, types.ModuleType("opentelemetry.sdk.trace.export"))
+    export.BatchSpanProcessor = MagicMock(return_value=MagicMock())
+    export.ConsoleSpanExporter = MagicMock(return_value=MagicMock())
+
+    monkeypatch.setitem(sys.modules, "opentelemetry", otel)
+    monkeypatch.setitem(sys.modules, "opentelemetry.trace", trace)
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk", types.ModuleType("opentelemetry.sdk"))
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace", sdk_trace)
+    monkeypatch.setitem(sys.modules, "opentelemetry.sdk.trace.export", export)
+
+    result = observability.configure_tracing(Settings(_env_file=None, otel_enabled=True))
+
+    assert result is tracer
+    assert observability.get_tracer() is tracer
+    trace.get_tracer.assert_called_once_with("media_quotes")
+    register_shutdown.assert_not_called()  # an uninstalled provider must not be shut down later

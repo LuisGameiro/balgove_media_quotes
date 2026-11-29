@@ -140,7 +140,10 @@ def test_run_id_is_rewritten_on_events_and_dry_run_returns(
     ids = iter(["provisional", "actual"])
     monkeypatch.setattr(collect, "_load_topic_pack", lambda *a, **k: {})
     monkeypatch.setattr(collect, "_run_id", lambda *a, **k: next(ids))
-    monkeypatch.setattr(collect, "_collect", lambda *a, **k: ([], [], [], events, 0, {}))
+    sample = SimpleNamespace(provenance="manual_sample", topic_status="accepted")
+    monkeypatch.setattr(collect, "_collect", lambda *a, **k: ([sample], [], [], events, 0, {}))
+    scopes = iter([None, "live-p-manual_sample"])
+    monkeypatch.setattr(collect, "run_scope", lambda *_args, **_kwargs: next(scopes))
 
     result = pipeline.run_daily_pipeline(
         _settings(tmp_path), report_date=START, dry_run=True, topic_id=TOPIC
@@ -181,13 +184,14 @@ def test_pipeline_skips_an_already_known_obsolescence_flag(
     monkeypatch.setattr(pipeline, "make_judge", lambda settings, session_context=None: object())
     monkeypatch.setattr(llm, "make_provider", lambda *a, **k: object())
     monkeypatch.setattr(obsolescence, "propose_obsolescence", lambda *a, **k: proposal)
-    monkeypatch.setattr(digest, "write_digest", lambda *a, **k: tmp_path / "digest.md")
+    monkeypatch.setattr(digest, "render_digest", lambda *a, **k: "# digest\n")
     monkeypatch.setattr(
         audit, "_audit_report", lambda *a, **k: {"checks": {"gates_pass": True}, "artifacts": {}}
     )
     monkeypatch.setattr(
         audit, "_write_audit", lambda *a, **k: (tmp_path / "audit.json", tmp_path / "audit.md")
     )
+    monkeypatch.setattr(audit, "_audit_markdown", lambda *_a, **_k: "# audit\n")
 
     result = pipeline.run_daily_pipeline(_settings(tmp_path), report_date=START)
 
@@ -446,7 +450,9 @@ def test_collect_source_opens_browser_session_for_empty_discovery(
     config = _config("reuters")
     sessions: list[_FakeBrowserSession] = []
     monkeypatch.setattr(
-        backfill, "BrowserPageFetcher", lambda row, *, profile_dir: _FakeBrowserSession(sessions)
+        backfill,
+        "BrowserPageFetcher",
+        lambda row, *, profile_dir, extra_hosts=frozenset(): _FakeBrowserSession(sessions),
     )
     monkeypatch.setattr(
         backfill,
@@ -463,7 +469,7 @@ def test_collect_source_opens_browser_session_for_empty_discovery(
     assert processed is True
     assert issues == []
     assert len(sessions) == 1
-    assert sessions[0].exits == 2  # early return and finally block both close the session
+    assert sessions[0].exits == 1  # the finally block closes the session
 
 
 @pytest.mark.parametrize(

@@ -41,11 +41,32 @@ def _enable_sources(monkeypatch: pytest.MonkeyPatch, *source_ids: str) -> None:
     def patched(*args: object, **kwargs: object) -> list[SourceRegistryRow]:
         rows = loader(*args, **kwargs)  # type: ignore[arg-type]
         return [
-            row.model_copy(update={"enabled": True}) if row.source_id in source_ids else row
+            row.model_copy(
+                update={
+                    "enabled": True,
+                    "rights_status": "api_permitted",
+                    "access_mode": "official_api",
+                    "license_reference": "TRACK-A-TEST",
+                    "availability_status": "live",
+                    "tier_block": False,
+                }
+            )
+            if row.source_id in source_ids
+            else row
             for row in rows
         ]
 
     monkeypatch.setattr(scraper, "load_registry_rows", patched)
+    original_routes = scraper._approved_routes
+    monkeypatch.setattr(
+        scraper,
+        "_approved_routes",
+        lambda context, source_id: (
+            scraper._source_routes(context, source_id)
+            if source_id in source_ids
+            else original_routes(context, source_id)
+        ),
+    )
 
 
 @pytest.fixture(autouse=True)

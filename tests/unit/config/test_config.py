@@ -17,6 +17,16 @@ def test_defaults_are_safe(monkeypatch):
     assert "psycopg" in settings.database_url_value
 
 
+def test_neo4j_uri_rejects_inline_credentials():
+    with pytest.raises(ValidationError, match="must not contain credentials"):
+        Settings(_env_file=None, neo4j_uri="bolt://neo4j:hunter2@db:7687")
+
+
+def test_report_window_must_be_positive():
+    with pytest.raises(ValidationError, match="report_window_days"):
+        Settings(_env_file=None, report_window_days=0)
+
+
 def test_multi_host_defaults_off(monkeypatch):
     monkeypatch.delenv("MULTI_HOST", raising=False)
     assert Settings(_env_file=None).multi_host is False

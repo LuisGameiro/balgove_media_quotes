@@ -265,6 +265,30 @@ def test_out_of_window_undated_and_failed_articles_are_recorded_not_assigned(
     assert summary["issues"] == manifest["issues"]
 
 
+def test_bad_metadata_date_is_not_cached_and_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    url = "https://www.example.com/bad-date"
+    calls = _install(
+        monkeypatch,
+        settings,
+        candidates=[(url, "Bad date", START.isoformat())],
+        statuses=["succeeded"],
+    )
+    monkeypatch.setattr(
+        backfill,
+        "build_adapter",
+        lambda *_args, **_kwargs: _MetadataAdapter({url: "2025-12-31"}),
+    )
+
+    run_historical_backfill(settings, start=START, end=START, max_cost=10, retry_empty=True)
+    assert BlobCache(settings.blob_dir).read_url_dates(SOURCE_ID) == {}
+
+    run_historical_backfill(settings, start=START, end=START, max_cost=10, retry_empty=True)
+    assert len(calls["fetch"]) == 2
+
+
 def test_verified_dates_and_archive_policy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     settings = _settings(tmp_path)
     old = "https://www.example.com/old"
@@ -454,6 +478,40 @@ def test_retry_empty_re_enters_empty_days(tmp_path: Path, monkeypatch: pytest.Mo
     )
     assert summary["statuses"] == {"succeeded": 2}
     assert summary["retry_empty"] is True
+
+
+def test_retry_partial_re_enters_days_with_gaps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = _settings(tmp_path)
+    end = date(2026, 10, 2)
+    path = _manifest_path(settings, end)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "completed": {
+                    START.isoformat(): {"status": "partial", "quotes": 1, "gaps": 2},
+                    end.isoformat(): {"status": "succeeded", "quotes": 1, "gaps": 0},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls = _install(
+        monkeypatch,
+        settings,
+        candidates=[("https://www.example.com/a", "A", START.isoformat())],
+        statuses=["succeeded"],
+    )
+
+    summary = run_historical_backfill(
+        settings, start=START, end=end, max_cost=10, retry_partial=True
+    )
+
+    assert [call["report_date"] for call in calls["pipeline"]] == [START]
+    assert summary["statuses"] == {"succeeded": 2}
+    assert summary["retry_partial"] is True
 
 
 @pytest.mark.parametrize(
@@ -860,7 +918,7 @@ def test_observed_cache_rate_calibrates_estimate_from_prior_paid_calls(tmp_path:
     )
 
 
-def test_live_backfill_cli_skips_paid_estimate_budget_gate(
+def test_live_backfill_cli_applies_paid_estimate_budget_gate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -870,10 +928,13 @@ def test_live_backfill_cli_skips_paid_estimate_budget_gate(
     settings = _settings(tmp_path)
     monkeypatch.setattr(ops, "_load_registry", lambda _settings: [])
 
-    def forbidden_gate(*args: Any, **kwargs: Any) -> str:
-        raise AssertionError("archive backfill must not apply the synthetic paid-call budget gate")
+    gate_calls: list[tuple[Any, float]] = []
 
-    monkeypatch.setattr(ops, "budget_gate", forbidden_gate)
+    def recording_gate(estimate: Any, max_cost: float) -> str:
+        gate_calls.append((estimate, max_cost))
+        return "within budget"
+
+    monkeypatch.setattr(ops, "budget_gate", recording_gate)
     captured: dict[str, Any] = {}
 
     def fake_backfill(settings_arg: Settings, **kwargs: Any) -> dict[str, Any]:
@@ -895,6 +956,8 @@ def test_live_backfill_cli_skips_paid_estimate_budget_gate(
 
     assert rc == 0
     assert captured["max_cost"] == 42.0
+    assert len(gate_calls) == 1  # ceiling is enforced even for a live/allow_paid run
+    assert gate_calls[0][1] == 42.0
     out = capsys.readouterr().out
     assert "paid inference is disabled" in out.lower()
     assert "zero" in out.lower()

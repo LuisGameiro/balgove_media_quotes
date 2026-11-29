@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 @pytest.fixture(autouse=True)
 def _empty_article_index(monkeypatch: Any) -> None:
     """Unit tests must never scan the real 20k-file blob cache."""
-    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda blob_dir: [])
+    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda *_args, **_kwargs: [])
 
 
 @pytest.fixture(autouse=True)
@@ -232,7 +232,7 @@ def test_dashboard_full_authenticated_flow(tmp_path: Path, monkeypatch: Any) -> 
     monkeypatch.setattr(
         dashboard,
         "collected_articles_cached",
-        lambda blob_dir: [
+        lambda *_args, **_kwargs: [
             {
                 "source_id": "bbc",
                 "published": "2026-11-20",
@@ -351,7 +351,7 @@ def test_articles_tab_paginates(tmp_path: Path, monkeypatch: Any) -> None:
         }
         for index in range(250)
     ]
-    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda blob_dir: rows)
+    monkeypatch.setattr(dashboard, "collected_articles_cached", lambda *_args, **_kwargs: rows)
     mock_st = PageTwoSt()
     monkeypatch.setattr(dashboard, "st", mock_st)
 
@@ -554,6 +554,20 @@ def test_log_event_parses_json_and_keeps_bad_lines() -> None:
     assert dashboard.log_event("not-json") == {"event": "not-json", "raw": True}
 
 
+def test_remember_me_cookie_does_not_reset_existing_auth_window() -> None:
+    password = "secret"  # noqa: S105 - test credential
+    token_secret = "token-secret"  # noqa: S105 - test credential
+    token = dashboard._make_auth_token(password, token_secret)
+    state = {"authenticated": True, "auth_time": 100.0}
+
+    assert dashboard._seed_cookie_auth(state, token, 200.0, password, token_secret) is False
+    assert state["auth_time"] == 100.0
+
+
+def test_safe_neo4j_uri_removes_inline_credentials() -> None:
+    assert dashboard._safe_neo4j_uri("bolt://neo4j:hunter2@db:7687") == "bolt://db:7687"
+
+
 def test_session_active_uses_eight_hour_auth_time_window() -> None:
     now = time.time()
     assert dashboard._session_active({"authenticated": True, "auth_time": now - 10}, now)
@@ -580,6 +594,34 @@ def test_expired_session_logs_out(tmp_path: Path, monkeypatch: Any) -> None:
     assert "auth_time" not in mock_st.session_state
     assert any("Login" in title for title in mock_st.titles)
     assert "Media quotes — operational dashboard" not in mock_st.titles
+
+
+def test_expired_session_reauthenticates_from_remember_cookie(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    password = "supersecretpassword123"  # noqa: S105 - test credential
+    token_secret = "test-token-secret"  # noqa: S105 - test credential
+    settings = Settings(
+        _env_file=None,
+        dashboard_password=SecretStr(password),
+        dashboard_token_secret=SecretStr(token_secret),
+        logs_dir=tmp_path / "logs",
+        audit_dir=tmp_path / "audit",
+    )
+    mock_st = MockSt(authenticated=True)
+    stale_auth_time = time.time() - dashboard.AUTH_TTL_SECONDS - 1
+    mock_st.session_state["auth_time"] = stale_auth_time
+    mock_st.session_state[dashboard.COOKIE_BRIDGE_KEY] = {
+        "token": dashboard._make_auth_token(password, token_secret)
+    }
+    monkeypatch.setattr(dashboard, "st", mock_st)
+
+    dashboard.main(settings=settings)
+
+    assert mock_st.session_state["authenticated"] is True
+    assert mock_st.session_state["auth_time"] > stale_auth_time
+    assert "Media quotes — operational dashboard" in mock_st.titles
+    assert "Media quotes — Login" not in mock_st.titles
 
 
 def test_two_sessions_do_not_share_lockout(tmp_path: Path, monkeypatch: Any) -> None:

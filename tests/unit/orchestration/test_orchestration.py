@@ -33,7 +33,7 @@ from media_quotes.orchestration import (
 def test_sensor_uses_captured_runtime_settings() -> None:
     import inspect
 
-    source = inspect.getsource(orchestration.build_definitions)
+    source = inspect.getsource(orchestration._build_sensor)
     assert "app_settings = runtime_settings" in source
     assert "app_settings = get_settings()" not in source
 
@@ -305,6 +305,16 @@ def test_daily_pipeline_config_rejects_unknown_source_mode() -> None:
     assert DailyPipelineConfig(source_mode="live").source_mode == "live"
     with pytest.raises(ValidationError, match="unsupported source_mode"):
         DailyPipelineConfig(source_mode="direct-network")
+
+
+def test_daily_pipeline_config_rejects_invalid_tier() -> None:
+    from pydantic import ValidationError
+
+    from media_quotes.orchestration import DailyPipelineConfig
+
+    assert DailyPipelineConfig(tier=1).tier == 1
+    with pytest.raises(ValidationError, match="tier must be one of"):
+        DailyPipelineConfig(tier=99)
 
 
 def test_gold_set_eval_defaults_to_live_candidate_in_full_mode() -> None:
@@ -776,7 +786,7 @@ def _check_result(defs: Any, name: str, settings: Settings) -> Any:
 def test_provenance_helpers_prefer_live_audit(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     day = date(2026, 11, 19)
-    _write_audit(tmp_path, "2026-11-19", _audit_payload("2026-11-19"), fixture=True)
+    fixture_path = _write_audit(tmp_path, "2026-11-19", _audit_payload("2026-11-19"), fixture=True)
 
     report, provenance = orchestration._selected_audit(settings, day, "ukraine-war")
     assert provenance == "fixture"
@@ -787,8 +797,10 @@ def test_provenance_helpers_prefer_live_audit(tmp_path: Path) -> None:
         "2026-11-19",
         _audit_payload("2026-11-19", provenance="live_feed", source_mode="live"),
     )
+    # Make the fixture audit newer; provenance priority must still win.
     future = time.time() + 10
-    os.utime(live_path, (future, future))
+    os.utime(fixture_path, (future, future))
+    os.utime(live_path, (future - 10, future - 10))
     report, provenance = orchestration._selected_audit(settings, day, "ukraine-war")
     assert provenance == "live_feed"
     assert report["source_mode"] == "live"
@@ -999,12 +1011,14 @@ def test_empty_export_checks_require_disclosed_degraded_live_run(
     }
 
 
-def test_newest_scoped_audit_beats_stale_canonical_audit(tmp_path: Path) -> None:
+def test_canonical_live_audit_beats_newer_scoped_audit(tmp_path: Path) -> None:
     settings = _make_settings(tmp_path)
     day = date(2026, 11, 19)
-    stale_payload = _audit_payload(day.isoformat(), provenance="live_feed", source_mode="live")
-    stale_payload["checks"]["gates_pass"] = False
-    canonical = _write_audit(tmp_path, day.isoformat(), stale_payload)
+    canonical = _write_audit(
+        tmp_path,
+        day.isoformat(),
+        _audit_payload(day.isoformat(), provenance="live_feed", source_mode="live"),
+    )
 
     scope = "live-t1-r-newest"
     scoped = tmp_path / "audit" / "runs" / scope / f"audit-{day}.json"
@@ -1024,10 +1038,72 @@ def test_newest_scoped_audit_beats_stale_canonical_audit(tmp_path: Path) -> None
     os.utime(scoped, (future, future))
 
     report, provenance = orchestration._selected_audit(settings, day, "ukraine-war")
-    assert report["artifact_scope"] == scope
+    assert report.get("artifact_scope") is None
     assert provenance == "live_feed"
     defs = build_definitions()
     assert _check_result(defs, "audit_gates_pass", settings).passed is True
+
+
+def test_tier_scoped_checks_read_their_own_scope_not_canonical(
+    tmp_path: Path,
+) -> None:
+    from media_quotes.orchestration import CheckConfig
+
+    settings = _make_settings(tmp_path)
+    day = date(2026, 11, 19)
+    settings.report_date = day
+
+    canonical_payload = _audit_payload(day.isoformat(), provenance="live_feed", source_mode="live")
+    canonical_payload["checks"]["gates_pass"] = False
+    canonical = _write_audit(tmp_path, day.isoformat(), canonical_payload)
+
+    scope = "live-t1"
+    scoped_path = tmp_path / "audit" / "runs" / scope / f"audit-{day.isoformat()}.json"
+    scoped_path.parent.mkdir(parents=True)
+    scoped_payload = _audit_payload(day.isoformat(), provenance="live_feed", source_mode="live")
+    scoped_payload["checks"]["gates_pass"] = True
+    scoped_payload["artifact_scope"] = scope
+    scoped_path.write_text(json.dumps(scoped_payload), encoding="utf-8")
+    future = time.time() + 10
+    os.utime(canonical, (future, future))
+    os.utime(scoped_path, (future - 10, future - 10))
+
+    materialization = SimpleNamespace(
+        run_id="run-1",
+        partition_key=day.isoformat(),
+        metadata={"topic_id": DEFAULT_TOPIC_ID, "artifact_scope": scope},
+    )
+    record = SimpleNamespace(
+        asset_entry=SimpleNamespace(last_materialization_record=materialization)
+    )
+    scoped_context = SimpleNamespace(
+        asset_partition_key=day.isoformat(),
+        check_specs=[SimpleNamespace(asset_key="daily_quotes_digest")],
+        instance=SimpleNamespace(get_asset_records=lambda _keys: [record]),
+        run=SimpleNamespace(run_id="run-1"),
+    )
+
+    def gates_pass(context: Any) -> bool:
+        defs = build_definitions()
+        group = next(
+            group
+            for group in cast(Any, defs).asset_checks
+            if any(key.name == "audit_gates_pass" for key in group.check_keys)
+        )
+        check_fn = cast(Any, group).computation.node_def.compute_fn.decorated_fn
+        return bool(check_fn(context, CheckConfig(), settings).passed)
+
+    # Without the recorded scope, canonical (higher priority) wins and the check fails.
+    assert gates_pass(_PartitionedCheckContext()) is False
+    # With the scope, the tiered run's own audit is selected and its gates pass.
+    assert gates_pass(scoped_context) is True
+
+
+def test_archive_backfill_has_no_retry_policy() -> None:
+    defs = build_definitions()
+    assets = {asset.key.to_user_string(): asset for asset in cast(Any, defs).assets}
+    assert cast(Any, assets["archive_backfill"]).op.retry_policy is None
+    assert cast(Any, assets["daily_quotes_digest"]).op.retry_policy is not None
 
 
 def test_tier_scoped_run_excludes_out_of_tier_gaps(tmp_path: Path) -> None:
@@ -1083,7 +1159,7 @@ def test_materialize_closes_neo4j_driver_on_success_and_failure(
         graph_module,
         "project_records_to_graph",
         lambda records, session, **_kwargs: SimpleNamespace(
-            quotes_projected=len(records), fixture_records_skipped=0
+            quotes_projected=len(records), fixture_records_skipped=0, errors=[]
         ),
     )
 
@@ -1105,6 +1181,48 @@ def test_materialize_closes_neo4j_driver_on_success_and_failure(
     # The contract is that every driver opened for the failed step is closed.
     assert len(drivers) >= 1
     assert all(driver.closed == 1 for driver in drivers)
+
+
+def test_materialize_fails_when_neo4j_reports_projection_errors(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from media_quotes import graph as graph_module
+
+    class FakeSession:
+        def __enter__(self) -> FakeSession:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+    class FakeDriver:
+        def session(self, database: str | None = None) -> FakeSession:
+            return FakeSession()
+
+        def close(self) -> None:
+            return None
+
+    settings = _make_settings(tmp_path).model_copy(
+        update={"sync_to_neo4j": True, "neo4j_password": SecretStr("secret")}
+    )
+    monkeypatch.setattr(orchestration, "get_settings", lambda: settings)
+    monkeypatch.setattr(graph_module, "get_driver", lambda _s: FakeDriver())
+    monkeypatch.setattr(
+        graph_module, "graph_session", lambda driver, database: driver.session(database)
+    )
+    monkeypatch.setattr(graph_module, "init_schema", lambda session: [])
+    monkeypatch.setattr(
+        graph_module,
+        "project_records_to_graph",
+        lambda records, session, **_kwargs: SimpleNamespace(
+            quotes_projected=0, fixture_records_skipped=0, errors=["batch failed"]
+        ),
+    )
+
+    defs = build_definitions()
+    job = defs.resolve_job_def("daily_quotes_digest_job")
+    with pytest.raises(DagsterMaxRetriesExceededError, match="batch failed"):
+        job.execute_in_process(partition_key="2026-11-19")
 
 
 @pytest.mark.parametrize("topic", [DEFAULT_TOPIC_ID, "ai-policy"])
@@ -1515,11 +1633,11 @@ def test_archive_backfill_fails_closed_on_skipped_batch(
 
     defs = build_definitions()
     job = defs.resolve_job_def("archive_backfill_job")
-    with pytest.raises(DagsterMaxRetriesExceededError):
+    with pytest.raises(RuntimeError):
         job.execute_in_process(
             run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
         )
-    assert calls and all(start == date(2026, 10, 1) for start in calls)
+    assert calls == [date(2026, 10, 1)]  # no paid retry: the first batch runs once
 
 
 def test_archive_backfill_fails_on_fatal_discovery_issue(
@@ -1545,11 +1663,11 @@ def test_archive_backfill_fails_on_fatal_discovery_issue(
 
     defs = build_definitions()
     job = defs.resolve_job_def("archive_backfill_job")
-    with pytest.raises(DagsterMaxRetriesExceededError):
+    with pytest.raises(RuntimeError):
         job.execute_in_process(
             run_config=_backfill_run_config(_backfill_config(execute=True, max_cost=50))
         )
-    assert calls and all(start == date(2026, 10, 1) for start in calls)
+    assert calls == [date(2026, 10, 1)]  # no paid retry: the first batch runs once
 
     # Opt-in: accept the blocked day, keep it in the manifest and let retry_empty re-enter it.
     calls.clear()
@@ -1605,5 +1723,5 @@ def test_archive_backfill_requires_cost_ceiling_when_executing(
     monkeypatch.setattr(orchestration, "get_settings", lambda: _make_settings(tmp_path))
     defs = build_definitions()
     job = defs.resolve_job_def("archive_backfill_job")
-    with pytest.raises(DagsterMaxRetriesExceededError):
+    with pytest.raises(ValueError, match="max_cost"):
         job.execute_in_process(run_config=_backfill_run_config(_backfill_config(execute=True)))

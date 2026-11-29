@@ -121,6 +121,13 @@ def _install_pg_evidence(
         "_postgres_evidence",
         lambda _settings, quote_id, *_args, **_kwargs: mapping.get(quote_id),
     )
+    monkeypatch.setattr(
+        rv,
+        "_postgres_evidence_batch",
+        lambda _settings, quote_ids, _session: {
+            quote_id: mapping.get(quote_id) for quote_id in quote_ids
+        },
+    )
 
 
 def _snapshot(root: Path) -> dict[str, bytes]:
@@ -224,12 +231,12 @@ def test_postgres_evidence_uses_query_and_recovers_stale_offsets(
     _write(settings.export_dir / "quotes-2026-11-23.jsonl", [record])
     _install_registry(monkeypatch)
     text, _start, end = _article(QUOTE_A)
-    statements: list[tuple[str, dict[str, Any]]] = []
+    statements: list[str] = []
 
     class _Session:
-        def execute(self, statement: Any, params: dict[str, Any]) -> Any:
-            statements.append((str(statement), params))
-            return SimpleNamespace(first=lambda: (text, 0, end - 1))
+        def execute(self, statement: Any, params: dict[str, Any] | None = None) -> Any:
+            statements.append(str(statement))
+            return SimpleNamespace(all=lambda: [(record.quote_id, text, 0, end - 1)])
 
     @contextmanager
     def _context(_settings: Any) -> Any:
@@ -242,8 +249,8 @@ def test_postgres_evidence_uses_query_and_recovers_stale_offsets(
 
     assert result.kept == 1 and result.quarantined == 0
     assert len(statements) == 1
-    assert "JOIN articles" in statements[0][0]
-    assert statements[0][1] == {"quote_id": record.quote_id}
+    assert "JOIN articles" in statements[0]
+    assert "canonical_quote_id" in statements[0]
 
 
 def test_postgres_evidence_reuses_one_session_across_files(
@@ -256,13 +263,18 @@ def test_postgres_evidence_reuses_one_session_across_files(
     _write(settings.export_dir / "quotes-2026-11-22.jsonl", [second])
     _install_registry(monkeypatch)
     text, start, end = _article(QUOTE_A)
-    statements: list[dict[str, Any]] = []
+    statements: list[str] = []
     opened = 0
 
     class _Session:
-        def execute(self, _statement: Any, params: dict[str, Any]) -> Any:
-            statements.append(params)
-            return SimpleNamespace(first=lambda: (text, start, end))
+        def execute(self, statement: Any, params: dict[str, Any] | None = None) -> Any:
+            statements.append(str(statement))
+            return SimpleNamespace(
+                all=lambda: [
+                    (first.quote_id, text, start, end),
+                    (second.quote_id, text, start, end),
+                ]
+            )
 
     @contextmanager
     def _context(_settings: Any) -> Any:
@@ -276,7 +288,7 @@ def test_postgres_evidence_reuses_one_session_across_files(
 
     assert result.kept == 2 and result.quarantined == 0
     assert opened == 1
-    assert len(statements) == 2
+    assert len(statements) == 1
 
 
 def test_blob_fallback_folds_punctuation_and_tries_each_occurrence(
@@ -308,6 +320,14 @@ def test_blob_fallback_folds_punctuation_and_tries_each_occurrence(
     kept = rv._build_plans(settings)[0][0].kept[0]
     assert kept.speaker == "" and kept.speaker_resolved is False
     assert kept.verification.method == "reverify_v1"
+
+
+def test_blob_fallback_composes_decomposed_unicode_and_keeps_raw_span() -> None:
+    quote = "The café reopened."
+    text = f"Prefix {quote} suffix"
+    decomposed = text.replace("é", "e\u0301")
+
+    assert rv._occurrences(decomposed, quote) == [(len("Prefix "), len("Prefix ") + len(quote) + 1)]
 
 
 # --- conservation / dry-run / execute -------------------------------------------------
@@ -389,7 +409,6 @@ def test_execute_writes_backups_quarantine_and_regenerates_empty_digest(
     record = _record("Q-20261123-0001")
     path = settings.export_dir / "quotes-2026-11-23.jsonl"
     _write(path, [record])
-    original = path.read_bytes()
     _install_registry(monkeypatch)
     _install_pg_evidence(monkeypatch, {})
     monkeypatch.setattr(rv, "_blob_evidence", lambda _s, _r, *_args, **_kwargs: None)
@@ -400,8 +419,8 @@ def test_execute_writes_backups_quarantine_and_regenerates_empty_digest(
 
     assert result.status == "executed" and result.failed_stage is None
     backup = Path(result.backups[0])
-    assert backup.read_bytes() == original
     assert not backup.name.endswith(".jsonl")
+    assert not backup.exists()  # successful execute cleans up its backups
     assert list(settings.export_dir.rglob("quotes-*.jsonl")) == [path]
     assert path.read_text(encoding="utf-8") == ""
     quarantine = Path(result.quarantine_files[0])
@@ -511,14 +530,14 @@ def test_storage_and_graph_calls_receive_correct_ids_in_order(
     assert [r.quote_id for r in kwargs["repaired"]] == [kept_a.quote_id]
     assert kwargs["quarantined"] == {lost_b.quote_id: "evidence_missing"}
     assert kwargs["run_id"] == result.run_id
-    assert deleted.call_args.args[1] == [kept_a.quote_id, lost_b.quote_id]
+    assert deleted.call_args.args[1] == [lost_b.quote_id]
     assert projected.call_count == 2
     kept_call = next(call for call in projected.call_args_list if call.args[0])
     assert [r.quote_id for r in kept_call.args[0]] == [kept_a.quote_id]
     assert kept_call.kwargs["allow_fixtures"] is False
     assert kept_call.kwargs["report_date"] == REPORT_DATE
     assert kept_call.kwargs["run_id"] == result.run_id
-    assert order == ["delete", "postgres", "project", "project"]
+    assert order == ["postgres", "delete", "project", "project"]
     assert driver.close.call_count == 2
 
 
@@ -566,11 +585,55 @@ def test_graph_failure_reports_last_successful_stage(
     result = rv.reverify(settings, execute=True)
 
     assert result.status == "failed" and result.failed_stage == "graph_delete"
-    assert result.last_successful_stage == "backup"
+    assert result.last_successful_stage == "postgres"
     assert "graph down" in (result.error or "")
     assert result.ok is False
     assert result.backups and not result.digests
     assert (settings.export_dir / "quotes-2026-11-23.jsonl").is_file()
+
+
+def test_postgres_failure_leaves_graph_untouched_and_converges_on_rerun(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(
+        tmp_path,
+        persist_to_postgres=True,
+        sync_to_neo4j=True,
+        neo4j_password=SecretStr("pw"),
+    )
+    record = _record("Q-20261123-0001")
+    path = settings.export_dir / "quotes-2026-11-23.jsonl"
+    _write(path, [record])
+    _install_registry(monkeypatch)
+    text, start, end = _article(QUOTE_A)
+    _install_pg_evidence(monkeypatch, {record.quote_id: (text, start, end)})
+    apply = MagicMock(side_effect=RuntimeError("postgres down"))
+    deleted = MagicMock(return_value=1)
+    projected = MagicMock(return_value=SimpleNamespace(errors=[]))
+    monkeypatch.setattr(rv, "apply_reverification_to_postgres", apply)
+    monkeypatch.setattr(rv, "delete_quote_ids_from_graph", deleted)
+    monkeypatch.setattr(rv, "project_records_to_graph", projected)
+    monkeypatch.setattr(rv, "get_driver", MagicMock(return_value=MagicMock()))
+
+    @contextmanager
+    def _session(_driver: Any, _database: str) -> Any:
+        yield object()
+
+    monkeypatch.setattr(rv, "graph_session", _session)
+
+    first = rv.reverify(settings, execute=True)
+    assert first.status == "failed" and first.failed_stage == "postgres"
+    assert first.last_successful_stage == "backup" and first.graph == "skipped"
+    assert first.postgres == "skipped" and not first.digests
+    assert deleted.call_count == 0 and projected.call_count == 0
+    assert read_jsonl(path)[0].verification.method != "reverify_v1"
+
+    apply.side_effect = None
+    second = rv.reverify(settings, execute=True)
+    assert second.status == "executed" and second.graph == "ok" and second.postgres == "ok"
+    assert apply.call_count == 2 and deleted.call_count == 1
+    assert projected.call_count == 1
+    assert read_jsonl(path)[0].verification.method == "reverify_v1"
 
 
 def test_graph_project_failure_happens_after_exports_and_derived_artifacts(
@@ -607,7 +670,8 @@ def test_graph_project_failure_happens_after_exports_and_derived_artifacts(
     assert result.status == "failed" and result.failed_stage == "graph_project"
     assert result.last_successful_stage == "derived"
     assert result.digests and result.context_packs
-    assert read_jsonl(path)[0].verification.method == "reverify_v1"
+    assert all(Path(backup).is_file() for backup in result.backups)
+    assert read_jsonl(path)[0].verification.method != "reverify_v1"  # restored from backup
 
 
 def test_kept_quote_is_not_quarantined_by_another_cumulative_export(
@@ -678,3 +742,96 @@ def test_duplicate_records_are_quarantined(tmp_path: Path, monkeypatch: pytest.M
 
     assert result.kept == 1 and result.quarantined == 1
     assert rv._build_plans(settings)[0][0].quarantined[0].reason == "duplicate"
+
+
+# --- review fixes: one blob index, restore on any failure, backup cleanup -------------
+
+
+def test_blob_evidence_uses_index_without_reparsing_meta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path)
+    record = _record("Q-20261123-0001")
+    folder = settings.blob_dir / record.source_id
+    folder.mkdir(parents=True)
+    stem = "b" * 64
+    meta = folder / f"{stem}.meta"
+    meta.write_text(json.dumps({"article_url": record.article_url}), encoding="utf-8")
+    blob = folder / f"{stem}.txt"
+    blob.write_text(f"Jane Doe said: {record.quote_text_original} yesterday.", encoding="utf-8")
+
+    index = rv._build_blob_index(settings)
+    assert index == {record.source_id: {record.article_url: blob}}
+    meta.unlink()  # lookup must not consult meta files again
+    assert rv._blob_evidence(settings, record, index) == blob.read_text(encoding="utf-8")
+
+
+def test_meta_is_globbed_once_for_multiple_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path)
+    records = [_record("Q-20261123-0001", QUOTE_A), _record("Q-20261123-0002", QUOTE_B)]
+    _write(settings.export_dir / "quotes-2026-11-23.jsonl", records)
+    _install_registry(monkeypatch)
+    _install_pg_evidence(monkeypatch, {})
+    folder = settings.blob_dir / records[0].source_id
+    folder.mkdir(parents=True)
+    for stem, record in zip(("a" * 64, "b" * 64), records, strict=True):
+        (folder / f"{stem}.meta").write_text(
+            json.dumps({"article_url": record.article_url}), encoding="utf-8"
+        )
+        (folder / f"{stem}.txt").write_text(
+            f"Jane Doe said: {record.quote_text_original} yesterday.", encoding="utf-8"
+        )
+    globs: list[Path] = []
+    real_glob = Path.glob
+
+    def counting_glob(self: Path, pattern: str) -> Any:
+        if pattern == "*.meta":
+            globs.append(self)
+        return real_glob(self, pattern)
+
+    monkeypatch.setattr(Path, "glob", counting_glob)
+
+    result = rv.reverify(settings)
+
+    assert result.kept == 2 and result.quarantined == 0
+    assert globs == [folder]
+
+
+def test_failure_during_jsonl_write_restores_backup_and_keeps_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path)
+    record = _record("Q-20261123-0001")
+    path = settings.export_dir / "quotes-2026-11-23.jsonl"
+    _write(path, [record])
+    original = path.read_bytes()
+    _install_registry(monkeypatch)
+    text, start, end = _article(QUOTE_A)
+    _install_pg_evidence(monkeypatch, {record.quote_id: (text, start, end)})
+    monkeypatch.setattr(rv, "_write_exports", MagicMock(side_effect=RuntimeError("disk full")))
+
+    result = rv.reverify(settings, execute=True)
+
+    assert result.status == "failed" and result.failed_stage == "jsonl"
+    assert path.read_bytes() == original
+    assert result.backups and all(Path(backup).is_file() for backup in result.backups)
+
+
+def test_successful_execute_deletes_backups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = settings_for(tmp_path)
+    record = _record("Q-20261123-0001")
+    path = settings.export_dir / "quotes-2026-11-23.jsonl"
+    _write(path, [record])
+    _install_registry(monkeypatch)
+    _install_pg_evidence(monkeypatch, {})
+    monkeypatch.setattr(rv, "_blob_evidence", lambda *_a, **_k: None)
+
+    result = rv.reverify(settings, execute=True)
+
+    assert result.status == "executed"
+    assert result.backups
+    assert all(not Path(backup).exists() for backup in result.backups)

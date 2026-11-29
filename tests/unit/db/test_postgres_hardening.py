@@ -31,6 +31,26 @@ def test_record_eval_run_updates_existing_date_instead_of_ignoring_it() -> None:
     assert "created_at" in compiled
 
 
+def test_partition_calls_use_the_active_schema() -> None:
+    session = MagicMock()
+    session.bind.dialect.name = "postgresql"
+
+    repo.provision_audit_partitions(session, months_ahead=2)
+    statement = session.execute.call_args.args[0]
+    assert str(statement) == "SELECT provision_audit_partitions(:months_ahead)"
+
+    session.reset_mock()
+    repo.append_audit_events(
+        session,
+        [{"trace_id": "active-schema", "step": "test", "status": "ok"}],
+        commit=False,
+    )
+    # Bootstrap provisions partitions; an append must not re-run DDL under the write lock.
+    statements = [str(call.args[0]) for call in session.execute.call_args_list]
+    assert not any("provision_audit_partitions" in sql for sql in statements)
+    assert any(sql.startswith("INSERT INTO audit_events") for sql in statements)
+
+
 def test_audit_partition_months_reads_only_physical_monthly_partitions() -> None:
     session = MagicMock()
     session.execute.return_value.scalars.return_value = [
@@ -98,3 +118,14 @@ def test_measure_index_bloat_ratio_fails_closed_without_extension() -> None:
     session.begin_nested.return_value = nullcontext()
     session.execute.side_effect = ProgrammingError("SELECT", {}, Exception("undefined_function"))
     assert repo.measure_index_bloat_ratio(session) is None
+
+
+def test_measure_index_bloat_prefilters_before_pgstatindex() -> None:
+    session = MagicMock()
+    session.begin_nested.return_value = nullcontext()
+    session.execute.return_value.one.return_value = (None, 0)
+    repo.measure_index_bloat_ratio(session)
+    sql = session.execute.call_args.args[0].text
+    assert sql.index("relpages >= 10") < sql.index("pgstatindex(")
+    assert "CROSS JOIN LATERAL" in sql
+    assert "s.leaf_pages >= 10" in sql

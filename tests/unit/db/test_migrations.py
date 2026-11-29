@@ -64,12 +64,16 @@ def test_schema_converts_audit_events_partitioning_idempotently() -> None:
 
 def test_schema_provisions_future_partitions_without_losing_default_rows() -> None:
     sql = _sql()
-    assert "CREATE OR REPLACE FUNCTION public.provision_audit_partitions" in sql
+    assert "CREATE OR REPLACE FUNCTION provision_audit_partitions" in sql
     assert "pg_advisory_xact_lock" in sql
-    assert "FROM public.audit_events_default" in sql
-    assert "ATTACH PARTITION public.%I" in sql
+    assert "FROM audit_events_default" in sql
+    assert "ATTACH PARTITION %I" in sql
     assert "generate_series" in sql
-    assert "SELECT public.provision_audit_partitions(1)" in sql
+    assert "SELECT provision_audit_partitions(1)" in sql
+    start = sql.index("CREATE OR REPLACE FUNCTION provision_audit_partitions")
+    insert = sql.index("INSERT INTO %I", start)
+    attach = sql.index("ATTACH PARTITION %I", start)
+    assert insert < attach
 
 
 def test_speaker_backfill_only_runs_when_column_is_first_added() -> None:

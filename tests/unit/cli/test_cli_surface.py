@@ -77,6 +77,7 @@ EXPECTED_FLAGS: dict[str, set[str]] = {
         "--from-blobs",
         "--live",
         "--retry-empty",
+        "--retry-partial",
         "--browser",
         "--inference",
         "--allow-paid",
@@ -266,7 +267,7 @@ def test_argv_none_normalizes_sys_argv_on_production_path(
 def _install_handler(
     monkeypatch: pytest.MonkeyPatch, target: str, calls: list[dict[str, Any]], name: str
 ) -> None:
-    def handler(_settings: Settings, **kwargs: Any) -> int:
+    def handler(_settings: Settings, _request: Any = None, **kwargs: Any) -> int:
         calls.append({"handler": name, **kwargs})
         return EXIT_OK
 

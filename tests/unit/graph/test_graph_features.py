@@ -276,9 +276,29 @@ def test_failed_quote_batch_is_not_counted_as_projected() -> None:
             return super().run(query, parameters, **kwargs)
 
     record = _make_sample_record("Q-20261123-0001", speaker="Andrii Kovalenko")
-    stats = project_records_to_graph([record], FailingQuotesSession())
+    session = FailingQuotesSession()
+    stats = project_records_to_graph([record], session)
     assert stats.quotes_projected == 0
+    assert stats.sources_projected == 0
+    assert stats.articles_projected == 0
     assert stats.errors
+    assert not any("MERGE (m:ProjectionMetadata" in query for query, _ in session.queries)
+
+
+def test_wholly_failed_projection_skips_metadata_merge() -> None:
+    class FailingAllSession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            raise ConnectionError("Neo4j unavailable")
+
+    record = _make_sample_record("Q-20261123-0001", speaker="Andrii Kovalenko")
+    session = FailingAllSession()
+    stats = project_records_to_graph([record], session)
+    assert stats.quotes_projected == 0
+    assert stats.sources_projected == 0
+    assert stats.articles_projected == 0
+    assert stats.speakers_projected == 0
+    assert stats.errors
+    assert not any("MERGE (m:ProjectionMetadata" in query for query, _ in session.queries)
 
 
 def test_init_schema_consumes_every_write_result() -> None:
@@ -322,6 +342,24 @@ def test_schema_uses_gql_status_objects_when_available() -> None:
         init_schema(BadSummarySession())
 
 
+def test_notifications_are_checked_when_gql_status_objects_is_empty() -> None:
+    class Notification:
+        severity = "ERROR"
+
+    class Summary:
+        gql_status_objects = ()
+        notifications = (Notification(),)
+
+    class BadSummarySession(MockSession):
+        def run(self, query, parameters=None, **kwargs):  # type: ignore[no-untyped-def]
+            result = super().run(query, parameters, **kwargs)
+            result._summary = Summary()
+            return result
+
+    with pytest.raises(RuntimeError, match="Neo4j write failed"):
+        init_schema(BadSummarySession())
+
+
 def test_gql_status_enum_severity_is_detected() -> None:
     class Severity:
         value = "ERROR"
@@ -353,7 +391,8 @@ def test_projection_consumes_writes_and_reports_failing_result() -> None:
     stats = project_records_to_graph([_make_sample_record()], session)
     assert stats.quotes_projected == 0
     assert any("Error projecting batch" in error for error in stats.errors)
-    assert any("Error writing sync metadata" in error for error in stats.errors)
+    # A wholly failed projection skips the metadata MERGE instead of claiming fresh sync.
+    assert not any("Error writing sync metadata" in error for error in stats.errors)
     assert all(result.consume_calls == 1 for result in session.results)
 
 
@@ -729,6 +768,33 @@ def test_graph_sync_jsonl_forwards_scope_and_reports_fixture_skips(
     assert seen["scope"] == "jsonl"
     assert seen["report_date"] == report_date
     assert seen["run_id"].startswith("graph-cli-")
+
+
+def test_graph_sync_jsonl_requires_explicit_include_fixtures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from media_quotes.cli.graph import _do_graph_sync
+    from media_quotes.processing.export import local_store_path
+
+    report_date = date(2026, 11, 23)
+    export_file = local_store_path(
+        tmp_path / "exports", report_date, topic_id="ukraine-war", provenance="fixture"
+    )
+    export_file.parent.mkdir(parents=True, exist_ok=True)
+    export_file.write_text("", encoding="utf-8")
+
+    seen: dict[str, Any] = {}
+
+    def fake_project(records: object, session: object, **kwargs: Any) -> GraphSyncStats:
+        seen.update(kwargs)
+        return GraphSyncStats()
+
+    monkeypatch.setattr("media_quotes.cli.graph.get_driver", lambda _: MockDriver(MockSession({})))
+    monkeypatch.setattr("media_quotes.cli.graph.project_records_to_graph", fake_project)
+
+    settings = Settings(_env_file=None, export_dir=tmp_path / "exports")
+    assert _do_graph_sync(settings, report_date=report_date, topic_id="ukraine-war") == 0
+    assert seen["allow_fixtures"] is False
 
 
 def test_cli_graph_subcommands(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

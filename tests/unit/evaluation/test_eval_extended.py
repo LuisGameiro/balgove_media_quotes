@@ -131,6 +131,54 @@ def test_eval_counts_topic_false_positives(tmp_path: Path, monkeypatch: Any) -> 
     assert all(key in metrics for key in AcceptanceThresholds().as_dict())
 
 
+@pytest.mark.parametrize(
+    ("expected_title", "expected_accuracy"),
+    [("Fixture headline", 1.0), ("Wrong headline", 0.0)],
+)
+def test_eval_measures_exact_human_metadata(
+    tmp_path: Path, monkeypatch: Any, expected_title: str, expected_accuracy: float
+) -> None:
+    settings = _settings(tmp_path)
+    row = next(
+        item for item in load_sources_csv(ROOT / "data/sources.csv") if item.source_id == "reuters"
+    )
+    gold = GoldSet(
+        version="synthetic-metadata",
+        articles=[
+            GoldArticle(
+                article_ref="fixture://metadata",
+                source_id="reuters",
+                publication_date="2026-11-20",
+                relevant=False,
+                expected_title=expected_title,
+            )
+        ],
+    )
+    monkeypatch.setattr(eval_cli, "load_gold_set", lambda path: gold)
+    monkeypatch.setattr(eval_cli, "build_adapter", lambda *a, **k: FakeAdapter(row))
+    monkeypatch.setattr(eval_cli, "_topic_gate", lambda settings: object())
+    monkeypatch.setattr(eval_cli, "_select_topic_route", lambda gate, source_id: FakeRoute())
+    monkeypatch.setattr(
+        eval_cli,
+        "_gate_article",
+        lambda *a, **k: SimpleNamespace(
+            assessment=TopicAssessment(
+                status="rejected",
+                score=0.1,
+                matched_terms=(),
+                rule_id="rule-v1",
+                rule_version="v1",
+                reasons=(),
+            )
+        ),
+    )
+
+    metrics = eval_cli.evaluate_gold_set_report(settings, gold_set="synthetic-v1")
+
+    assert metrics["metadata_exact_checked"] == 1
+    assert metrics["metadata_accuracy"] == expected_accuracy
+
+
 def test_eval_direct_rule_decisions_are_not_duplicated(tmp_path: Path, monkeypatch: Any) -> None:
     settings = _settings(tmp_path)
     row = next(
@@ -555,6 +603,33 @@ def test_live_full_eval_fails_closed_without_reviewed_labels(tmp_path: Path) -> 
     assert "full_requires_human_quote_labels" in metrics["failed_checks"]
     assert "full_requires_obsolete_labels" in metrics["failed_checks"]
     assert "full_requires_live_provenance" not in metrics["failed_checks"]
+    assert metrics["pass"] is False
+
+
+def test_false_quote_rate_uses_only_evaluated_negatives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings, quote = _write_live_blob_gold_set(tmp_path, human_label=True)
+    gold_path = settings.gold_set_dir / "live-blob-v1.json"
+    gold = json.loads(gold_path.read_text(encoding="utf-8"))
+    gold["negative_candidates"] = [
+        {"quote_text": quote},
+        {"quote_text": "ad"},
+        {"quote_text": "click"},
+    ]
+    gold_path.write_text(json.dumps(gold), encoding="utf-8")
+    real_verify = eval_cli.verify_quote
+
+    def verify(candidate: Any, *args: Any, **kwargs: Any) -> Any:
+        if candidate.article_id == eval_cli.uuid5(eval_cli.NAMESPACE_URL, quote):
+            return SimpleNamespace(status="verified")
+        return real_verify(candidate, *args, **kwargs)
+
+    monkeypatch.setattr(eval_cli, "verify_quote", verify)
+
+    metrics = eval_cli.evaluate_gold_set_report(settings, gold_set="live-blob-v1")
+
+    assert metrics["false_quote_rate"] == 1.0
     assert metrics["pass"] is False
 
 

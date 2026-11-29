@@ -21,6 +21,7 @@ APPROVED = ROW.model_copy(
     update={
         "enabled": True,
         "rights_status": "api_permitted",
+        "access_mode": "official_api",
         "license_reference": "TRACK-A-TEST",
     }
 )

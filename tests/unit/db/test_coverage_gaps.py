@@ -422,6 +422,33 @@ def test_finish_pipeline_run_rejects_non_terminal_status(status: str) -> None:
         repo.finish_pipeline_run(_Session(), run_id="r", status=status, stats={})
 
 
+def test_finish_pipeline_run_upserts_failed_row_when_start_rolled_back() -> None:
+    from sqlalchemy import create_engine, select
+
+    from media_quotes.db.tables import pipeline_runs_table
+
+    engine = create_engine("sqlite://")
+    pipeline_runs_table.create(engine)
+    with Session(engine) as session:
+        repo.finish_pipeline_run(
+            session,
+            run_id="first-run",
+            status="failed",
+            stats={"persistence_error": True},
+            commit=True,
+            pipeline="daily",
+        )
+        row = session.execute(
+            select(pipeline_runs_table).where(
+                pipeline_runs_table.c.run_id == repo._run_uuid("first-run")
+            )
+        ).one()
+        assert row.pipeline == "daily"
+        assert row.status == "failed"
+        assert row.stats == {"persistence_error": True}
+        assert row.finished_at is not None
+
+
 def test_audit_event_delete_and_event_details() -> None:
     result = MagicMock(rowcount=3)
     session = _Session(result=result)

@@ -113,13 +113,57 @@ def test_propose_obsolescence_builds_evidence_and_holds_for_review() -> None:
         actor = "bi"
         escalation_reason = "unclear"
 
-    assert propose_obsolescence([older, newer], now=now, judge=NoJudge()).flags == []
+    escalated = propose_obsolescence([older, newer], now=now, judge=NoJudge()).flags
+    assert len(escalated) == 1  # an explicit escalate verdict is no longer dropped
+    assert escalated[0].state == "escalated"
+    assert escalated[0].evidence.decision_id == f"supersession:{older.quote_id}:{newer.quote_id}"
     flags = propose_obsolescence([older, newer], now=now, judge=Judge()).flags
     assert len(flags) == 1
     assert flags[0].evidence.old_quote_id == older.quote_id
     assert flags[0].evidence.is_primary_evidence
     assert flags[0].state in {"pending", "needs_evidence"}
     assert not flags[0].may_hide_quote(now=now)
+
+
+def test_assess_obsolescence_escalate_verdict_yields_escalated_flag() -> None:
+    from media_quotes.risk_controls.obsolescence import assess_obsolescence
+
+    def record(quote_id: str, text: str, day: date) -> ExportQuoteRecord:
+        return ExportQuoteRecord.model_construct(
+            quote_id=quote_id,
+            quote_text_original=text,
+            topic_id="ukraine-war",
+            section_id="war_intensity",
+            publication_date=day,
+            original_reporting_flag="first-hand",
+            rights_status="license_held",
+            access_mode="licensed_database",
+            article_url=f"https://example.invalid/{quote_id}",
+            content_hash="a" * 64,
+        )
+
+    older = record("Q-20261101-0001", "Talks continue tomorrow", date(2026, 11, 1))
+    newer = record("Q-20261119-0001", "Talks have been paused", date(2026, 11, 19))
+
+    class EscalatingJudge:
+        verdict = "escalate"
+        confidence = 0.3
+        rationale = "Conflicting first-hand accounts; needs a human."
+        actor = "ai-judge"
+        escalation_reason = "conflicting_sources"
+
+    flag = assess_obsolescence(
+        older,
+        newer,
+        now=datetime(2026, 11, 19, 12, tzinfo=UTC),
+        judge=EscalatingJudge(),
+    )
+
+    assert flag is not None
+    assert flag.state == "escalated"
+    assert flag.confidence == 0.3
+    assert "Conflicting first-hand accounts" in flag.evidence.rationale
+    assert flag.evidence.decision_id == f"supersession:{older.quote_id}:{newer.quote_id}"
 
 
 def test_propose_obsolescence_calls_provider_for_same_speaker_only() -> None:
@@ -197,6 +241,7 @@ def test_propose_obsolescence_caps_judge_calls_and_reports_counts() -> None:
     class CountingJudge:
         def __init__(self) -> None:
             self.calls = 0
+            self.pairs: list[tuple[str, str]] = []
 
         @property
         def verdict(self) -> str:
@@ -220,6 +265,7 @@ def test_propose_obsolescence_caps_judge_calls_and_reports_counts() -> None:
 
         def decide(self, *, task: str, context: Mapping[str, Any]) -> "CountingJudge":
             self.calls += 1
+            self.pairs.append((str(context["old_quote_id"]), str(context["newer_quote_id"])))
             return self
 
     records = [record(i) for i in range(6)]  # 15 eligible pairs
@@ -239,6 +285,79 @@ def test_propose_obsolescence_caps_judge_calls_and_reports_counts() -> None:
     none = propose_obsolescence(records, now=now, judge=zero, max_pairs=0)
     assert (none.pairs_evaluated, none.pairs_skipped) == (0, 15)
     assert zero.calls == 0
+
+
+def test_propose_obsolescence_cap_is_deterministic_across_speaker_groups() -> None:
+    from media_quotes.risk_controls.obsolescence import propose_obsolescence
+
+    def record(i: int) -> ExportQuoteRecord:
+        return ExportQuoteRecord.model_construct(
+            quote_id=f"Q-{i:04d}",
+            quote_text_original=f"Statement number {i}",
+            topic_id="ukraine-war",
+            section_id="war_intensity",
+            publication_date=date(2026, 11, 1) + timedelta(days=i),
+            original_reporting_flag="first-hand",
+            rights_status="license_held",
+            access_mode="licensed_database",
+            article_url=f"https://example.invalid/{i}",
+            content_hash="a" * 64,
+        )
+
+    class RecordingJudge:
+        def __init__(self) -> None:
+            self.pairs: list[tuple[str, str]] = []
+
+        @property
+        def verdict(self) -> str:
+            return "reject"
+
+        @property
+        def confidence(self) -> float:
+            return 0.0
+
+        @property
+        def rationale(self) -> str:
+            return ""
+
+        @property
+        def actor(self) -> str:
+            return "test"
+
+        @property
+        def escalation_reason(self) -> str:
+            return ""
+
+        def decide(self, *, task: str, context: Mapping[str, Any]) -> "RecordingJudge":
+            self.pairs.append((str(context["old_quote_id"]), str(context["newer_quote_id"])))
+            return self
+
+    records = [record(i) for i in range(6)]
+    speakers = {
+        records[0].quote_id: "Alex Morgan",
+        records[1].quote_id: "Sam Lee",
+        records[2].quote_id: "Sam Lee",
+        records[3].quote_id: "Alex Morgan",
+        records[4].quote_id: "Alex Morgan",
+        records[5].quote_id: "Sam Lee",
+    }
+    judge = RecordingJudge()
+
+    result = propose_obsolescence(
+        records,
+        now=datetime(2026, 11, 19, 12, tzinfo=UTC),
+        judge=judge,
+        speakers=speakers,
+        max_pairs=4,
+    )
+
+    assert judge.pairs == [
+        (records[0].quote_id, records[3].quote_id),
+        (records[0].quote_id, records[4].quote_id),
+        (records[3].quote_id, records[4].quote_id),
+        (records[1].quote_id, records[2].quote_id),
+    ]
+    assert (result.pairs_evaluated, result.pairs_skipped) == (4, 2)
 
 
 def test_evidence_bundle_rejects_empty_span_and_coercion() -> None:

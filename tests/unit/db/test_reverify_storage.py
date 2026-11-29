@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date, datetime
 from types import SimpleNamespace
 from typing import Any
@@ -50,7 +51,17 @@ def env(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     started: list[dict[str, Any]] = []
     audited: list[tuple[list[dict[str, Any]], dict[str, Any]]] = []
     finished: list[dict[str, Any]] = []
-    monkeypatch.setattr(repo, "create_db_engine", create)
+
+    @contextmanager
+    def fake_context(_settings: Any) -> Any:
+        yield session
+
+    @contextmanager
+    def no_lock(*_args: Any, **_kwargs: Any) -> Any:
+        yield
+
+    monkeypatch.setattr("media_quotes.pipeline.default_session_context", fake_context)
+    monkeypatch.setattr("media_quotes.db.locking.advisory_lock", no_lock)
     monkeypatch.setattr(repo, "start_pipeline_run", lambda _s, **kw: started.append(kw))
     monkeypatch.setattr(
         repo, "append_audit_events", lambda _s, events, **kw: audited.append((events, kw))
@@ -196,7 +207,7 @@ def test_audit_events_and_pipeline_run_share_one_commit(env: SimpleNamespace) ->
         {
             "run_id": RUN_ID,
             "pipeline": "reverify",
-            "partition_date": env.settings.report_date,
+            "partition_date": None,
             "commit": False,
         }
     ]
@@ -230,3 +241,23 @@ def test_db_error_rolls_back_and_propagates(env: SimpleNamespace) -> None:
     assert env.session.commits == 0
     assert env.session.closed is True
     assert env.audited == []
+
+
+def test_apply_takes_shared_advisory_lock(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    locked: list[str] = []
+
+    @contextmanager
+    def spy_lock(_settings: Any, namespace: str = "media_quotes:artifact-write", **_kw: Any) -> Any:
+        locked.append(namespace)
+        yield
+
+    monkeypatch.setattr("media_quotes.db.locking.advisory_lock", spy_lock)
+    repo.apply_reverification_to_postgres(
+        env.settings,
+        repaired=[_record("Q-20261123-0001", "New Speaker")],
+        quarantined={},
+        run_id=RUN_ID,
+    )
+    assert locked == ["media_quotes:artifact-write"]

@@ -41,6 +41,10 @@ def test_verify_export_integrity() -> None:
         ("is_obsolete", True),
         ("speaker", "Another speaker"),
         ("source_id", "bbc"),
+        ("topic_id", "other-topic"),
+        ("provenance", "manual_sample"),
+        ("matched_terms", ["tampered"]),
+        ("notes", "tampered"),
     ],
 )
 def test_restore_integrity_detects_metadata_changes(field: str, value: object) -> None:
@@ -51,6 +55,20 @@ def test_restore_integrity_detects_metadata_changes(field: str, value: object) -
     if not records:
         pytest.skip("no fixture records in this environment")
     changed = [item.model_copy(update={field: value}) for item in records]
+    ok, reasons = verify_export_integrity(list(records), changed)
+    assert not ok and any("hash_changed" in reason for reason in reasons)
+
+
+def test_restore_integrity_detects_speaker_resolution_change() -> None:
+    from media_quotes.cli.run import _collect
+
+    settings = Settings(_env_file=None)
+    records, *_rest = _collect(settings, run_id="r", report_date=date(2026, 11, 19))
+    if not records:
+        pytest.skip("no fixture records in this environment")
+    changed = [
+        item.model_copy(update={"speaker_resolved": not item.speaker_resolved}) for item in records
+    ]
     ok, reasons = verify_export_integrity(list(records), changed)
     assert not ok and any("hash_changed" in reason for reason in reasons)
 

@@ -361,6 +361,24 @@ def test_check_quotes_flags_blocked_sources(tmp_path: Path) -> None:
     assert any("blocked source" in message for message in errors)
 
 
+def test_check_quotes_flags_unapproved_rights_and_access(tmp_path: Path) -> None:
+    row = _source_row()
+    row["rights_status"] = "pending_counsel_review"
+    row["access_mode"] = "scraped_prohibited"
+    row["license_reference"] = ""
+    row["enabled"] = "false"
+    errors: list[str] = []
+    check_sources([row], errors)
+    assert errors == []
+
+    store = tmp_path / "quotes.jsonl"
+    store.write_text(json.dumps(_record()) + "\n", encoding="utf-8")
+    errors = []
+    check_quotes(store, {row["source_id"]: row}, _section_ids(), OPEN_SCHEMA, errors)
+    assert any("unapproved source" in message for message in errors)
+    assert any("pending_counsel_review" in message for message in errors)
+
+
 def test_check_quotes_ignores_missing_extraction_date(tmp_path: Path) -> None:
     record = _record()
     del record["extraction_date"]

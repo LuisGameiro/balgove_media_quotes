@@ -149,8 +149,8 @@ def test_collect_builds_one_translator_for_all_sources(tmp_path: Path, monkeypat
     )
     seen: list[Any] = []
 
-    def fake_process(_row: Any, **kwargs: Any) -> tuple[Any, ...]:
-        seen.append(kwargs.get("translator"))
+    def fake_process(_row: Any, ctx: Any, **kwargs: Any) -> tuple[Any, ...]:
+        seen.append(ctx.translator)
         return [], {}, [], [], 0, {}
 
     monkeypatch.setattr("media_quotes.ingestion.collect._process_source", fake_process)
@@ -554,8 +554,8 @@ def test_collect_builds_topic_gate_once_for_multiple_sources(
     monkeypatch.setattr("media_quotes.ingestion.collect._load_registry", lambda _settings: rows)
     passed_kwargs: list[dict[str, Any]] = []
 
-    def spy_process(row: Any, **kwargs: Any) -> tuple[Any, ...]:
-        passed_kwargs.append(kwargs)
+    def spy_process(row: Any, ctx: Any, **kwargs: Any) -> tuple[Any, ...]:
+        passed_kwargs.append({"gate": ctx.gate, "judge": ctx.judge})
         return ([], {}, [], [], 0, {})
 
     monkeypatch.setattr("media_quotes.ingestion.collect._process_source", spy_process)

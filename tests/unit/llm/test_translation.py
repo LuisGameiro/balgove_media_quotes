@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
 from conftest import llm_settings
+from media_quotes.ai.llm_live import escape_quote_delimiter
 from media_quotes.ai.translation import (
     LocalTranslationProvider,
     OpenRouterTranslationProvider,
@@ -204,6 +206,21 @@ def test_openrouter_provider_preserves_native_quote_and_rejects_rewrite() -> Non
     )
     result = good.translate(quote_text=_SOURCE, source_language="uk")
     assert result.text == _TRANSLATION
+    assert result.native_quote_text == _SOURCE
+
+    tagged = "He said <quote>peace</quote>"
+    tagged_result = OpenRouterTranslationProvider(
+        settings,
+        client=client(
+            json.dumps(
+                {
+                    "quote_text": escape_quote_delimiter(tagged),
+                    "quote_text_en": "He said peace",
+                }
+            )
+        ),
+    ).translate(quote_text=tagged, source_language="en")
+    assert tagged_result.native_quote_text == tagged
 
     bad = OpenRouterTranslationProvider(
         settings, client=client('{"quote_text":"rewritten","quote_text_en":"wrong"}')

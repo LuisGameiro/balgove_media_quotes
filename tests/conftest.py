@@ -6,9 +6,11 @@ are declared in pyproject.toml and must be opted into explicitly.
 
 from __future__ import annotations
 
+import importlib
 import os
 import warnings
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +76,29 @@ def isolate_unit_test_env(
     monkeypatch.delenv("NEO4J_PASSWORD", raising=False)
     monkeypatch.delenv("MQ_TEST_DATABASE_URL", raising=False)
     monkeypatch.delenv("RUN_NEO4J_INTEGRATION", raising=False)
+    yield
+
+
+@pytest.fixture(autouse=True)
+def no_shared_lock_in_unit_tests(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> Iterator[None]:
+    """Unit tests must not open a real Postgres lock connection; locking has its own tests."""
+    if "integration" in request.keywords:
+        yield
+        return
+
+    @contextmanager
+    def no_lock(*_args: object, **_kwargs: object) -> Iterator[None]:
+        yield
+
+    for module_name in (
+        "media_quotes.pipeline",
+        "media_quotes.ingestion.backfill",
+        "media_quotes.cli.maintenance",
+    ):
+        module = importlib.import_module(module_name)
+        monkeypatch.setattr(module, "advisory_lock", no_lock, raising=False)
     yield
 
 

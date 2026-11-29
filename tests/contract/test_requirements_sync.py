@@ -35,7 +35,8 @@ def project(tmp_path: Path) -> Path:
 
 def test_export_extras_are_derived_from_pyproject(sync: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "pyproject.toml").write_text(
-        "[project]\n[project.optional-dependencies]\ngraph = []\nrender = []\ndashboard = []\n",
+        "[project]\n[project.optional-dependencies]\ngraph = []\ndashboard = []\n"
+        "[dependency-groups]\nrender = []\n",
         encoding="utf-8",
     )
     assert sync.export_args(tmp_path) == (
@@ -51,13 +52,13 @@ def test_export_extras_are_derived_from_pyproject(sync: ModuleType, tmp_path: Pa
     )
 
 
-def test_real_pyproject_exports_every_optional_group_except_render(sync: ModuleType) -> None:
+def test_real_pyproject_exports_every_optional_group(sync: ModuleType) -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     declared = set(pyproject["project"]["optional-dependencies"])
     args = sync.export_args(ROOT)
     exported = {value for value in args if value not in {"uv", "export", "--extra"}}
     exported -= {"--no-dev", "--no-hashes", "-o"}
-    assert exported == declared - {"render"}
+    assert exported == declared
 
 
 def _fake_export(monkeypatch: pytest.MonkeyPatch, sync: ModuleType, content: bytes) -> None:

@@ -137,6 +137,27 @@ def test_browser_fetcher_returns_html_and_rejects_other_hosts(tmp_path: Path) ->
     assert state["closed"] is True
 
 
+def test_browser_extra_hosts_are_permitted_in_fetch_and_route_guard(tmp_path: Path) -> None:
+    """content/redirect hosts passed by the backfill are allowed like HTTP fetches."""
+    page = _FakePage("<html><body>cdn content</body></html>")
+    state = {"closed": False}
+    url = "https://cdn.example.com/sitemap/2026-10/01/1/"
+    with BrowserPageFetcher(
+        _config().to_registry_row(),
+        profile_dir=tmp_path,
+        extra_hosts=frozenset({"cdn.example.com"}),
+        launch=lambda: _fake_launch(page, state),
+        delay_seconds=0,
+    ) as fetcher:
+        assert fetcher.fetch(url) == b"<html><body>cdn content</body></html>"
+        page._request("https://cdn.example.com/track.js")
+        with pytest.raises(ValueError, match="not registered"):
+            fetcher.fetch("https://evil.example/sitemap")
+
+    assert "https://cdn.example.com/track.js" in page.continued
+    assert state["closed"] is True
+
+
 def test_browser_uses_bundled_chromium_without_a_channel(tmp_path: Path) -> None:
     """Production images ship Playwright's browser, not a system Chrome channel."""
     page = _FakePage("<html>ok</html>")
@@ -219,6 +240,28 @@ def test_browser_fetcher_aborts_cross_host_redirect_in_flight(
     assert "https://www.reuters.com/sitemap/2026-10/01/1/" in page.continued
     assert target in page.aborted
     assert state["closed"] is True
+
+
+def test_browser_fetcher_aborts_same_host_insecure_or_nonstandard_subresources(
+    tmp_path: Path,
+) -> None:
+    page = _FakePage("<html>ok</html>")
+    state = {"closed": False}
+    with BrowserPageFetcher(
+        _config().to_registry_row(),
+        profile_dir=tmp_path,
+        launch=lambda: _fake_launch(page, state),
+        delay_seconds=0,
+    ):
+        page._request("https://www.reuters.com/sitemap/2026-10/01/1/")
+        with pytest.raises(_Aborted):
+            page._request("http://www.reuters.com/track.js")
+        with pytest.raises(_Aborted):
+            page._request("https://www.reuters.com:8443/track.js")
+
+    assert "https://www.reuters.com/sitemap/2026-10/01/1/" in page.continued
+    assert "http://www.reuters.com/track.js" in page.aborted
+    assert "https://www.reuters.com:8443/track.js" in page.aborted
 
 
 @pytest.mark.parametrize(

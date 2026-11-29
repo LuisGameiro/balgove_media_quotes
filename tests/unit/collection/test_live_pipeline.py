@@ -7,6 +7,7 @@ and never read a fixture file.
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import media_quotes.pipeline as pipeline_module
 from conftest import settings_for
 from media_quotes import cli
 from media_quotes.adapters import BlobCache, FixtureSource
@@ -41,6 +43,15 @@ REPORT_DATE = date(2026, 11, 23)
 @pytest.fixture(autouse=True)
 def _enable_legacy_sources(enabled_sources_for_tests: None) -> None:
     return None
+
+
+@pytest.fixture(autouse=True)
+def _offline_advisory_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        pipeline_module,
+        "advisory_lock",
+        lambda *_args, **_kwargs: nullcontext(),
+    )
 
 
 _SOURCES = ("guardian", "bbc", "reuters")
@@ -387,10 +398,14 @@ def test_cli_live_flag_selects_live_mode(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(
         "media_quotes.cli.run._do_run", lambda _settings, **kwargs: run_kwargs.update(kwargs) or 0
     )
-    monkeypatch.setattr(
-        "media_quotes.cli.ops._do_backfill",
-        lambda _settings, **kwargs: backfill_kwargs.update(kwargs) or 0,
-    )
+
+    def fake_backfill(_settings: Any, request: Any, **kwargs: Any) -> int:
+        backfill_kwargs.update(
+            {"source_mode": request.source_mode, "provenance": request.provenance}
+        )
+        return 0
+
+    monkeypatch.setattr("media_quotes.cli.ops._do_backfill", fake_backfill)
 
     assert cli.main(["run", "--live", "--date", REPORT_DATE.isoformat()]) == 0
     assert run_kwargs["source_mode"] == "live"
@@ -493,13 +508,25 @@ def test_archive_run_with_source_ids_covers_only_requested_sources(
     assert {item["source_id"] for item in result.coverage} == selected
     assert {record.source_id for record in result.records} == selected
     assert all(gap["source_id"] in selected for gap in result.gaps)
+    base_run_id = _run_id(
+        REPORT_DATE,
+        settings,
+        topic_id=result.topic_id,
+        provenance="live_feed",
+        source_mode="archive",
+    )
     assert result.run_id == _run_id(
         REPORT_DATE,
         settings,
         topic_id=result.topic_id,
         provenance="live_feed",
         source_mode="archive",
-        scope=run_scope("archive", source_ids=selected, provenance="live_feed"),
+        scope=run_scope(
+            "archive",
+            source_ids=selected,
+            provenance="live_feed",
+            run_id=base_run_id,
+        ),
     )
 
 
@@ -744,6 +771,13 @@ def test_run_scope_is_canonical_for_complete_live_or_archive() -> None:
     assert first != run_scope("archive", provenance="live_feed", source_ids={"guardian"})
 
 
+def test_source_filtered_scope_includes_run_id_hash() -> None:
+    first = run_scope("archive", provenance="live_feed", source_ids={"bbc"}, run_id="run-aaa")
+    second = run_scope("archive", provenance="live_feed", source_ids={"bbc"}, run_id="run-bbb")
+    assert first is not None and first.startswith("archive-s-")
+    assert first != second
+
+
 def test_tiered_run_scope_includes_a_stable_run_id_hash() -> None:
     first = run_scope("live", provenance="live_feed", tier=1, run_id="run-aaa")
     second = run_scope("live", provenance="live_feed", tier=1, run_id="run-bbb")
@@ -837,11 +871,16 @@ def test_scoped_live_runs_never_touch_canonical_artifacts(
         assert (settings.audit_dir / "runs" / expected_scope / f"audit-{day}.json").is_file()
         assert {name: path.read_bytes() for name, path in paths.items()} == baseline
 
-    source_scope = run_scope("live", source_ids={"guardian"})
+    source_scope = run_scope(
+        "live",
+        source_ids={"guardian"},
+        provenance="live_feed",
+        run_id=canonical.run_id,
+    )
     assert source_scope is not None
     cases: list[tuple[dict[str, Any], str]] = [
         ({"tier": 1}, "live-t1"),  # Tier 1 is the mandatory baseline
-        ({"source_ids": {"guardian"}}, "live-s-" + source_scope[-8:]),
+        ({"source_ids": {"guardian"}}, source_scope),
     ]
     for kwargs, expected_scope in cases:
         check_scoped(

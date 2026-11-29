@@ -39,6 +39,7 @@ APPROVED = ROW.model_copy(
     update={
         "enabled": True,
         "rights_status": "api_permitted",
+        "access_mode": "official_api",
         "license_reference": "TRACK-A-TEST",
     }
 )
@@ -279,11 +280,10 @@ def test_redirect_to_configured_host_is_allowed() -> None:
     assert seen[1].startswith("https://redirect.test/")
 
 
-def test_t0_gate_and_track_a_approval_required() -> None:
+def test_t0_gate_is_row_usable_only() -> None:
+    assert_fetch_permitted(APPROVED)  # usable row is the sole approval gate
     with pytest.raises(SourceNotPermitted, match="Track A"):
-        assert_fetch_permitted(APPROVED, track_a_approved=False)
-    with pytest.raises(SourceNotPermitted):
-        assert_fetch_permitted(UNAPPROVED, track_a_approved=True)
+        assert_fetch_permitted(UNAPPROVED)
 
 
 def test_fetch_bytes_uses_mock_transport_and_returns_hash() -> None:

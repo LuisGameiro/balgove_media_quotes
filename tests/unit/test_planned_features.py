@@ -270,8 +270,9 @@ def test_backfill_retry_empty_flag_is_forwarded(tmp_path: Path, monkeypatch: Any
     monkeypatch.setattr(app, "get_settings", lambda: settings)
     captured: dict[str, Any] = {}
 
-    def fake_backfill(settings_arg: Settings, **kwargs: Any) -> int:
-        captured.update(kwargs)
+    def fake_backfill(settings_arg: Settings, request: Any, **kwargs: Any) -> int:
+        if request.retry_empty:
+            captured["retry_empty"] = True
         return 0
 
     monkeypatch.setattr("media_quotes.cli.ops._do_backfill", fake_backfill)

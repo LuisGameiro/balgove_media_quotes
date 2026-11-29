@@ -62,7 +62,14 @@ def test_bootstrap_dedupes_live_digests_before_retagging() -> None:
             rows = conn.execute(
                 text("SELECT md_path, provenance FROM digests ORDER BY md_path")
             ).all()
+            partitions = conn.execute(
+                text(
+                    "SELECT count(*) FROM pg_inherits "
+                    "WHERE inhparent = 'mq_schema_retag_test.audit_events'::regclass"
+                )
+            ).scalar_one()
         assert [(row[0], row[1]) for row in rows] == [("feed.md", "live_feed")]
+        assert partitions >= 1
     finally:
         with engine.begin() as conn:
             conn.execute(text(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE"))

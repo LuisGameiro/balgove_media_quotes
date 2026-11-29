@@ -115,6 +115,7 @@ def test_runner_creates_and_drops_only_generated_scratch_database(
 
     evidence_path = next((tmp_path / "audit" / "restore-rehearsals").glob("*.json"))
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+    assert evidence["scratch_database"] in evidence_path.name
     assert evidence["status"] == ("failed" if fail else "pass")
     assert evidence["error_type"] == ("RuntimeError" if fail else None)
     assert "secret" not in evidence_path.read_text(encoding="utf-8")

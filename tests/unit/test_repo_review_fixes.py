@@ -74,20 +74,18 @@ def test_budget_exceeded_is_not_swallowed_by_obsolescence(tmp_path: Any, monkeyp
         run_daily_pipeline(settings, report_date=REPORT_DATE, run_id="budget-cap")
 
 
-def test_canonical_export_is_not_replaced_when_audit_write_fails(
+def test_canonical_export_is_not_published_when_persistence_fails(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
-    from media_quotes.processing import audit as audit_mod
-
-    settings = settings_for(tmp_path)
+    settings = settings_for(tmp_path, persist_to_postgres=True)
     monkeypatch.setattr("media_quotes.ingestion.collect._collect", _empty_collect)
 
     def explode(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError("audit boom")
+        raise RuntimeError("persist boom")
 
-    monkeypatch.setattr(audit_mod, "_write_audit", explode)
-    with pytest.raises(RuntimeError, match="audit boom"):
-        run_daily_pipeline(settings, report_date=REPORT_DATE, run_id="audit-fail")
+    monkeypatch.setattr("media_quotes.pipeline._persist_result", explode)
+    with pytest.raises(RuntimeError, match="persist boom"):
+        run_daily_pipeline(settings, report_date=REPORT_DATE, run_id="persist-fail")
     assert not list(settings.export_dir.rglob("*.jsonl"))
 
 
@@ -126,3 +124,85 @@ def test_persist_result_deletes_run_events_before_appending(
     )
     _persist_result(result, settings_for(tmp_path), pipeline="test", session_context=fake_context)
     assert calls == ["delete", "append"]
+
+
+def test_persist_result_uses_kept_records_only(tmp_path: Any, monkeypatch: Any) -> None:
+    session = MagicMock()
+
+    @contextmanager
+    def fake_context(_settings: Any) -> Any:
+        yield session
+
+    captured: list[Any] = []
+    monkeypatch.setattr(repository, "start_pipeline_run", lambda *a, **k: "uuid")
+    monkeypatch.setattr(
+        repository,
+        "persist_articles_and_quotes",
+        lambda _s, records, *_a, **_k: captured.append(records) or (0, 0),
+    )
+    monkeypatch.setattr(repository, "persist_quote_classifications", lambda *a, **k: 0)
+    monkeypatch.setattr(repository, "persist_digest_manifest", lambda *a, **k: "digest")
+    monkeypatch.setattr(repository, "persist_obsolescence_flags", lambda *a, **k: 0)
+    monkeypatch.setattr(repository, "delete_audit_events_for_run", lambda *a, **k: None)
+    monkeypatch.setattr(repository, "append_audit_events", lambda *a, **k: None)
+    monkeypatch.setattr(repository, "finish_pipeline_run", lambda *a, **k: None)
+
+    record: Any = object()
+    result = DailyPipelineResult(
+        run_id="r",
+        report_date=REPORT_DATE,
+        dry_run=False,
+        records=(record,),
+        coverage=(),
+        gaps=(),
+        events=(),
+        rejected=0,
+        rejected_total=0,
+        status="succeeded",
+    )
+    _persist_result(result, settings_for(tmp_path), pipeline="test", session_context=fake_context)
+    assert captured == [(record,)]
+
+
+def test_persist_result_passes_pipeline_now_to_obsolescence(
+    tmp_path: Any, monkeypatch: Any
+) -> None:
+    from datetime import UTC, datetime
+
+    session = MagicMock()
+
+    @contextmanager
+    def fake_context(_settings: Any) -> Any:
+        yield session
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(repository, "start_pipeline_run", lambda *a, **k: "uuid")
+    monkeypatch.setattr(repository, "persist_articles_and_quotes", lambda *a, **k: (0, 0))
+    monkeypatch.setattr(repository, "persist_quote_classifications", lambda *a, **k: 0)
+    monkeypatch.setattr(repository, "persist_digest_manifest", lambda *a, **k: "digest")
+    monkeypatch.setattr(
+        repository,
+        "persist_obsolescence_flags",
+        lambda *a, **k: seen.update(k) or 0,
+    )
+    monkeypatch.setattr(repository, "delete_audit_events_for_run", lambda *a, **k: None)
+    monkeypatch.setattr(repository, "append_audit_events", lambda *a, **k: None)
+    monkeypatch.setattr(repository, "finish_pipeline_run", lambda *a, **k: None)
+
+    now = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
+    result = DailyPipelineResult(
+        run_id="r",
+        report_date=REPORT_DATE,
+        dry_run=False,
+        records=(),
+        coverage=(),
+        gaps=(),
+        events=(),
+        rejected=0,
+        rejected_total=0,
+        status="succeeded",
+    )
+    _persist_result(
+        result, settings_for(tmp_path), pipeline="test", session_context=fake_context, now=now
+    )
+    assert seen["now"] is now
