@@ -355,7 +355,7 @@ def test_respond_handles_refusal_and_finish_reasons(
     assert result.incomplete is incomplete
     assert result.provider_response_id == "resp-1"
     assert bool(result.output) is not (refused or incomplete)
-    assert written == ([] if refused or incomplete else ["k1"])
+    assert written == ["k1"]  # refusals/incomplete are negative-cached to prevent rebilling
 
 
 def test_respond_handles_missing_response_id() -> None:

@@ -216,18 +216,18 @@ def test_provider_call_is_cached_on_success() -> None:
     assert responses.calls[0]["temperature"] == 0.0
 
 
-def test_refusal_and_incomplete_are_not_cached() -> None:
+def test_refusal_and_incomplete_are_negative_cached() -> None:
     responses = FakeChat(text="I refuse")
     written: list[str] = []
     c = client(responses, cache_write=lambda key, value: written.append(key))
     refused = c.respond(request())
     assert refused.refusal and refused.output == {}
-    assert written == []
+    assert written == ["k1"]
 
     responses2 = FakeChat(text="", finish_reason="incomplete")
     c2 = client(responses2, cache_write=lambda key, value: written.append(key))
     incomplete = c2.respond(request())
-    assert incomplete.incomplete and written == []
+    assert incomplete.incomplete and written == ["k1", "k1"]
 
     soft = client(
         FakeChat(text="I must refuse to answer this request."),
@@ -235,7 +235,7 @@ def test_refusal_and_incomplete_are_not_cached() -> None:
     )
     refused_softly = soft.respond(request())
     assert refused_softly.refusal and refused_softly.output == {}
-    assert written == []
+    assert written == ["k1", "k1", "k1"]
 
 
 def test_schema_hash_reads_file(tmp_path: Path) -> None:

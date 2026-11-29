@@ -280,6 +280,6 @@ class PinnedOpenAIClient:
         )
         if self.cache_hooks is not None:
             self.cache_hooks.write(request, decision)
-        elif self.cache_write is not None and not refusal and not incomplete:
+        elif self.cache_write is not None:
             self.cache_write(request.cache_key, decision)
         return decision

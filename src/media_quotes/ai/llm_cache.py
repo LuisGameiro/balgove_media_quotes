@@ -65,11 +65,10 @@ class DbDecisionCache:
         )
 
     def write(self, request: LLMRequest, decision: LLMDecision) -> Any:
-        # Cache writes commit on their own so a later pipeline rollback cannot erase them.
+        # Negative-cache refusals/incomplete too: otherwise an identical later prompt
+        # reaches the meter again and aborts the run as a duplicate billed call.
         from ..db.repository import DecisionCacheEntry, upsert_decision_cache
 
-        if decision.refusal or decision.incomplete:
-            return None
         envelope = {
             _ENVELOPE: {
                 "output": decision.output,
