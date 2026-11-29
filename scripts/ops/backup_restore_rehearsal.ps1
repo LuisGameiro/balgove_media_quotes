@@ -12,6 +12,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\ops\backup_restore_rehearsal.
 .PARAMETER CleanupArtifacts
 Remove the scratch artifact directory after a successful rehearsal. Failed runs keep it for diagnosis.
 
+.PARAMETER PostgresClientImage
+Run pg_dump, pg_restore and psql from this Docker image instead of PATH. Use a client version
+matching the server, for example postgres:16-alpine.
+
 .EXAMPLE
 # Legacy live_bing retag is destructive, so it stays an explicit opt-in:
 powershell -ExecutionPolicy Bypass -File .\scripts\ops\backup_restore_rehearsal.ps1 `
@@ -28,7 +32,9 @@ param(
 
     [switch]$AllowLegacyRetag,
 
-    [switch]$CleanupArtifacts
+    [switch]$CleanupArtifacts,
+
+    [string]$PostgresClientImage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,20 +84,50 @@ function Get-DbUrlParts([string]$Url) {
     }
 }
 
-function Invoke-NativeChecked {
+function Get-PgPassword([string]$Url) {
+    $match = [regex]::Match(
+        (Convert-ToLibpqUrl $Url),
+        '^postgresql://(?<credentials>[^@/]*)@'
+    )
+    if (-not $match.Success) { return '' }
+    $credentials = [Uri]::UnescapeDataString($match.Groups['credentials'].Value)
+    $parts = $credentials -split ':', 2
+    if ($parts.Count -eq 2) { return $parts[1] }
+    return ''
+}
+
+function Invoke-PgTool {
     param(
         [string]$Name,
         [string[]]$Arguments,
         [string]$Step,
-        [string]$LogDirectory
+        [string]$LogDirectory,
+        [string]$DatabaseUrl,
+        [switch]$PassThrough
     )
     $log = Join-Path $LogDirectory ($Step + '.log')
     # Redirect all streams to a log: tool errors can echo the connection URL (credentials).
-    & $Name @Arguments *> $log
+    if ($PostgresClientImage) {
+        $previousPassword = $env:PGPASSWORD
+        $env:PGPASSWORD = Get-PgPassword $DatabaseUrl
+        try {
+            $output = & docker run --rm --network host -e PGPASSWORD `
+                --mount "type=bind,source=$TempRoot,target=/backup" `
+                $PostgresClientImage $Name @Arguments 2>&1
+        }
+        finally {
+            $env:PGPASSWORD = $previousPassword
+        }
+    }
+    else {
+        $output = & $Name @Arguments 2>&1
+    }
     $code = $LASTEXITCODE
+    $output | Set-Content -LiteralPath $log
     if ($code -ne 0) {
         Fail "$Step failed (exit $code). Diagnostics: $log"
     }
+    if ($PassThrough) { return $output }
 }
 
 try {
@@ -149,9 +185,16 @@ try {
         Fail 'Scratch database name matches production; choose a distinct scratch database.'
     }
 
-    foreach ($tool in @('pg_dump', 'pg_restore', 'psql')) {
-        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-            Fail "Missing '$tool' on PATH; install PostgreSQL client tools before rehearsing."
+    if ($PostgresClientImage) {
+        if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+            Fail "Missing 'docker' on PATH; required for client image $PostgresClientImage."
+        }
+    }
+    else {
+        foreach ($tool in @('pg_dump', 'pg_restore', 'psql')) {
+            if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
+                Fail "Missing '$tool' on PATH; install PostgreSQL client tools before rehearsing."
+            }
         }
     }
 
@@ -165,11 +208,10 @@ try {
 
     # Scratch must be empty: pg_restore should never have to overwrite live rows.
     $countSql = "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';"
-    $countOut = & psql -w -v ON_ERROR_STOP=1 -t -A -d (Convert-ToLibpqUrl $ScratchUrl) -c $countSql 2>$null
-    $code = $LASTEXITCODE
-    if ($code -ne 0) {
-        Fail "psql cannot reach the scratch database (exit $code); refusing to restore."
-    }
+    $countOut = Invoke-PgTool -Name 'psql' -Step 'scratch_check' -LogDirectory $LogDirectory `
+        -DatabaseUrl $ScratchUrl -PassThrough -Arguments @(
+        '-w', '-v', 'ON_ERROR_STOP=1', '-t', '-A', '-d', (Convert-ToLibpqUrl $ScratchUrl), '-c', $countSql
+    )
     $firstCountLine = [string]($countOut | Select-Object -First 1)
     $tableCount = -1
     [void][int]::TryParse($firstCountLine.Trim(), [ref]$tableCount)
@@ -199,17 +241,17 @@ try {
     }
     $referencePath = Join-Path $referenceDir "quotes-$DrillDate.jsonl"
     Copy-Item -LiteralPath $snapshotSource -Destination $referencePath
-    # Reverify consumes a current export as input; the reference stays untouched for comparison.
-    $currentPath = Join-Path (Join-Path $scratchOut 'quotes') "quotes-$DrillDate.jsonl"
-    Copy-Item -LiteralPath $snapshotSource -Destination $currentPath
 
     # Real backup/restore: dump production, restore into the empty scratch database.
-    Invoke-NativeChecked -Name 'pg_dump' -Step 'pg_dump' -LogDirectory $LogDirectory -Arguments @(
-        '--format=custom', '--file', $DumpPath, (Convert-ToLibpqUrl $ProdUrl)
+    $toolDumpPath = if ($PostgresClientImage) { '/backup/scratch.dump' } else { $DumpPath }
+    Invoke-PgTool -Name 'pg_dump' -Step 'pg_dump' -LogDirectory $LogDirectory `
+        -DatabaseUrl $ProdUrl -Arguments @(
+        '--format=custom', '--file', $toolDumpPath, (Convert-ToLibpqUrl $ProdUrl)
     )
-    Invoke-NativeChecked -Name 'pg_restore' -Step 'pg_restore' -LogDirectory $LogDirectory -Arguments @(
+    Invoke-PgTool -Name 'pg_restore' -Step 'pg_restore' -LogDirectory $LogDirectory `
+        -DatabaseUrl $ScratchUrl -Arguments @(
         '--exit-on-error', '--no-owner', '--no-privileges',
-        '--dbname', (Convert-ToLibpqUrl $ScratchUrl), $DumpPath
+        '--dbname', (Convert-ToLibpqUrl $ScratchUrl), $toolDumpPath
     )
 
     # Every child mq command is pinned to scratch DB/artifacts; production is never written.
@@ -256,11 +298,14 @@ try {
     }
     Invoke-Mq $bootstrapArgs 'mq bootstrap'
     Invoke-Mq @('doctor') 'mq doctor'
-    # Compare the untouched restored snapshot before reverification can repair or quarantine it.
+    # Verify the restored database itself; never compare the reference with a copy of itself.
     Invoke-Mq @(
-        'maintenance', 'restore-drill', '--provenance', 'live_feed',
+        'maintenance', 'restore-drill', '--from-db', '--provenance', 'live_feed',
         '--date', $DrillDate, '--reference', $referencePath
-    ) 'mq maintenance restore-drill'
+    ) 'mq maintenance restore-drill --from-db'
+    # Reverify may now consume the proven snapshot; the reference stays untouched.
+    $currentPath = Join-Path (Join-Path $scratchOut 'quotes') "quotes-$DrillDate.jsonl"
+    Copy-Item -LiteralPath $referencePath -Destination $currentPath
     Invoke-Mq @('maintenance', 'reverify', '--execute') 'mq maintenance reverify --execute' -AllowQuarantine
 
     $Success = $true

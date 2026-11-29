@@ -112,17 +112,18 @@ while offline fixture/blob runs remain available from the CLI.
   human sign-off.
 - Measure cleaning, relevance and metadata accuracy on real mandatory-source articles.
 - Run a live load test with no transaction over 60 seconds.
-- Cold-partition detachment and tombstone-hash restore tests exist; the workspace `restore-drill`
-  needs a genuine second export rather than a different day's export, and a quarterly rehearsal is
-  still pending.
+- Cold-partition detachment and tombstone-hash restore tests exist. The database-backed
+  `restore-drill --from-db` path and quarterly rehearsal runner are implemented; register the
+  production service-account task and retain each run's evidence.
 
 ### Production operations
 
 - `scripts/ops/backup_restore_rehearsal.ps1` performs a real scratch `pg_dump`/`pg_restore` with
-  empty-DB and production-URL guards, then bootstraps, doctors, re-verifies and drills against
-  isolated scratch artifacts. The tooling is ready but has **not** been executed against a real
-  environment, so rehearsal evidence remains pending (RV-16). The workspace drill used an identical
-  copied reference, and `restore-drill` alone never restores a database.
+  empty-DB and production-URL guards, then bootstraps, doctors, verifies restored records with
+  `restore-drill --from-db`, and re-verifies isolated scratch artifacts. Operator evidence records a
+  successful 2026-11-28 Postgres 16 rehearsal. `quarterly_restore_rehearsal.py` and
+  `schedule_restore_rehearsal.ps1` implement the quarterly cadence; production hosts still need their
+  own service-account task (RV-16).
 - The collector forwards to a managed `otlphttp/managed` endpoint configured through
   `.env.otel.example` (`OTELCOL_EXPORTER_OTLP_ENDPOINT` base URL, bearer token); the app sends to
   the collector. Minimal spans exist for the daily pipeline and historical backfill. Production
@@ -184,7 +185,7 @@ while offline fixture/blob runs remain available from the CLI.
 - RV-21 code path fixed and the single Dagster control plane reloaded: feedless sources are
   disclosed without collector exceptions, and checked daily runs with zero relevant
   mandatory-source quotes degrade with gaps. Next scheduled run remains the final confirmation.
-- Full repository gate passes: 1,915 tests, 91.65% coverage, build, smoke, requirements, static
+- Full repository gate passes: 1,923 tests, 91.66% coverage, build, smoke, requirements, static
   checks and both synthetic evaluations.
 - One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
   pages returned HTTP 401 and two sitemap parts returned 404.

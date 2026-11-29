@@ -74,14 +74,17 @@ There is no downgrade migration: apply `migrations/schema.sql` with `mq bootstra
 database, then run the drill. Add `--allow-legacy-retag` only when the restored database still has
 `live_bing` rows that must be converted.
 
-`restore-drill` only compares two derived exports — it does **not** restore a database. For a genuine
-backup/restore rehearsal, use `scripts/ops/backup_restore_rehearsal.ps1`: it pg_dumps the production
-`DATABASE_URL` and pg_restores into an **empty, distinct** scratch database, then runs `bootstrap`,
-`doctor`, `maintenance reverify --execute` and `restore-drill` against isolated scratch artifacts and
-URLs. It refuses a scratch database that shares the production host/port/database name or is
-non-empty, requires `pg_dump`/`pg_restore`/`psql` on PATH, and keeps legacy `live_bing` retagging
-opt-in via `-AllowLegacyRetag`. The tooling is ready but has **not** been rehearsed against a real
-environment.
+`restore-drill` compares derived exports by default; `--from-db` compares restored Postgres records.
+It does **not** restore a database. For a genuine backup/restore rehearsal, use
+`scripts/ops/backup_restore_rehearsal.ps1`: it pg_dumps the production `DATABASE_URL`, pg_restores into
+an **empty, distinct** scratch database, runs `bootstrap`, `doctor`, `restore-drill --from-db`, and
+only then `reverify --execute`. It refuses a scratch database that shares the production
+host/port/database name or is non-empty, redacts URLs from logs, and keeps legacy `live_bing` retagging
+opt-in via `-AllowLegacyRetag`. Native client tools are required unless `-PostgresClientImage` is
+supplied. Operator evidence records a successful Postgres 16 rehearsal on 2026-11-28.
+
+The quarterly runner and Windows registration script are documented in
+[05d — Operations](05d-operations.md#backup-and-restore-rehearsal).
 
 ## Blob prune
 

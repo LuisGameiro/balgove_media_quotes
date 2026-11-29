@@ -63,6 +63,7 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-52 | Default OpenRouter completion budget to 4000 tokens                  | Reasoning models need room to emit final structured JSON | `config.py`, `.env.example` | Active; full v3 judge kappa 0.7108 with zero escalations |
 | DEC-53 | Allow quarantined quote verification status                         | Reverification must retain unproven quotes without deleting them | `migrations/schema.sql`, `db/repository.py` | Active; idempotent constraint upgrade; scratch restore/reverify passed |
 | DEC-54 | Compare restored snapshots before reverification                    | Repair/quarantine changes are expected and must not fail restore integrity | `scripts/ops/backup_restore_rehearsal.ps1` | Active; untouched restore-drill passes before expected quarantine |
+| DEC-55 | Run the real restore rehearsal quarterly with scratch cleanup      | Backups are unproven until a repeatable restore succeeds | `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` | Implemented; register the local or service-account task explicitly |
 
 DEC-26 applies only to the proof report. DEC-27 governs the collection pipeline: a live run never
 falls back to fixtures. DEC-36 is a retrieval route only; it grants no rights and skips no verification.

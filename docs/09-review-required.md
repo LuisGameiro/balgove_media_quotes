@@ -27,6 +27,7 @@ closure.
   the single Dagster control plane was reloaded on 2026-11-28: feedless sources now produce
   `no_daily_feed` gaps and checked zero-quote days degrade. The next scheduled run is the final
   operational confirmation. Archive/backfill runs remain fail-closed.
+- The quarterly restore runner and Windows scheduler are implemented; register the task explicitly for the local interactive user or a production service account.
 - Live CLI commands remain available and print a non-blocking recommendation to use Dagster.
 - Dagster instance storage uses a separate Postgres `dagster` database. The launcher scripts export
   `.env` values. The shared collection concurrency limit is 1.
@@ -57,7 +58,7 @@ closure.
 | RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | HTTPS staging passed — public deployment pending | Caddy internal TLS proxy returned 200 for `/` and `/healthz`; public DNS/certificate and production secret injection remain | `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md) |
 | RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Open | Document the gap for now; code capture only if rendered formatting is required | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
 | RV-15 | Prove real-source cleaning, relevance and metadata accuracy, plus a live load test with no transaction over 60 seconds | Staging load test passed | 10 readers for 60 seconds per phase: HTTPS p95 125 ms, Postgres reads p95 406 ms, zero errors, no increase in idle transactions | `var/output/audit/production-readiness-2026-11-28.json`, [08 — Capabilities and operations](08-capabilities-and-operations.md) |
-| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local scratch rehearsal passed; quarterly cadence pending | Postgres 16 dump/restore, bootstrap, doctor, restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Schedule the recurring rehearsal | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/backup_restore_rehearsal.ps1` |
+| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local scratch rehearsal passed; quarterly runner ready | Postgres 16 dump/restore, bootstrap, doctor, database-backed restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Register the recurring task explicitly | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` |
 | RV-17 | Provision a durable production OTLP exporter | Config implemented — credentials pending | Supply `OTELCOL_EXPORTER_OTLP_ENDPOINT` and `OTELCOL_EXPORTER_OTLP_TOKEN`, recreate the collector and verify managed trace arrival | `.env.otel.example`, `otelcol-config.yaml`, `OTEL_ENABLED` |
 | RV-18 | Approve multi-host Dagster operation design | Approved / implemented — production use gated | Advisory locks exist; enable `MULTI_HOST=true` with `PERSIST_TO_POSTGRES=true` and a shared blob volume only in a reviewed multi-host deployment | `src/media_quotes/db/locking.py`, `var/dagster/dagster.yaml`, [06 — What is left](06-whats-left.md#production-operations) |
 | RV-19 | Authorise `scheduled_blob_prune` with `execute: true` and a tombstone manifest | Schedules exist — stopped, pending manifest approval | Keep both schedules stopped until an operator supplies a reviewed `<OUTPUT_DIR>/tombstones.json` and explicitly starts the weekly execute schedule | `daily_blob_prune_plan_schedule`, `weekly_blob_prune_execute_schedule`, [05c — Governance](05c-governance.md#blob-prune) |
@@ -79,9 +80,10 @@ Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits 
 | 18:00 UTC scheduled Tier-1 run | Fail — stale Dagster code server; historical evidence |
 | Dagster control-plane reload | Pass — one daemon, webserver on 3000, schedules/sensor RUNNING |
 | Build, CLI smoke and requirements freshness | Pass |
-| Full pytest with coverage | 1,915 passed, 8 skipped, 91.65% coverage |
+| Full pytest with coverage | 1,923 passed, 8 skipped, 91.66% coverage |
 | Reuters one-day brute-force sample | Executed — 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
-| Scratch restore rehearsal | Pass — bootstrap, doctor, restore-drill and reverify; 1 expected quarantine |
+| Scratch restore rehearsal | Pass — bootstrap, doctor, database-backed restore-drill and reverify; 1 expected quarantine |
+| Quarterly restore runner/task | Implemented and unit-tested; live database/task registration not executed in this lane |
 | HTTPS dashboard staging | Pass — Caddy internal TLS, root and health endpoints 200 |
 | 60-second staging load test | Pass — 10 readers, zero errors, p95 125 ms HTTPS / 406 ms Postgres |
 

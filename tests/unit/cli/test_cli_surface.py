@@ -107,7 +107,7 @@ EXPECTED_FLAGS: dict[str, set[str]] = {
     "maintenance purge-fixtures": {"--execute", "--dry-run"},
     "maintenance reverify": {"--execute"},
     "maintenance retention": set(),
-    "maintenance restore-drill": {"--date", "--topic", "--provenance", "--reference"},
+    "maintenance restore-drill": {"--date", "--topic", "--provenance", "--reference", "--from-db"},
     "graph init": set(),
     "graph status": set(),
     "graph sync": {"--date", "--topic", "--from-db", "--include-fixtures"},

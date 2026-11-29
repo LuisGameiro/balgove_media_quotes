@@ -32,7 +32,8 @@ scripts/ci/           check.ps1 (full gate), validate_data.py, check_env_sync.py
                       check_requirements.py and docs_qa.py
 scripts/ops/          run_all.ps1 (thin demo wrapper), manual_validate.ps1, run_dagster.ps1,
                       run_dashboard.ps1, enable_automation.ps1, blob_prune_scheduled.ps1,
-                      backup_restore_rehearsal.ps1 (real scratch pg_dump/pg_restore rehearsal)
+                      backup_restore_rehearsal.ps1 (real scratch pg_dump/pg_restore rehearsal),
+                      quarterly_restore_rehearsal.py and schedule_restore_rehearsal.ps1
 scripts/data/         gold-fixture and topic-matrix generators
 scripts/migrations/   repair_speakers.py, retag_provenance.py and retier_exports.py
 scripts/diagnostics/  source_proof.py, test_scraper.py, brute_discover.py and bbc_coverage.py

@@ -168,9 +168,11 @@ Idempotent upserts protect business rows; decision-cache writes survive later pi
 | Audit stored data and optionally apply validated speakers | `mq audit data --date DATE [--execute --apply] --max-cost N` |
 | Ad-hoc queries | `psql` with the connection string, or the Neon SQL editor |
 
-The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `pipeline_runs` and an estimate for `audit_events`. It is not a SQL console. `restore-drill` compares exports; it does not restore a database.
+The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `pipeline_runs` and an estimate for `audit_events`. It is not a SQL console. `restore-drill` compares exports or Postgres records with `--from-db`; it does not restore a database.
 
-`scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill` against the untouched snapshot, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL sharing the production host/port/database or reusing its database name, refuse a non-empty scratch database, require `pg_dump`/`pg_restore`/`psql` on PATH, and redact URLs from logs. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. The 2026-11-28 local Postgres 16 rehearsal passed: 7 records repaired and 1 expected quarantine; evidence is in `var/output/audit/production-readiness-2026-11-28.json`.
+`scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill --from-db`, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL sharing the production host/port/database or reusing its database name, refuse a non-empty scratch database, and redact URLs from logs. Native client tools are required unless `-PostgresClientImage` is supplied. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. Operator evidence records a successful 2026-11-28 Postgres 16 rehearsal: 7 records repaired and 1 expected quarantine.
+
+`scripts/ops/quarterly_restore_rehearsal.py` automates the guarded path with a unique scratch database and cleanup. `scripts/ops/schedule_restore_rehearsal.ps1` registers a 02:00 quarter-boundary Windows task; when registered, the next local run is 2027-01-01. Results are written under `var/output/audit/restore-rehearsals/`.
 
 Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and set `MULTI_HOST=true` (with `PERSIST_TO_POSTGRES=true` and a shared blob volume) so Postgres advisory locks serialize artifact writes; local filesystem locks and manifests do not coordinate multiple hosts. Cost ceilings are estimates, not provider spend caps.
 
@@ -396,7 +398,7 @@ directory for diagnosis.
 
 ## Current workspace evidence
 
-The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,915 tests with 91.65% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,923 tests with 91.66% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
 Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Managed OTLP credentials, public dashboard DNS/certificate and recurring restore cadence remain pending.
 

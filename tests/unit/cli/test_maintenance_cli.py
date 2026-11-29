@@ -376,6 +376,46 @@ def test_restore_drill_uses_topic_export_dir(
     assert str(current) in capsys.readouterr().out
 
 
+def test_restore_drill_from_db_requires_reference(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _do_restore_drill(settings_for(tmp_path), from_db=True) == 1
+    assert "--reference" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_restore_drill_from_db_compares_reference_records_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    changed: bool,
+) -> None:
+    from contextlib import nullcontext
+
+    from media_quotes.cli.run import _collect
+    from media_quotes.db import repository
+    from media_quotes.processing.export import write_jsonl
+
+    settings = settings_for(tmp_path, report_date=date(2026, 11, 19))
+    records = _collect(settings, run_id="r", report_date=date(2026, 11, 19))[0]
+    assert records
+    reference = tmp_path / "reference.jsonl"
+    write_jsonl(records, reference)
+    restored = [*records, records[0].model_copy(update={"quote_id": "Q-20261119-9999"})]
+    if changed:
+        restored[0] = restored[0].model_copy(update={"content_hash": "0" * 64})
+
+    monkeypatch.setattr(repository, "read_export_records", lambda *args, **kwargs: restored)
+    monkeypatch.setattr(
+        "media_quotes.pipeline.default_session_context", lambda _settings: nullcontext(object())
+    )
+
+    assert _do_restore_drill(settings, reference=reference, from_db=True) == (1 if changed else 0)
+    output = capsys.readouterr().out
+    assert "Postgres" in output
+    assert ("FAIL" if changed else "PASS") in output
+
+
 def _reverify_summary(out: str) -> dict[str, Any]:
     lines = out.splitlines()
     start = next(i for i, line in enumerate(lines) if line == "{")
