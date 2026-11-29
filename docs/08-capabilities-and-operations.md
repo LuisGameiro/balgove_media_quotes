@@ -161,7 +161,7 @@ Idempotent upserts protect business rows; decision-cache writes survive later pi
 | Review fixture rows before deletion | `mq maintenance purge-fixtures` |
 | Delete fixture rows | `mq maintenance purge-fixtures --execute` |
 | Inspect retention readiness | `mq maintenance retention` |
-| Compare a restored export | `mq maintenance restore-drill --provenance live_feed` |
+| Compare a restored export | `mq maintenance restore-drill --provenance live_feed`; add `--from-db --reference PATH` to verify Postgres |
 | Repair rejected speakers | `python scripts/migrations/repair_speakers.py [--execute]` |
 | Re-verify exported quotes against stored evidence | `mq maintenance reverify` (dry-run); recovers speakers from stored text, then `--execute` backs up, repairs, quarantines and regenerates derived artifacts |
 | Rehearse a real backup/restore into scratch | `powershell -File .\scripts\ops\backup_restore_rehearsal.ps1 -ScratchDatabaseUrl URL -DrillDate DATE` (local scratch rehearsal passed 2026-11-28) |
@@ -293,7 +293,7 @@ The app sends traces to the Compose `otel-collector`, which forwards them to a m
 with no `/v1/traces` suffix and `OTELCOL_EXPORTER_OTLP_TOKEN` supplies the bearer token. Both are documented in
 `.env.otel.example` and must be merged into the collector's environment (the repo `.env` loaded by
 Compose); they are not `Settings` keys, so they are absent from `.env.example`. Minimal spans cover
-the daily pipeline and historical backfill, but production endpoint deployment is still pending.
+the daily pipeline and historical backfill. Managed OTLP deployment is deferred by the operator.
 
 ## Common runbooks
 
@@ -403,11 +403,11 @@ directory for diagnosis.
 
 ## Current workspace evidence
 
-The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,923 tests with 91.66% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,931 tests with 91.82% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
-Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS returned 200, the authorized Tier-1 partition passed all six asset checks with `partial` status, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Operator evidence records the quarterly restore task registered for 2027-01-01. Managed OTLP credentials remain pending; public dashboard reachability is not required.
+Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS returned 200, the authorized Tier-1 partition passed all six asset checks with `partial` status, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Operator evidence records the quarterly restore task registered for 2027-01-01. Managed OTLP is deferred; public dashboard reachability is not required.
 
-The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-26. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
+The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-28. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 
 Fixture evaluation now anchors its 14-day verification window to the gold set's labelled dates. A current offline rerun passes both synthetic sets: article, quote, exact-span and metadata recall are `1.0`, and false-quote rate is `0.0`. `synthetic-v2` measures topic recall at `0.859` and topic precision at `1.0`, both above the unchanged thresholds. These are synthetic checks, not proof of real-source completeness.
 

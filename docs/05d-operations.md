@@ -204,9 +204,9 @@ Both are documented in `.env.otel.example`; for Compose, **merge those values in
 environment (the repo `.env` loaded by `docker-compose.yml`)**. They are deliberately absent from
 `.env.example` because CI's env-sync check only accepts `Settings` keys.
 
-Minimal spans exist for the daily pipeline and the historical backfill. Traces count as production
-evidence only after the managed endpoint is deployed; see
-[06 — What is left](06-whats-left.md#production-operations).
+Minimal spans exist for the daily pipeline and the historical backfill. Managed OTLP deployment is
+deferred by operator decision on 2026-11-28; no endpoint/token is required unless that decision is
+reversed. See [06 — What is left](06-whats-left.md#production-operations).
 
 ## Dashboard
 

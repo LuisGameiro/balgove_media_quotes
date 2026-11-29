@@ -126,10 +126,9 @@ while offline fixture/blob runs remain available from the CLI.
   `schedule_restore_rehearsal.ps1` implement the approved quarterly cadence; operator evidence records
   the local task registered for 2027-01-01. A production host still needs its own service-account task
   (RV-16).
-- The collector forwards to a managed `otlphttp/managed` endpoint configured through
-  `.env.otel.example` (`OTELCOL_EXPORTER_OTLP_ENDPOINT` base URL, bearer token); the app sends to
-  the collector. Minimal spans exist for the daily pipeline and historical backfill. Production
-  endpoint deployment is still pending, so traces are not production evidence (RV-17).
+- Managed OTLP deployment is **deferred by operator decision** on 2026-11-28. The collector config
+  and minimal pipeline/backfill spans remain implemented, but no endpoint/token is required unless
+  the deferral is reversed (RV-17).
 - `docker-compose.yml` runs one `dagster-daemon` (no webserver or run worker) with Postgres-backed
   `DAGSTER_DATABASE_URL` and shared `var/dagster` and `var/output` mounts. Run one daemon per
   instance database; do not run a host `dagster dev` against the same database.
@@ -138,8 +137,9 @@ while offline fixture/blob runs remain available from the CLI.
   single-host use is a no-op. The design is approved and implemented, but multi-host production
   enablement is gated (RV-18).
 - Browser setup uses Playwright's bundled Chromium: `uv sync --frozen --all-extras --group render`
-  then `uv run playwright install chromium` (no system Chrome channel). DataDome still returns
-  Reuters 401 until a live run with the bundled browser proves the route.
+  then `uv run playwright install chromium` (no system Chrome channel). The bounded 2026-11-28
+  Reuters sample used that route: 6 URLs discovered, 0 fetched, 0 quotes; article pages returned 401
+  and two sitemap parts returned 404. No recurring Reuters schedule was created.
 - `daily_blob_prune_plan_schedule` (04:30 UTC) and `weekly_blob_prune_execute_schedule` (Monday
   05:00 UTC) exist but are STOPPED and are not started by `enable_automation.ps1`. Both read
   `<OUTPUT_DIR>/tombstones.json`; execution refuses an empty manifest, a missing Postgres reference
@@ -187,7 +187,7 @@ while offline fixture/blob runs remain available from the CLI.
 - RV-21 confirmed by the authorized manual Tier-1 partition: zero relevant quotes degraded to
   `partial` with disclosed gaps and a digest, and every asset check passed. Archive/backfill remains
   fail-closed.
-- Full repository gate passes: 1,923 tests, 91.66% coverage, build, smoke, requirements, static
+- Full repository gate passes: 1,931 tests, 91.82% coverage, build, smoke, requirements, static
   checks and both synthetic evaluations.
 - One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
   pages returned HTTP 401 and two sitemap parts returned 404.

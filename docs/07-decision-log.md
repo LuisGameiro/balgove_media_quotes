@@ -52,18 +52,19 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-41 | Approve translation for four non-English routes                         | Preserve original text and store English separately   | `data/sources/lemonde.json`, `ukrainskapravda.json`, `suspilne.json`, `ria.json` | Active; `TRANSLATION_MODE=off` unchanged |
 | DEC-42 | Require a separate dashboard token secret for remember-me cookies    | A leaked password must not forge a session             | `dashboard.py`, `config.py` | Active; 7-day stateless cookies, password change invalidates, old cookies rejected |
 | DEC-43 | Re-verify exports against stored evidence, never refetch            | Repair stale text without inventing quotes             | `src/media_quotes/processing/reverify.py`, `cli/maintenance.py` | Active; dry-run by default, recovers speakers from stored text, then preserves IDs/hashes, quarantines failures and regenerates artifacts |
-| DEC-44 | Rehearse backup/restore with a real scratch pg_dump/pg_restore       | An export comparison is not a restore test             | `scripts/ops/backup_restore_rehearsal.ps1` | Tooling ready; not executed against a real environment, rehearsal evidence pending |
-| DEC-45 | Forward collector traces to a managed OTLP endpoint                 | Local debug output is not production telemetry         | `otelcol-config.yaml`, `.env.otel.example` | Config ready; managed endpoint deployment pending; `.env.otel.example` values must be merged into the Compose collector environment |
+| DEC-44 | Rehearse backup/restore with a real scratch pg_dump/pg_restore       | An export comparison is not a restore test             | `scripts/ops/backup_restore_rehearsal.ps1` | Active; 2026-11-28 Postgres 16 database-backed rehearsal passed; 7 repaired and 1 expected quarantine |
+| DEC-45 | Forward collector traces to a managed OTLP endpoint                 | Local debug output is not production telemetry         | `otelcol-config.yaml`, `.env.otel.example` | Deferred by operator 2026-11-28; no endpoint/token required unless the deferral is reversed |
 | DEC-46 | Run one Compose `dagster-daemon` with Postgres-backed instance storage | Avoid two schedulers on one instance database        | `docker-compose.yml`, `Dockerfile` | Implemented; no webserver/worker service; do not pair with host `dagster dev` on the same database |
 | DEC-47 | Serialize multi-host artifact writes with a Postgres advisory lock   | Local manifests cannot coordinate hosts; no-op offline | `src/media_quotes/db/locking.py`, `config.py` | Implemented; needs MULTI_HOST + PERSIST_TO_POSTGRES + shared blob volume; production enablement gated |
 | DEC-48 | Add blob-prune schedules that stay stopped until a manifest is reviewed | Deletion must never be a surprise default           | `orchestration.py` | Schedules exist (daily plan 04:30 UTC, weekly execute Monday 05:00 UTC); STOPPED, not started by enable_automation.ps1, manifest approval pending |
-| DEC-49 | Use Playwright's bundled Chromium for every browser-backed path      | A system Chrome channel is not reproducible or locked | `src/media_quotes/ingestion/browser.py`, `pyproject.toml` | Active; `uv sync --frozen --all-extras --group render` then `uv run playwright install chromium`; Reuters 401 gap remains until a live run proves the route |
+| DEC-49 | Use Playwright's bundled Chromium for every browser-backed path      | A system Chrome channel is not reproducible or locked | `src/media_quotes/ingestion/browser.py`, `pyproject.toml` | Active; bounded 2026-11-28 Reuters sample used the locked browser: 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
 | DEC-50 | Preserve surface speaker names alongside normalized full names      | `Peskov said` must verify `Dmitry Peskov` without accepting bare cues | `adapters/html_extractor.py`, `models.py`, `processing/verification.py` | Active; full v3 evaluation passes; byline-as-speaker and bare cues remain invalid |
 | DEC-51 | Degrade checked daily live runs with zero relevant quotes            | No-news days are not collection failures; archive evidence stays fail-closed | `ingestion/collect.py`, `pipeline.py`, `processing/audit.py` | Active; feedless sources use `no_daily_feed`; missing coverage or all-mandatory errors still fail |
 | DEC-52 | Default OpenRouter completion budget to 4000 tokens                  | Reasoning models need room to emit final structured JSON | `config.py`, `.env.example` | Active; full v3 judge kappa 0.7108 with zero escalations |
 | DEC-53 | Allow quarantined quote verification status                         | Reverification must retain unproven quotes without deleting them | `migrations/schema.sql`, `db/repository.py` | Active; idempotent constraint upgrade; scratch restore/reverify passed |
-| DEC-54 | Compare restored snapshots before reverification                    | Repair/quarantine changes are expected and must not fail restore integrity | `scripts/ops/backup_restore_rehearsal.ps1` | Active; untouched restore-drill passes before expected quarantine |
-| DEC-55 | Run the real restore rehearsal quarterly with scratch cleanup      | Backups are unproven until a repeatable restore succeeds | `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` | Implemented; operator evidence records the local task registered for 2027-01-01 |
+| DEC-54 | Compare restored snapshots before reverification                    | Repair/quarantine changes are expected and must not fail restore integrity | `scripts/ops/backup_restore_rehearsal.ps1` | Active; restored Postgres IDs/content hashes pass before expected quarantine |
+| DEC-55 | Run the real restore rehearsal quarterly with scratch cleanup      | Backups are unproven until a repeatable restore succeeds | `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` | Approved; local task runs 02:00 on quarter boundaries, next 2027-01-01 |
+| DEC-56 | Allow zero-record checks only for disclosed degraded live runs     | No-news days must pass without weakening archive or failed-run gates | `src/media_quotes/orchestration.py` | Active; live + passing audit gates + disclosed gaps required; regression tests pass |
 | DEC-57 | Use dashboard.localhost with internal TLS and loopback-only access | The operator does not require public dashboard reachability | `docker/caddy/Caddyfile` | Active; https://dashboard.localhost:8443 returns 200; internal CA is not publicly trusted |
 
 DEC-26 applies only to the proof report. DEC-27 governs the collection pipeline: a live run never
@@ -74,12 +75,11 @@ live CLI paths and in-process materialization still exist, and manual fetch/prob
 available in Dagster.
 
 DEC-42 binds each remember-me token to the current password; changing either secret rejects old
-cookies. DEC-43 and DEC-44 are tooling-ready but evidence-pending: reverify regenerates derived
-artifacts from surviving records, and the scratch rehearsal has not touched a real environment.
-DEC-45, DEC-46 and DEC-47 are implemented configuration and locking that still need production
-deployment or enablement; DEC-48 leaves the deletion schedule stopped until an operator approves a
-tombstone manifest. DEC-49 removes the system-Chrome requirement but does not clear the Reuters 401
-gap.
+cookies. DEC-43 regenerates derived artifacts from surviving records. DEC-44 is evidenced by the
+successful 2026-11-28 real Postgres 16 scratch rehearsal. DEC-45 is deferred; DEC-46 and DEC-47
+remain implemented configuration/locking that need production deployment or enablement. DEC-48
+leaves the deletion schedule stopped until an operator approves a tombstone manifest. DEC-49 uses
+the locked browser; the bounded Reuters sample remains blocked by HTTP 401/404.
 
 ## Referenced checks
 
