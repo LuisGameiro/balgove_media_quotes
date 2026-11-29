@@ -15,11 +15,14 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
-COPY src/ src/
-COPY var/dagster/dagster.yaml /var/dagster/dagster.yaml
-
-RUN uv sync --frozen --no-dev --extra orchestration --extra extraction --extra graph --group render \
+RUN uv sync --frozen --no-dev --no-install-project --extra orchestration --extra extraction --extra graph --extra llm --group render \
     && playwright install --with-deps chromium
 
+COPY src/ src/
+COPY var/dagster/dagster.yaml /var/dagster/dagster.yaml
+COPY docker/dagster_entrypoint.py /usr/local/bin/dagster_entrypoint.py
+RUN uv sync --frozen --no-dev --extra orchestration --extra extraction --extra graph --extra llm --group render
+
 # var/output and var/dagster are bind-mounted; root avoids host-owned write failures.
+ENTRYPOINT ["python", "/usr/local/bin/dagster_entrypoint.py"]
 CMD ["dagster-daemon", "run", "-m", "media_quotes.orchestration"]

@@ -23,8 +23,8 @@ services:
     env_file: .env
     environment:
       DAGSTER_HOME: /var/dagster
-      # Compose targets its own Postgres service; deployment overrides can point elsewhere.
-      DAGSTER_DATABASE_URL: postgresql://${POSTGRES_USER:-news}:${POSTGRES_PASSWORD}@postgres:5432/dagster
+      # The image entrypoint builds a URL-safe Dagster URL from these values.
+      DAGSTER_DATABASE_URL: ""
       # Clear any loopback DATABASE_URL inherited from .env; Settings derives the
       # SQLAlchemy URL from these service-network values.
       DATABASE_URL: ""
@@ -32,7 +32,7 @@ services:
       POSTGRES_PORT: "5432"
       PERSIST_TO_POSTGRES: "true"
       MULTI_HOST: "true"
-      OTEL_ENABLED: "true"
+      OTEL_ENABLED: ${OTEL_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
       SYNC_TO_NEO4J: "false"
     volumes:
@@ -43,14 +43,16 @@ services:
         condition: service_healthy
 
   otel-collector:
-    # Pinned to the 0.111.x otelcol release used by otelcol-config.yaml. The app still
-    # sends traces here over the compose network; the collector forwards to the managed
-    # OTLP endpoint configured in .env.otel.example (no longer local-only debug output).
+    # Opt-in while managed OTLP deployment is deferred. Enable with --profile otel and
+    # set OTELCOL_EXPORTER_OTLP_ENDPOINT before starting the collector.
+    profiles: ["otel"]
     image: otel/opentelemetry-collector:0.111.0
+    # Missing endpoint fails collector validation immediately; never restart-loop it.
+    restart: "no"
     command: ["--config=/etc/otelcol/config.yaml"]
     env_file: .env
     environment:
-      OTELCOL_EXPORTER_OTLP_ENDPOINT: ${OTELCOL_EXPORTER_OTLP_ENDPOINT:?set OTELCOL_EXPORTER_OTLP_ENDPOINT in .env}
+      OTELCOL_EXPORTER_OTLP_ENDPOINT: ${OTELCOL_EXPORTER_OTLP_ENDPOINT:-}
       OTELCOL_EXPORTER_OTLP_TOKEN: ${OTELCOL_EXPORTER_OTLP_TOKEN:-}
     volumes:
       - ./otelcol-config.yaml:/etc/otelcol/config.yaml:ro
