@@ -13,6 +13,7 @@ from ..processing.audit import (
     _audit_markdown,
     _audit_report,
     _audit_target_dir,
+    _AuditRequest,
     _write_audit,
 )
 from ..processing.export import local_store_path, read_jsonl
@@ -98,18 +99,20 @@ def _do_audit(  # pragma: no cover
         )
         report = _audit_report(
             settings,
-            report_date=report_date,
-            run_id=audit_run_id,
-            records=records,
-            coverage=[],
-            gaps=[_gap_record(row) for row in _load_registry(settings) if not row.usable],
-            events=[],
-            rejected=0,
-            review_queue=[
-                flag.model_dump(mode="json") for flag in load_review_flags(settings, provenance)
-            ],
-            topic_id=active_topic,
-            provenance=provenance,
+            _AuditRequest(
+                report_date=report_date,
+                run_id=audit_run_id,
+                records=records,
+                coverage=[],
+                gaps=[_gap_record(row) for row in _load_registry(settings) if not row.usable],
+                events=[],
+                rejected=0,
+                review_queue=[
+                    flag.model_dump(mode="json") for flag in load_review_flags(settings, provenance)
+                ],
+                topic_id=active_topic,
+                provenance=provenance,
+            ),
         )
         report["reconstructed"] = True
     out_dir = Path(out) if out else None

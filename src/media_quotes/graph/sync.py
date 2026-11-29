@@ -131,6 +131,14 @@ _DELETE_QUOTE_IDS_CYPHER = (
     "MATCH (q:Quote) WHERE q.canonical_quote_id IN $quote_ids DETACH DELETE q"
 )
 
+_GET_GRAPH_QUOTE_IDS_CYPHER = """
+MATCH (q:Quote)
+WHERE q.topic_id = $topic_id
+  AND ($include_fixtures = true OR q.provenance <> 'fixture')
+  AND ($report_date IS NULL OR q.publication_date = $report_date)
+RETURN q.canonical_quote_id AS quote_id
+"""
+
 
 def _run_write_batch(
     session: GraphSessionProtocol,
@@ -198,8 +206,13 @@ def project_records_to_graph(
                 _run_write_batch(session, cypher, {"rows": list(rows)})
             except Exception as exc:  # one batch failure must not abort the whole sync
                 errors.append(f"Error projecting batch: {exc}")
+            else:
                 if cypher is _MERGE_QUOTES_CYPHER:
-                    quotes_count -= len(rows)
+                    quotes_count += len(rows)
+                    sources_seen.update(row["source_id"] for row in rows)
+                    articles_seen.update(row["article_url"] for row in rows)
+                elif cypher is _MERGE_SPEAKERS_CYPHER:
+                    speakers_seen.update(row["speaker_key"] for row in rows)
             rows.clear()
         pending = 0
 
@@ -263,10 +276,6 @@ def project_records_to_graph(
                     "provenance": provenance_value,
                 }
             )
-            quotes_count += 1
-            sources_seen.add(source_id)
-            articles_seen.add(article_url)
-
             speaker = str(_get_val(rec, "speaker") or "").strip()
             if speaker:
                 speaker_key = _normalize_speaker_key(speaker)
@@ -279,7 +288,6 @@ def project_records_to_graph(
                             "provenance": provenance_value,
                         }
                     )
-                    speakers_seen.add(speaker_key)
 
             for term in _get_val(rec, "matched_terms") or []:
                 term_clean = re.sub(r"[^\w\s-]", "", str(term).strip().lower())
@@ -337,33 +345,35 @@ def project_records_to_graph(
     report_date_str = (
         report_date.isoformat() if isinstance(report_date, date) else str(report_date or "")
     )
-    try:
-        _run_write_batch(
-            session,
-            _WRITE_SYNC_METADATA_CYPHER,
-            {
-                "key": _metadata_key(
-                    topic_id=topic_id,
-                    provenance=provenance,
-                    scope=scope,
-                    report_date=report_date_str,
-                ),
-                "scope": scope,
-                "topic_id": topic_id,
-                "provenance": provenance,
-                "report_date": report_date_str,
-                "run_id": run_id or f"adhoc-{uuid4()}",
-                "last_synced_at": datetime.now(UTC).isoformat(),
-                "quotes_projected": stats.quotes_projected,
-                "sources_projected": stats.sources_projected,
-                "articles_projected": stats.articles_projected,
-                "speakers_projected": stats.speakers_projected,
-                "fixture_records_skipped": stats.fixture_records_skipped,
-                "error_count": len(stats.errors),
-            },
-        )
-    except Exception as exc:
-        errors.append(f"Error writing sync metadata: {exc}")
+    if not (quotes_count == 0 and errors):
+        # A wholly failed projection must not publish fresh sync metadata.
+        try:
+            _run_write_batch(
+                session,
+                _WRITE_SYNC_METADATA_CYPHER,
+                {
+                    "key": _metadata_key(
+                        topic_id=topic_id,
+                        provenance=provenance,
+                        scope=scope,
+                        report_date=report_date_str,
+                    ),
+                    "scope": scope,
+                    "topic_id": topic_id,
+                    "provenance": provenance,
+                    "report_date": report_date_str,
+                    "run_id": run_id or f"adhoc-{uuid4()}",
+                    "last_synced_at": datetime.now(UTC).isoformat(),
+                    "quotes_projected": stats.quotes_projected,
+                    "sources_projected": stats.sources_projected,
+                    "articles_projected": stats.articles_projected,
+                    "speakers_projected": stats.speakers_projected,
+                    "fixture_records_skipped": stats.fixture_records_skipped,
+                    "error_count": len(stats.errors),
+                },
+            )
+        except Exception as exc:
+            errors.append(f"Error writing sync metadata: {exc}")
     try:
         _run_write_batch(session, _DELETE_LEGACY_METADATA_CYPHER, {})
     except Exception as exc:
@@ -393,9 +403,7 @@ def sync_postgres_to_graph(
            qc.section AS section_id,
            coalesce(obs.is_obsolete, false) AS is_obsolete,
            obs.reason AS obsolete_reason,
-           (SELECT array_agg(cq.canonical_quote_id ORDER BY cq.canonical_quote_id)
-            FROM quotes cq
-            WHERE cq.quote_id = ANY(obs.superseded_by)) AS superseded_by,
+           coalesce(obs.superseded_by, ARRAY[]::text[]) AS superseded_by,
            q.quote_metadata->>'notes' AS notes,
            a.canonical_url AS article_url,
            a.title AS article_name,
@@ -420,13 +428,22 @@ def sync_postgres_to_graph(
         LIMIT 1
     ) qc ON true
     LEFT JOIN LATERAL (
-        SELECT is_obsolete, reason, superseded_by
-        FROM obsolescence_flags
-        WHERE quote_id = q.quote_id
-        ORDER BY created_at DESC
+        SELECT flag.is_obsolete,
+               flag.reason,
+               coalesce(
+                   array_agg(cq.canonical_quote_id ORDER BY cq.canonical_quote_id)
+                       FILTER (WHERE cq.quote_id IS NOT NULL),
+                   ARRAY[]::text[]
+               ) AS superseded_by
+        FROM obsolescence_flags flag
+        LEFT JOIN quotes cq ON cq.quote_id = ANY(flag.superseded_by)
+        WHERE flag.quote_id = q.quote_id
+        GROUP BY flag.quote_id, flag.is_obsolete, flag.reason, flag.created_at
+        ORDER BY flag.created_at DESC
         LIMIT 1
     ) obs ON true
     WHERE q.verification_status = 'verified'
+      AND q.topic_status = 'accepted'
       AND q.topic_id = :topic_id
       AND (CAST(:report_date AS DATE) IS NULL OR a.publication_date = CAST(:report_date AS DATE))
       AND (:include_fixtures = true OR q.provenance <> 'fixture')
@@ -437,7 +454,40 @@ def sync_postgres_to_graph(
         "include_fixtures": include_fixtures,
     }
     with engine.connect() as conn:
-        result = conn.execute(text(query), params)
+        # Reuse the exact projection filter so the two sources cannot drift apart.
+        # `query` is a fixed local literal; all operator input is bound via `params`.
+        live_ids = {
+            str(row[0])
+            for row in conn.execute(
+                text(f"SELECT quote_id FROM ({query}) AS projected"),  # noqa: S608
+                params,
+            )
+        }
+        report_date_param = (
+            report_date.isoformat()
+            if isinstance(report_date, date)
+            else str(report_date or "") or None
+        )
+        try:
+            graph_rows = session.run(
+                _GET_GRAPH_QUOTE_IDS_CYPHER,
+                {
+                    "topic_id": topic_id,
+                    "include_fixtures": include_fixtures,
+                    "report_date": report_date_param,
+                },
+            ).data()
+        except Exception as exc:
+            raise RuntimeError(f"Neo4j stale-quote scan failed: {exc}") from exc
+        stale_ids = sorted({str(row["quote_id"]) for row in graph_rows} - live_ids)
+        if stale_ids:
+            delete_quote_ids_from_graph(session, stale_ids)
+
+        result = (
+            conn.execution_options(stream_results=True)
+            .execute(text(query), params)
+            .yield_per(_BATCH_SIZE)
+        )
         return project_records_to_graph(
             (dict(row) for row in result.mappings()),
             session,

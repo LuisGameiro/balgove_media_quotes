@@ -6,6 +6,7 @@ the Neo4j session/driver semantics.
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -48,9 +49,12 @@ def consume_write(result: GraphResultProtocol) -> None:
     summary = result.consume()
     if summary is None:
         raise RuntimeError("Neo4j write returned no summary")
-    status_objects = getattr(summary, "gql_status_objects", None)
-    if status_objects is None:  # Neo4j Python driver < 6
-        status_objects = getattr(summary, "notifications", ()) or ()
+    status_objects = list(getattr(summary, "gql_status_objects", None) or ())
+    if not status_objects:
+        # Older drivers expose only `notifications`, which mirrors gql_status_objects on v6.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            status_objects = list(getattr(summary, "notifications", ()) or ())
     for status_object in status_objects:
         severity = getattr(status_object, "severity", "")
         # Neo4j 6 exposes severity as an enum-like value; earlier drivers use a string.

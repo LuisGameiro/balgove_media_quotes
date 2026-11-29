@@ -12,7 +12,7 @@ import hashlib
 import json
 import math
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -350,7 +350,7 @@ def apply_speaker_proposals(
         session,
         run_id=run_id,
         pipeline="data_audit",
-        partition_date=datetime.now().date(),
+        partition_date=datetime.now(UTC).date(),
         stats={"speakers_applied": len(proposals)},
         commit=False,
     )
@@ -431,7 +431,7 @@ def audit_data(
         "findings": deterministic_findings(
             stored,
             byline="",
-            needs_translation=bool(getattr(settings, "translation_mode", "off") != "off"),
+            needs_translation=settings.translation_mode == "translate",
         ),
         "articles": [],
         "notice": "Report only. No quote, digest or export is changed unless --apply is given.",

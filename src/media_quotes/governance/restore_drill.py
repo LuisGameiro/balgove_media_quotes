@@ -27,20 +27,9 @@ def verify_export_integrity(
         duplicates = sorted(quote_id for quote_id, count in counts.items() if count > 1)
         if duplicates:
             reasons.append(f"duplicate_{label}:{','.join(duplicates[:5])}")
-    fields = (
-        "content_hash",
-        "quote_text_original",
-        "publication_date",
-        "verification",
-        "quote_text_en",
-        "section_id",
-        "is_obsolete",
-        "speaker",
-        "source_id",
-    )
 
-    def signature(item: ExportQuoteRecord) -> tuple[Any, ...]:
-        return tuple(getattr(item, field, None) for field in fields)
+    def signature(item: ExportQuoteRecord) -> dict[str, Any]:
+        return item.model_dump(mode="json")
 
     original_map = {item.quote_id: signature(item) for item in original}
     restored_map = {item.quote_id: signature(item) for item in restored}

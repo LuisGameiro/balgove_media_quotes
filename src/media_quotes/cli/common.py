@@ -216,6 +216,10 @@ def _version_manifest(
         "gold_set_version": settings.gold_set_version,
         "registry_sha256": _registry_sha256(settings),
         "sections_sha256": _sha256_file(settings.sections_csv),
+        "topic_rules_sha256": _sha256_file(settings.topic_rules_path),
+        "topic_pack_sha256": _sha256_file(
+            settings.topics_dir / f"{topic_id or settings.active_topic}.json"
+        ),
         "active_topic": topic_id or getattr(settings, "active_topic", DEFAULT_TOPIC_ID),
         "source_mode": source_mode,
         "fixture_replay": source_mode == "fixtures",
@@ -265,10 +269,12 @@ def run_scope(
         parts.append(f"p-{require_safe_id(provenance, 'provenance')}")
     if tier is not None:
         parts.append(f"t{tier}")
-        if run_id:
-            parts.append(f"r-{content_hash([run_id])[:8]}")
     if source_ids:
         parts.append(f"s-{content_hash(sorted(source_ids))[:8]}")
+        if run_id:
+            parts.append(f"r-{content_hash([run_id])[:8]}")
+    elif tier is not None and run_id:
+        parts.append(f"r-{content_hash([run_id])[:8]}")
     return require_safe_id("-".join(parts), "scope")
 
 
@@ -281,11 +287,14 @@ def _run_id(
     source_mode: str = "fixtures",
     scope: str | None = None,
 ) -> str:  # pragma: no cover
+    manifest = _version_manifest(settings, topic_id, source_mode=source_mode)
     parts = [
         "run-v1",
         report_date.isoformat(),
         str(settings.report_window_days),
-        _version_manifest(settings)["registry_sha256"],
+        manifest["registry_sha256"],
+        manifest["topic_rules_sha256"],
+        manifest["topic_pack_sha256"],
     ]
     if topic_id and topic_id != DEFAULT_TOPIC_ID:
         parts.append(topic_id)

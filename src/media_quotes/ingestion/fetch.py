@@ -197,14 +197,12 @@ class TokenBucket:
         return True
 
 
-def assert_fetch_permitted(row: SourceRegistryRow, *, track_a_approved: bool) -> None:
-    """T0 gate + explicit Track A approval: refuses every unapproved source."""
-    if not track_a_approved:
-        raise SourceNotPermitted(f"source '{row.source_id}' has no Track A approval (A4)")
+def assert_fetch_permitted(row: SourceRegistryRow) -> None:
+    """T0 gate: ``row.usable`` is the single rights approval; refuse every other source."""
     if not row.usable:
         raise SourceNotPermitted(
-            f"source '{row.source_id}' is not usable: enabled={row.enabled}, "
-            f"rights={row.rights_status}, access={row.access_mode}"
+            f"source '{row.source_id}' is not usable (no Track A approval): "
+            f"enabled={row.enabled}, rights={row.rights_status}, access={row.access_mode}"
         )
 
 
@@ -289,7 +287,9 @@ async def fetch_bytes(
     *,
     row: SourceRegistryRow,
     policy: FetchPolicy,
-    track_a_approved: bool,
+    # Explicit opt-out used by boundary diagnostics to prove an unapproved fetch is refused.
+    # It can only veto, never grant: row.usable in assert_fetch_permitted is the sole gate.
+    track_a_approved: bool | None = None,
     bucket: TokenBucket | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     clock: Callable[[], float] | float | None = None,
@@ -299,7 +299,9 @@ async def fetch_bytes(
     redirect_hosts: frozenset[str] = frozenset(),
 ) -> tuple[bytes, str]:
     """Fetch raw article bytes and return (bytes, sha256). Never used without approval."""
-    assert_fetch_permitted(row, track_a_approved=track_a_approved)
+    if track_a_approved is False:
+        raise SourceNotPermitted(f"source '{row.source_id}' has no Track A approval (A4)")
+    assert_fetch_permitted(row)
     token_bucket = bucket or TokenBucket(policy.requests_per_second)
 
     if callable(clock):

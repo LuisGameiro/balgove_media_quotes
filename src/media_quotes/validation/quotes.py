@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import jsonschema
 
+from ..enums import APPROVED_RIGHTS, PERMITTED_ACCESS
+
 # jsonschema's built-in `date` check uses the stdlib, but `date-time` and `uri` need the
 # optional format extras. Register stdlib-backed checks so an unformatted validator never
 # silently accepts a broken timestamp or URL (no extra dependency or lockfile churn).
@@ -94,6 +96,14 @@ def check_quotes(
                     errors.append(f"{where}: source_tier does not match sources.csv")
                 if source["rights_status"] == "blocked":
                     errors.append(f"{where}: quote cannot be stored from a blocked source")
+                elif (
+                    source["rights_status"] not in APPROVED_RIGHTS
+                    or source["access_mode"] not in PERMITTED_ACCESS
+                ):
+                    errors.append(
+                        f"{where}: quote cannot be stored from an unapproved source "
+                        f"(rights={source['rights_status']!r}, access={source['access_mode']!r})"
+                    )
 
             if record.get("section_id") not in sections:
                 errors.append(f"{where}: unknown section_id {record.get('section_id')!r}")

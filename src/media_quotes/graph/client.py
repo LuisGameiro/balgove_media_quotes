@@ -9,6 +9,14 @@ from typing import cast
 from ..config import Settings
 from .protocol import GraphDriverProtocol, GraphSessionProtocol
 
+# Graph is an optional extra; only a real driver can raise Neo4jError when it is installed.
+try:
+    from neo4j.exceptions import Neo4jError as _Neo4jError
+
+    _CONNECTIVITY_ERRORS: tuple[type[BaseException], ...] = (_Neo4jError, OSError)
+except ImportError:  # pragma: no cover - graph extra not installed
+    _CONNECTIVITY_ERRORS = (OSError,)
+
 
 def get_driver(settings: Settings) -> GraphDriverProtocol:
     """Instantiate a Neo4j driver using the configured settings.
@@ -38,7 +46,7 @@ def graph_connectivity_error(driver: GraphDriverProtocol) -> str | None:
     try:
         driver.verify_connectivity()
         return None
-    except Exception as exc:
+    except _CONNECTIVITY_ERRORS as exc:
         return f"{type(exc).__name__}: {exc}"
 
 

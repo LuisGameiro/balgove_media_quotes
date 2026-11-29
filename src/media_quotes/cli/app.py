@@ -329,6 +329,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="re-enter days recorded as empty (no prefetched refs) on a resume",
     )
     backfill.add_argument(
+        "--retry-partial",
+        dest="retry_partial",
+        action="store_true",
+        help="re-enter days recorded as partial so disclosed gaps can be retried",
+    )
+    backfill.add_argument(
         "--browser",
         action="store_true",
         help="use a real Chrome session for Reuters pages (requires the render dependency group)",
@@ -516,6 +522,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         _do_review,
     )
     from .ops import (
+        _BackfillRequest,
         _do_audit_data,
         _do_audit_quotes,
         _do_backfill,
@@ -819,6 +826,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backfill_kwargs["source_ids"] = set(args.source_ids)
             if getattr(args, "retry_empty", False):
                 backfill_kwargs["retry_empty"] = True
+            if getattr(args, "retry_partial", False):
+                backfill_kwargs["retry_partial"] = True
             if getattr(args, "browser", False):
                 backfill_kwargs["browser"] = True
             if getattr(args, "live", False):
@@ -826,7 +835,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 backfill_kwargs["provenance"] = "live_feed"
             elif getattr(args, "from_blobs", False):
                 backfill_kwargs["source_mode"] = "blobs"
-            return _do_backfill(settings, **backfill_kwargs)
+            return _do_backfill(settings, _BackfillRequest(**backfill_kwargs))
         if command == "graph":
             action = str(getattr(args, "graph_action", "") or "")
             from .graph import (

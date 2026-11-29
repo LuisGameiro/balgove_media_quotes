@@ -13,7 +13,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Final, Protocol, cast
+from typing import Any, Final, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -33,6 +33,14 @@ _FORBIDDEN_PATTERNS = (
     "forget the above",
     "new instructions follow",
     "override the system",
+)
+
+# Model-authored fields only: quote_text is copied verbatim from untrusted source data.
+_AUTHORED_TEXT_FIELDS: Final[tuple[str, ...]] = (
+    "quote_text_en",
+    "inference",
+    "text",
+    "summary",
 )
 
 _REFUSAL_TRIGGERS: Final[tuple[str, ...]] = (
@@ -93,10 +101,6 @@ class LLMDecision(BaseModel):
     incomplete: bool = False
     provider_response_id: str | None = None
     cached: bool = False
-
-
-class LLMClient(Protocol):
-    def respond(self, request: LLMRequest) -> LLMDecision: ...  # pragma: no cover
 
 
 class StructuredQuoteDecision(BaseModel):
@@ -176,17 +180,16 @@ def is_refusal_text(text: str, *, message_refusal: str | None = None) -> bool:
     lowered = text.strip().lower()
     if not lowered:
         return False
-    # Structured JSON is safe only when none of its string values is a refusal.
+    # Structured JSON: only model-authored fields can express a refusal. The native
+    # quote is copied source data and may itself contain refusal-like wording.
     if lowered.startswith("{"):
         with contextlib.suppress(Exception):
             parsed = json.loads(text)
-            if isinstance(parsed, dict) and any(
-                key in parsed for key in ("summary", "inference", "quote_text_en", "text")
-            ):
+            if isinstance(parsed, dict) and any(key in parsed for key in _AUTHORED_TEXT_FIELDS):
                 return any(
-                    _has_refusal_trigger(value.strip().lower())
-                    for value in parsed.values()
-                    if isinstance(value, str)
+                    _has_refusal_trigger(str(parsed[key]).strip().lower())
+                    for key in _AUTHORED_TEXT_FIELDS
+                    if key in parsed and isinstance(parsed[key], str)
                 )
     return _has_refusal_trigger(lowered)
 

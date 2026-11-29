@@ -119,7 +119,6 @@ def discover_historical_articles(
     )
     redirect_hosts = frozenset(config.redirect_hosts)
     initial_hosts = allowed_hosts - redirect_hosts
-    track_a_approved = bool(row.usable and row.license_reference)
     routes = sorted(
         (r for r in config.routes if r.approved and (not r.topic_id or r.topic_id == topic_id)),
         key=lambda r: (r.priority, r.route_id),
@@ -212,7 +211,6 @@ def discover_historical_articles(
                     url,
                     row=row,
                     policy=policy,
-                    track_a_approved=track_a_approved,
                     bucket=effective_bucket,
                     allowed_hosts=allowed_hosts,
                     client=client,

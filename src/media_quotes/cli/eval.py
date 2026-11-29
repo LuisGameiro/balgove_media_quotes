@@ -44,6 +44,28 @@ def _ratio(numerator: int, denominator: int) -> float:  # pragma: no cover
     return round(numerator / denominator, 4) if denominator else 0.0
 
 
+def _metadata_matches(metadata: Any, article: Any) -> bool:
+    """Compare human-labelled title/date/byline with the extracted article metadata."""
+    expected = {
+        "title": str(getattr(article, "expected_title", "") or ""),
+        "publication_date": str(getattr(article, "expected_publication_date", "") or ""),
+        "byline": str(getattr(article, "expected_byline", "") or ""),
+    }
+    if not any(expected.values()):
+        return True
+    actual = metadata if isinstance(metadata, dict) else {}
+    for key, label in expected.items():
+        if not label:
+            continue
+        value = str(actual.get(key) or "")
+        if key == "publication_date":
+            if value[:10] != label[:10]:
+                return False
+        elif normalise_text(value).casefold() != normalise_text(label).casefold():
+            return False
+    return True
+
+
 _BLOB_SCHEME = "blob://"
 
 
@@ -164,6 +186,8 @@ def evaluate_gold_set_report(
     verified = 0
     spans_ok = 0
     metadata_ok = 0
+    metadata_exact_checked = 0
+    metadata_exact_ok = 0
     sections_ok = 0
     sections_checked = 0
     speaker_ok = 0
@@ -243,6 +267,16 @@ def evaluate_gold_set_report(
                 text = str(metadata.get("article_text") or "")
             except (FileNotFoundError, ValueError):
                 text = ""
+
+        if any(
+            (
+                article.expected_title,
+                article.expected_publication_date,
+                article.expected_byline,
+            )
+        ):
+            metadata_exact_checked += 1
+            metadata_exact_ok += int(_metadata_matches(metadata, article))
 
         # Compare the extractor's own attribution with the gold speaker label. Fixture
         # spans are deliberately not used here: they would make this metric tautological.
@@ -472,6 +506,7 @@ def evaluate_gold_set_report(
 
     negatives = gold_data.negative_candidates
     false_quotes = 0
+    negatives_evaluated = 0
     negative_row = next(iter(rows.values()), None)
     negative_flags = dict(negative_row.policy_flags) if negative_row else {}
     for negative in negatives:
@@ -486,6 +521,7 @@ def evaluate_gold_set_report(
         )
         # The junk gate rejects these before publish; a false quote is any one that
         # would nevertheless pass verification.
+        negatives_evaluated += 1
         result = verify_quote(
             candidate,
             quote_text,
@@ -500,6 +536,12 @@ def evaluate_gold_set_report(
 
     # Legacy gold sets contain only relevant articles; they cannot measure false positives.
     topic_evaluated = non_relevant_articles > 0
+    if not negatives:
+        false_quote_rate = 0.0
+    elif not negatives_evaluated:
+        false_quote_rate = 1.0
+    else:
+        false_quote_rate = _ratio(false_quotes, negatives_evaluated)
     metrics: dict[str, Any] = {
         "gold_set_version": gold_set,
         "provenance": provenance,
@@ -510,11 +552,17 @@ def evaluate_gold_set_report(
         "article_recall": _ratio(articles_ok, relevant_articles),
         "quote_recall": _ratio(verified, labels),
         "span_exact_match": _ratio(spans_ok, labels),
-        "metadata_accuracy": _ratio(metadata_ok, labels),
+        "metadata_accuracy": (
+            _ratio(metadata_exact_ok, metadata_exact_checked)
+            if metadata_exact_checked
+            else _ratio(metadata_ok, labels)
+        ),
+        "metadata_exact_checked": metadata_exact_checked,
+        "metadata_exact_ok": metadata_exact_ok,
         "section_accuracy": _ratio(sections_ok, sections_checked),
         "speaker_accuracy": _ratio(speaker_ok, speaker_checked),
         "section_mismatch_controls": section_mismatch_controls,
-        "false_quote_rate": _ratio(false_quotes, max(1, len(negatives))),
+        "false_quote_rate": false_quote_rate,
         "obsolete_precision": held_out_precision,
         "obsolete_eval_note": obsolete_note,
         "consecutive_failures": consecutive_failures,

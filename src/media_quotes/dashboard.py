@@ -15,7 +15,7 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from importlib import import_module
@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from .config import Settings
 
 # Package imports resolve configuration directly. Streamlit may execute this file by
@@ -31,7 +33,7 @@ if TYPE_CHECKING:
 DEFAULT_TOPIC_ID = "ukraine-war"
 
 
-def get_settings() -> Any:
+def get_settings() -> Settings:
     """Resolve settings lazily so script execution needs no import-time sys.path change."""
     if __package__:
         module = import_module(".config", __package__)
@@ -41,7 +43,7 @@ def get_settings() -> Any:
             sys.path.insert(0, src_dir)
         module = import_module("media_quotes.config")
 
-    return module.get_settings()
+    return cast("Settings", module.get_settings())
 
 
 def _attribution_label(speaker: str, byline: str) -> str:
@@ -197,7 +199,8 @@ def _topic_artifact_dirs(root: Path, topic_id: str | None) -> list[Path]:
     return dirs
 
 
-def run_scopes(settings: Any) -> list[str]:
+# SimpleNamespace is accepted for offline tests that supply only the three artifact roots.
+def run_scopes(settings: Settings | SimpleNamespace) -> list[str]:
     """Discover scoped run folders across artifact roots, newest first."""
     found: dict[str, float] = {}
     for root in (settings.audit_dir, settings.export_dir, settings.digest_dir):
@@ -523,10 +526,11 @@ def coverage_from_quotes(
     ]
 
 
-def collected_articles(blob_dir: Path) -> list[dict[str, str]]:
+def collected_articles(blob_dir: Path, proof_dir: Path | None = None) -> list[dict[str, str]]:
     """Collected article metadata from blob sidecars, deduplicated and newest first."""
     paths: list[tuple[Path, str]] = []
-    for root, origin in ((blob_dir, "raw"), (blob_dir.parent / "proof" / "raw", "proof")):
+    proof_root = proof_dir if proof_dir is not None else blob_dir.parent / "proof" / "raw"
+    for root, origin in ((blob_dir, "raw"), (proof_root, "proof")):
         if root.is_dir():
             paths.extend((path, origin) for path in root.rglob("*.meta"))
 
@@ -771,6 +775,19 @@ def database_summary(settings: Settings) -> dict[str, int | str]:  # pragma: no 
     return cast(dict[str, int | str], _db_counts_cached(settings.database_url_value))
 
 
+def _safe_neo4j_uri(uri: str) -> str:
+    parsed = urlsplit(uri)
+    if parsed.username is None and parsed.password is None:
+        return uri
+    host = parsed.hostname or ""
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    netloc = f"{host}:{port}" if port is not None else host
+    return parsed._replace(netloc=netloc).geturl()
+
+
 def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
     """Return Neo4j graph element counts or status if enabled."""
     if not cfg.sync_to_neo4j:
@@ -798,7 +815,7 @@ def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
         driver = get_driver(cfg)
         error = graph_connectivity_error(driver)
         if error is not None:
-            return {"status": "unreachable", "uri": cfg.neo4j_uri, "error": error}
+            return {"status": "unreachable", "uri": _safe_neo4j_uri(cfg.neo4j_uri), "error": error}
         with graph_session(driver, cfg.neo4j_database) as session:
             node_rows = session.run(
                 "MATCH (n) WHERE NOT n:ProjectionMetadata RETURN count(n) AS node_count"
@@ -811,11 +828,14 @@ def graph_projection_summary(cfg: Settings) -> dict[str, Any]:
             "status": "connected",
             "node_count": node_count,
             "relationship_count": edge_count,
-            "uri": cfg.neo4j_uri,
+            "uri": _safe_neo4j_uri(cfg.neo4j_uri),
             **metadata,
         }
     except Exception as exc:
-        return {"status": "error", "error": str(exc)}
+        return {
+            "status": "error",
+            "error": str(exc).replace(cfg.neo4j_uri, _safe_neo4j_uri(cfg.neo4j_uri)),
+        }
     finally:
         if driver is not None:
             driver.close()
@@ -858,7 +878,7 @@ def graph_views(
         driver = get_driver(cfg)
         error = graph_connectivity_error(driver)
         if error is not None:
-            return {"status": "unreachable", "uri": cfg.neo4j_uri, "error": error}
+            return {"status": "unreachable", "uri": _safe_neo4j_uri(cfg.neo4j_uri), "error": error}
         with graph_session(driver, cfg.neo4j_database) as session:
             return {
                 "status": "connected",
@@ -875,7 +895,10 @@ def graph_views(
                 ),
             }
     except Exception as exc:
-        return {"status": "error", "error": str(exc)}
+        return {
+            "status": "error",
+            "error": str(exc).replace(cfg.neo4j_uri, _safe_neo4j_uri(cfg.neo4j_uri)),
+        }
     finally:
         if driver is not None:
             driver.close()
@@ -897,7 +920,21 @@ else:  # pragma: no cover - Streamlit is optional for CLI imports
     _db_counts_cached = _make_db_counts_cached(_db_counts_by_hash)
 
 
-def _session_active(state: Any, now: float) -> bool:
+def _seed_cookie_auth(
+    state: MutableMapping[str, Any], token: str, now: float, password: str, token_secret: str
+) -> bool:
+    if (
+        token
+        and not state.get("authenticated", False)
+        and _verify_auth_token(token, password, token_secret)
+    ):
+        state["authenticated"] = True
+        state["auth_time"] = now
+        return True
+    return False
+
+
+def _session_active(state: MutableMapping[str, Any], now: float) -> bool:
     """True only for an authenticated session inside the 8-hour auth_time window."""
     if not isinstance(state, Mapping) or not state.get("authenticated", False):
         return False
@@ -1192,7 +1229,7 @@ def _render_quotes(export_dir: Path, topic: str) -> None:
 def _render_articles(blob_dir: Path, sources: list[dict[str, str]]) -> None:
     with st.container(border=True):
         st.subheader("Collected articles")
-        rows = collected_articles_cached(blob_dir)
+        rows = collected_articles_cached(blob_dir, blob_dir.parent / "proof" / "raw")
         if not rows:
             st.write("No collected article metadata found.")
             return
@@ -1479,24 +1516,36 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
 
         def _on_cookie_change() -> None:
             token = (st.session_state.get(COOKIE_BRIDGE_KEY) or {}).get("token") or ""
-            if token and _verify_auth_token(str(token), password_val or "", token_secret_val or ""):
-                st.session_state["authenticated"] = True
-                st.session_state["auth_time"] = time.time()
-                if hasattr(st, "rerun"):
-                    st.rerun()
+            if _seed_cookie_auth(
+                st.session_state,
+                str(token),
+                time.time(),
+                password_val or "",
+                token_secret_val or "",
+            ) and hasattr(st, "rerun"):
+                st.rerun()
 
         _mount_auth_cookie(str(write_cookie), _on_cookie_change)
         cookie_state = state.get(COOKIE_BRIDGE_KEY) or {}
         cookie_token = "" if clear_cookie else str(cookie_state.get("token") or "")
-        if cookie_token and _verify_auth_token(
-            cookie_token, password_val or "", token_secret_val or ""
-        ):
-            state["authenticated"] = True
-            state["auth_time"] = now
+        _seed_cookie_auth(
+            state,
+            cookie_token,
+            now,
+            password_val or "",
+            token_secret_val or "",
+        )
 
         if not _session_active(state, now):
             state.pop("auth_time", None)
             state["authenticated"] = False
+            _seed_cookie_auth(
+                state,
+                cookie_token,
+                now,
+                password_val or "",
+                token_secret_val or "",
+            )
 
         if not state.get("authenticated", False):
             # This viewer's lockout never affects another viewer's session.

@@ -40,7 +40,6 @@ DEFAULT_TOPIC_ID = "ukraine-war"
 DEFAULT_TOPICS_DIR = PROJECT_ROOT / "data" / "topics"
 
 _TOPIC_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
-_SECTION_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 class TopicSection(BaseModel):

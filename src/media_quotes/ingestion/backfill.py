@@ -26,7 +26,6 @@ from ..cli.common import (
     _queue_lock,
 )
 from ..config import DEFAULT_TOPIC_ID, Settings
-from ..db.locking import advisory_lock
 from ..exceptions import BudgetExceededError, ConfigError
 from ..observability import observation_span
 from ..pipeline import run_daily_pipeline
@@ -99,6 +98,7 @@ def _summarise(
     fetched: int,
     max_cost: float,
     retry_empty: bool,
+    retry_partial: bool = False,
     paid_calls: int = 0,
     call_stats: dict[str, int] | None = None,
     orchestrator_run_id: str | None = None,
@@ -121,6 +121,7 @@ def _summarise(
         "issues": list(manifest.get("issues", [])),
         "max_cost": max_cost,
         "retry_empty": retry_empty,
+        "retry_partial": retry_partial,
         "paid_calls": paid_calls,
         "call_stats": dict(call_stats or {}),
         "completed": completed,
@@ -164,7 +165,11 @@ def _collect_source(
         if browser and source_id == "reuters":
             profile_dir = settings.blob_dir.parent / "private" / "reuters-browser"
             profile_dir.mkdir(parents=True, exist_ok=True)
-            browser_session = BrowserPageFetcher(row, profile_dir=profile_dir)
+            browser_session = BrowserPageFetcher(
+                row,
+                profile_dir=profile_dir,
+                extra_hosts=frozenset(config.content_hosts) | frozenset(config.redirect_hosts),
+            )
             browser_session.__enter__()
             page_fetcher = browser_session.fetch
         archive_policy = policy.model_copy(
@@ -195,8 +200,6 @@ def _collect_source(
                 {"url": article.url, "title": article.title, "published": article.published}
             )
         if not items:
-            if browser_session is not None:
-                browser_session.__exit__(None, None, None)
             return source_id, refs, discovered, fetched, issues, True
         articles = fetch_url_documents(
             row,
@@ -235,13 +238,15 @@ def _collect_source(
                 except ValueError:
                     issues.append(f"{source_id}: undated article {fetched_article.url}")
                     continue
-                verified[fetched_article.url] = day.isoformat()
                 if day.isoformat() not in pending_dates:
                     issues.append(
                         f"{source_id}: out-of-window or completed article "
                         f"{fetched_article.url} published {day}"
                     )
                     continue
+                # Only cache a date after it agrees with the requested window. A transient
+                # metadata error must not suppress the URL on every later backfill.
+                verified[fetched_article.url] = day.isoformat()
                 ref = f"fixture://{source_id}/{Path(fetched_article.blob_path).name}"
                 refs.setdefault(day.isoformat(), {}).setdefault(source_id, []).append(ref)
                 fetched += 1
@@ -281,28 +286,28 @@ def run_historical_backfill(
     topic_id: str | None = None,
     source_ids: set[str] | None = None,
     retry_empty: bool = False,
+    retry_partial: bool = False,
     allow_paid: bool = False,
     browser: bool = False,
     orchestrator_run_id: str | None = None,
     cancel_check: Any | None = None,
 ) -> dict[str, Any]:
-    """Run a backfill under the shared lock and an optional tracing span."""
-    with (
-        advisory_lock(settings),
-        observation_span(
-            settings,
-            "mq.historical_backfill",
-            {
-                "start": start.isoformat(),
-                "end": end.isoformat(),
-                "topic_id": str(
-                    topic_id
-                    or getattr(settings, "active_topic", DEFAULT_TOPIC_ID)
-                    or DEFAULT_TOPIC_ID
-                ),
-                "sources": str(len(source_ids)) if source_ids is not None else "all",
-            },
-        ),
+    """Run a backfill under an optional tracing span.
+
+    No outer advisory lock: discovery spans days and the per-day ``run_daily_pipeline``
+    takes the shared lock only while persisting, so the daemon is not starved.
+    """
+    with observation_span(
+        settings,
+        "mq.historical_backfill",
+        {
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "topic_id": str(
+                topic_id or getattr(settings, "active_topic", DEFAULT_TOPIC_ID) or DEFAULT_TOPIC_ID
+            ),
+            "sources": str(len(source_ids)) if source_ids is not None else "all",
+        },
     ):
         return _run_historical_backfill_impl(
             settings,
@@ -312,6 +317,7 @@ def run_historical_backfill(
             topic_id=topic_id,
             source_ids=source_ids,
             retry_empty=retry_empty,
+            retry_partial=retry_partial,
             allow_paid=allow_paid,
             browser=browser,
             orchestrator_run_id=orchestrator_run_id,
@@ -328,6 +334,7 @@ def _run_historical_backfill_impl(
     topic_id: str | None = None,
     source_ids: set[str] | None = None,
     retry_empty: bool = False,
+    retry_partial: bool = False,
     allow_paid: bool = False,
     browser: bool = False,
     orchestrator_run_id: str | None = None,
@@ -375,7 +382,11 @@ def _run_historical_backfill_impl(
     completed: dict[str, Any] = manifest.setdefault("completed", {})
     issues: list[str] = manifest.setdefault("issues", [])
     days = [start + timedelta(days=offset) for offset in range((end - start).days + 1)]
-    done_statuses = _DONE_STATUSES if retry_empty else _DONE_STATUSES | {"empty"}
+    done_statuses = {"succeeded"}
+    if not retry_empty:
+        done_statuses.add("empty")
+    if not retry_partial:
+        done_statuses.add("partial")
     pending = [
         day for day in days if completed.get(day.isoformat(), {}).get("status") not in done_statuses
     ]
@@ -390,6 +401,7 @@ def _run_historical_backfill_impl(
             fetched=0,
             max_cost=max_cost,
             retry_empty=retry_empty,
+            retry_partial=retry_partial,
             paid_calls=meter.calls if meter is not None else 0,
             call_stats=meter.stats() if meter is not None else {},
             orchestrator_run_id=orchestrator_run_id,
@@ -539,6 +551,7 @@ def _run_historical_backfill_impl(
         fetched=fetched,
         max_cost=max_cost,
         retry_empty=retry_empty,
+        retry_partial=retry_partial,
         paid_calls=meter.calls if meter is not None else 0,
         call_stats=meter.stats() if meter is not None else {},
         orchestrator_run_id=orchestrator_run_id,

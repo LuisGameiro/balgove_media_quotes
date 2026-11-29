@@ -21,10 +21,20 @@ def _lock_key(namespace: str) -> int:
     return int.from_bytes(digest, byteorder="big", signed=True)
 
 
+def _is_lock_timeout(exc: BaseException) -> bool:
+    """Recognise psycopg lock/statement timeouts by SQLSTATE without importing driver errors."""
+    return getattr(exc, "sqlstate", None) in {"55P03", "57014"}
+
+
 @contextmanager
-def advisory_lock(settings: Settings, namespace: str = ARTIFACT_WRITE_LOCK) -> Iterator[None]:
-    """Hold the shared artifact-write lock, or no-op in offline/single-host mode."""
-    if not (settings.persist_to_postgres and settings.multi_host):
+def advisory_lock(
+    settings: Settings,
+    namespace: str = ARTIFACT_WRITE_LOCK,
+    *,
+    persist: bool | None = None,
+) -> Iterator[None]:
+    """Hold the shared artifact-write lock, or no-op when persistence is off."""
+    if not (settings.persist_to_postgres if persist is None else persist):
         yield
         return
 
@@ -45,17 +55,29 @@ def advisory_lock(settings: Settings, namespace: str = ARTIFACT_WRITE_LOCK) -> I
     import psycopg
 
     url = settings.database_url_value.replace("postgresql+psycopg://", "postgresql://", 1)
+    options: str | None = None
+    if settings.postgres_statement_timeout_ms > 0:
+        # Bound the blocking pg_advisory_lock so one long run cannot wedge other hosts.
+        ms = settings.postgres_statement_timeout_ms
+        options = f"-c lock_timeout={ms} -c statement_timeout={ms}"
     connection = psycopg.connect(
-        url, connect_timeout=settings.postgres_connect_timeout, autocommit=True
+        url,
+        connect_timeout=settings.postgres_connect_timeout,
+        autocommit=True,
+        options=options,
     )
     _held.depth = 1
     _held.key = key
     try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_try_advisory_lock(%s)", (key,))
-            row = cursor.fetchone()
-        if row is None or not row[0]:
-            raise ConfigError(f"could not acquire advisory lock: {namespace}")
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_advisory_lock(%s)", (key,))
+        except Exception as exc:
+            if _is_lock_timeout(exc):
+                raise ConfigError(
+                    f"timed out acquiring advisory lock for namespace {namespace!r}"
+                ) from exc
+            raise
         try:
             yield
         finally:

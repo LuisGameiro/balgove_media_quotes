@@ -43,6 +43,9 @@ class GoldArticle(BaseModel):
     publication_date: str
     relevant: bool
     quotes: list[GoldQuoteLabel] = Field(default_factory=list)
+    expected_title: str = ""
+    expected_publication_date: str = ""
+    expected_byline: str = ""
 
 
 class NegativeCandidate(BaseModel):

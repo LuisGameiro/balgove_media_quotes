@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import atexit
 import functools
 import logging
 import re
 import sys
 from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
-from typing import Any, ParamSpec, TypeVar
+from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
 
 import structlog
 
 from .config import Settings
+
+if TYPE_CHECKING:
+    from opentelemetry.trace import Tracer
 
 _SENSITIVE_PATTERNS = (
     "password",
@@ -80,10 +84,10 @@ redact_sensitive = redact_event_dict
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
-_active_tracer: Any | None = None
+_active_tracer: Tracer | None = None
 
 
-def get_tracer() -> Any | None:
+def get_tracer() -> Tracer | None:
     """Return the tracer installed by configure_tracing, if tracing is enabled."""
     return _active_tracer
 
@@ -139,7 +143,7 @@ def configure_logging(settings: Settings, force: bool = True) -> None:
     )
 
 
-def configure_tracing(settings: Settings) -> Any | None:
+def configure_tracing(settings: Settings) -> Tracer | None:
     """Configure OpenTelemetry tracing if enabled; return the tracer when active."""
     global _active_tracer
     _active_tracer = None
@@ -158,7 +162,17 @@ def configure_tracing(settings: Settings) -> Any | None:
         else:
             exporter = export.ConsoleSpanExporter()
         provider.add_span_processor(export.BatchSpanProcessor(exporter))
-        trace.set_tracer_provider(provider)
+        try:
+            trace.set_tracer_provider(provider)
+        except Exception as exc:
+            # Another library installed a provider first; OpenTelemetry refuses overrides.
+            logging.getLogger(__name__).warning(
+                "OTEL_ENABLED=true but a tracer provider is already installed (%s); "
+                "using the existing provider",
+                exc,
+            )
+        else:
+            atexit.register(provider.shutdown)
         _active_tracer = trace.get_tracer("media_quotes")
         return _active_tracer
     except ImportError:
@@ -169,11 +183,12 @@ def configure_tracing(settings: Settings) -> Any | None:
         return None
 
 
+# Process-wide dedupe state stays module-level so callers can inspect/reset it directly.
 _CONFIGURED_SIGNATURE: tuple[Any, ...] | None = None
-_CONFIGURED_TRACER: Any | None = None
+_CONFIGURED_TRACER: Tracer | None = None
 
 
-def configure_observability(settings: Settings, force: bool = True) -> Any | None:
+def configure_observability(settings: Settings, force: bool = True) -> Tracer | None:
     """Configure logging/tracing once per distinct settings signature unless forced."""
     global _CONFIGURED_SIGNATURE, _CONFIGURED_TRACER
     signature = (

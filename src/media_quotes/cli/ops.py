@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -78,23 +78,48 @@ def _observed_cache_rate(
     return min(1.0, max(0.0, 1.0 - paid / attempted))
 
 
+@dataclass(frozen=True, slots=True)
+class _BackfillRequest:
+    """Grouped keyword arguments for :func:`_do_backfill`."""
+
+    start: date
+    end: date
+    dry_run: bool
+    max_cost: float | None
+    execute: bool = False
+    topic_id: str | None = None
+    source_mode: str = "fixtures"
+    provenance: AcquisitionProvenance = "fixture"
+    source_ids: set[str] | None = None
+    retry_empty: bool = False
+    retry_partial: bool = False
+    allow_paid: bool = False
+    max_calls: int | None = None
+    browser: bool = False
+
+
 def _do_backfill(  # pragma: no cover
     settings: Settings,
-    *,
-    start: date,
-    end: date,
-    dry_run: bool,
-    max_cost: float | None,
-    execute: bool = False,
-    topic_id: str | None = None,
-    source_mode: str = "fixtures",
-    provenance: AcquisitionProvenance = "fixture",
-    source_ids: set[str] | None = None,
-    retry_empty: bool = False,
-    allow_paid: bool = False,
-    max_calls: int | None = None,
-    browser: bool = False,
+    request: _BackfillRequest | None = None,
+    **legacy: Any,
 ) -> int:
+    # shortcut: untyped legacy kwargs stay accepted, drop when every caller passes _BackfillRequest.
+    if request is None:
+        request = _BackfillRequest(**legacy)
+    start = request.start
+    end = request.end
+    dry_run = request.dry_run
+    max_cost = request.max_cost
+    execute = request.execute
+    topic_id = request.topic_id
+    source_mode = request.source_mode
+    provenance = request.provenance
+    source_ids = request.source_ids
+    retry_empty = request.retry_empty
+    retry_partial = request.retry_partial
+    allow_paid = request.allow_paid
+    max_calls = request.max_calls
+    browser = request.browser
     if end < start:
         raise ConfigError("--to must not precede --from")
     span = (end - start).days + 1
@@ -164,6 +189,8 @@ def _do_backfill(  # pragma: no cover
             else "paid inference is disabled; actual paid calls are zero (operator cap only)"
         )
         print(f"Archive backfill: {note}.")
+        if max_cost is not None:
+            budget_gate(estimate, max_cost)  # the cost ceiling applies to live runs too
     elif max_cost is not None:
         note = budget_gate(estimate, max_cost)
     print(
@@ -199,6 +226,7 @@ def _do_backfill(  # pragma: no cover
                     # for the estimate and row resolution above.
                     source_ids=source_ids,
                     retry_empty=retry_empty,
+                    retry_partial=retry_partial,
                     allow_paid=allow_paid,
                     browser=browser,
                 )

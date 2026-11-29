@@ -105,7 +105,6 @@ async def fetch_feed_documents_async(
                 f"feed URL host {feed_host!r} is not registered for source {row.source_id!r}"
             )
         effective_hosts = permitted_hosts
-        track_a_approved = bool(row.usable and row.license_reference)
 
         # Share one bucket across the feed and every article so the rate limit applies.
         effective_bucket = bucket or TokenBucket(policy.requests_per_second)
@@ -118,7 +117,6 @@ async def fetch_feed_documents_async(
                 feed_url,
                 row=row,
                 policy=policy,
-                track_a_approved=track_a_approved,
                 check_dns=True,
                 bucket=effective_bucket,
                 allowed_hosts=effective_hosts,
@@ -144,7 +142,6 @@ async def fetch_feed_documents_async(
                             child_url,
                             row=row,
                             policy=policy,
-                            track_a_approved=track_a_approved,
                             check_dns=True,
                             bucket=effective_bucket,
                             allowed_hosts=effective_hosts,
@@ -186,7 +183,6 @@ async def fetch_feed_documents_async(
                         url,
                         row=row,
                         policy=policy,
-                        track_a_approved=track_a_approved,
                         check_dns=True,
                         bucket=effective_bucket,
                         allowed_hosts=effective_hosts,
@@ -260,9 +256,8 @@ async def fetch_url_documents_async(
 
     async def run() -> list[FetchedArticle]:
         permitted_hosts = allowed_hosts_for(row) | extra_hosts
-        track_a_approved = bool(row.usable and row.license_reference)
         if page_fetcher is not None:
-            assert_fetch_permitted(row, track_a_approved=track_a_approved)
+            assert_fetch_permitted(row)
         effective_bucket = bucket or TokenBucket(policy.requests_per_second)
         client_kwargs = policy.client_kwargs()
         if transport is not None:
@@ -295,7 +290,6 @@ async def fetch_url_documents_async(
                                 url,
                                 row=row,
                                 policy=policy,
-                                track_a_approved=track_a_approved,
                                 check_dns=True,
                                 bucket=effective_bucket,
                                 allowed_hosts=permitted_hosts,

@@ -53,14 +53,17 @@ class SourceAdapter:
 
     @property
     def extractor_hints(self) -> ExtractorHints | None:
+        """Per-source extraction overrides, when configured."""
         return self.source_config.extractor_hints if self.source_config is not None else None
 
     @property
     def permitted(self) -> bool:  # pragma: no cover
+        """Whether the registry row grants this source permission."""
         return self.row.usable
 
     @property
     def mode(self) -> str:  # pragma: no cover
+        """Current operating mode: 'fixture_replay' or 'live'."""
         return "fixture_replay" if self.replay else "live"
 
     def _require_permission(self) -> None:  # pragma: no cover
@@ -72,6 +75,7 @@ class SourceAdapter:
             )
 
     def discover(self, start: date, end: date) -> list[str]:  # pragma: no cover
+        """List fixture refs published within ``[start, end]``."""
         self._require_permission()
         refs: list[str] = []
         for ref in self.fixture_source.list_refs(self.row.source_id):
@@ -94,6 +98,7 @@ class SourceAdapter:
         return refs
 
     def fetch(self, article_ref: str) -> bytes:  # pragma: no cover
+        """Read bytes for a fixture ref; live fetching is unavailable offline."""
         self._require_permission()
         if not article_ref.startswith(_FIXTURE_SCHEME):
             raise NotImplementedError(
@@ -110,6 +115,7 @@ class SourceAdapter:
         source_url: str = "",
         allow_json_fixture: bool = False,
     ) -> dict[str, Any]:  # pragma: no cover
+        """Parse raw source bytes into article metadata and quote spans."""
         self._require_permission()
         return self._parse(
             raw,
@@ -121,10 +127,12 @@ class SourceAdapter:
         )
 
     def extract_quotes(self, text: str) -> list[dict[str, Any]]:  # pragma: no cover
+        """Extract quote spans from article text using the configured topic pack."""
         self._require_permission()
         return _extract_quotes(text, topic_pack=self.topic_pack)
 
     def policy_flags(self) -> dict[str, Any]:  # pragma: no cover
+        """Return the registry row's policy flags."""
         return self.row.policy_flags
 
     def _parse(

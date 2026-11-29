@@ -12,7 +12,7 @@ from datetime import date
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -98,7 +98,7 @@ class Settings(BaseSettings):
     # REPORT_DATE defaults to today but is normally pinned by --date for replay.
     report_date: date = Field(default_factory=date.today)
     backfill_start: date = BACKFILL_START
-    report_window_days: int = REPORT_WINDOW_DAYS
+    report_window_days: int = Field(default=REPORT_WINDOW_DAYS, ge=1)
     gold_set_version: str = GOLD_SET_VERSION
 
     # DEC-10 (docs/04): renderer-enforced rights limits; no change to quotes.schema.json.
@@ -209,6 +209,14 @@ class Settings(BaseSettings):
     def _resolve_path(cls, value: object) -> Path:
         path = Path(str(value))
         return path if path.is_absolute() else PROJECT_ROOT / path
+
+    @field_validator("neo4j_uri")
+    @classmethod
+    def _validate_neo4j_uri(cls, value: str) -> str:
+        parsed = urlsplit(value)
+        if parsed.username is not None or parsed.password is not None:
+            raise ValueError("NEO4J_URI must not contain credentials; use NEO4J_PASSWORD")
+        return value
 
     @field_validator("translation_mode", mode="before")
     @classmethod

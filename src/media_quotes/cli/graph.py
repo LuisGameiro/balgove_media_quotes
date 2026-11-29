@@ -142,7 +142,7 @@ def _do_graph_sync(
                     )
                     return EXIT_FAILURE
                 records = read_jsonl(export_file)
-                allow_fixtures = include_fixtures or provenance == "fixture"
+                allow_fixtures = include_fixtures
                 stats = project_records_to_graph(
                     records,
                     session,

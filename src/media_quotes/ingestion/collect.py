@@ -128,6 +128,26 @@ class _Unset:
 _UNSET = _Unset()
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceContext:
+    """Grouped keyword arguments for :func:`_process_source`."""
+
+    settings: Settings
+    run_id: str
+    window_start: date
+    report_date: date
+    used_quote_ids: set[str]
+    topic_pack: TopicPack | None = None
+    source_config: SourceConfig | None = None
+    source_mode: str = "fixtures"
+    refs: list[str] | None = None
+    provenance: AcquisitionProvenance = "fixture"
+    discovery_route: str = ""
+    gate: TopicGate | _Unset | None = _UNSET
+    judge: JudgeProvider | _Unset | None = _UNSET
+    translator: TranslationProvider | None = None
+
+
 def _load_review_flags(
     settings: Settings, provenance: AcquisitionProvenance = "fixture"
 ) -> list[ObsolescenceFlag]:
@@ -412,21 +432,8 @@ def _translation_for_quote(
 
 def _process_source(  # pragma: no cover
     row: SourceRegistryRow,
-    *,
-    settings: Settings,
-    run_id: str,
-    window_start: date,
-    report_date: date,
-    used_quote_ids: set[str],
-    topic_pack: TopicPack | None = None,
-    source_config: SourceConfig | None = None,
-    source_mode: str = "fixtures",
-    refs: list[str] | None = None,
-    provenance: AcquisitionProvenance = "fixture",
-    discovery_route: str = "",
-    gate: TopicGate | _Unset | None = _UNSET,
-    judge: JudgeProvider | _Unset | None = _UNSET,
-    translator: TranslationProvider | None = None,
+    ctx: _SourceContext | None = None,
+    **legacy: Any,
 ) -> tuple[
     list[ExportQuoteRecord],
     dict[str, Any],
@@ -436,6 +443,23 @@ def _process_source(  # pragma: no cover
     dict[str, dict[str, Any]],
 ]:
     """Process one source through discovery, fixture fetch, two-stage verification and metadata."""
+    # shortcut: untyped legacy kwargs stay accepted, drop when every caller passes _SourceContext.
+    if ctx is None:
+        ctx = _SourceContext(**legacy)
+    settings = ctx.settings
+    run_id = ctx.run_id
+    window_start = ctx.window_start
+    report_date = ctx.report_date
+    used_quote_ids = ctx.used_quote_ids
+    topic_pack = ctx.topic_pack
+    source_config = ctx.source_config
+    source_mode = ctx.source_mode
+    refs = ctx.refs
+    provenance = ctx.provenance
+    discovery_route = ctx.discovery_route
+    gate = ctx.gate
+    judge = ctx.judge
+    translator = ctx.translator
     use_blobs = source_mode in {"blobs", "live"}
     replay = False if use_blobs else _fixture_mode(row, settings)
     active_topic_id = (
@@ -1099,20 +1123,22 @@ def _collect(  # pragma: no cover
                 ]
         found, cov, row_gaps, row_events, row_rejected, row_offsets = _process_source(
             row,
-            settings=settings,
-            run_id=run_id,
-            window_start=window_start,
-            report_date=report_date,
-            used_quote_ids=used_quote_ids,
-            topic_pack=active_pack,
-            source_config=source_configs.get(row.source_id),
-            source_mode="blobs" if source_mode in {"live", "archive"} else source_mode,
-            refs=refs,
-            provenance=row_provenance,
-            discovery_route=discovery_route,
-            gate=gate,
-            judge=judge,
-            translator=translator,
+            _SourceContext(
+                settings=settings,
+                run_id=run_id,
+                window_start=window_start,
+                report_date=report_date,
+                used_quote_ids=used_quote_ids,
+                topic_pack=active_pack,
+                source_config=source_configs.get(row.source_id),
+                source_mode="blobs" if source_mode in {"live", "archive"} else source_mode,
+                refs=refs,
+                provenance=row_provenance,
+                discovery_route=discovery_route,
+                gate=gate,
+                judge=judge,
+                translator=translator,
+            ),
         )
         for error in collector_errors:
             gap = _gap_record(row, f"live collector error: {error}")

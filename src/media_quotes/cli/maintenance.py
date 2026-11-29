@@ -494,6 +494,11 @@ def _do_reverify(settings: Settings, *, execute: bool) -> int:
 
 def _do_purge_fixtures(settings: Settings, *, execute: bool) -> int:
     """Plan by default; with --execute irreversibly delete fixture rows and Quote nodes."""
+    with advisory_lock(settings):
+        return _purge_fixtures_impl(settings, execute=execute)
+
+
+def _purge_fixtures_impl(settings: Settings, *, execute: bool) -> int:
     from sqlalchemy import text
 
     from ..pipeline import default_session_context

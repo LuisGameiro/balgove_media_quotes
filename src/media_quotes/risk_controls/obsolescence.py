@@ -182,9 +182,15 @@ def assess_obsolescence(
     except (TypeError, ValueError):
         confidence = 0.0
     verdict = judge_obsolescence_verdict(judge)
-    if verdict != "confirmed":
+    raw_verdict = _label(judge, "verdict").strip().lower()
+    if verdict == "confirmed":
+        state: ReviewState = triage_obsolescence(confidence)
+    elif raw_verdict in {"escalate", "escalated"}:
+        # An explicit escalation is a real outcome — keep it for human review instead of
+        # dropping it (a low-confidence reject must not silently become a flag).
+        state = "escalated"
+    else:
         return None
-    state: ReviewState = triage_obsolescence(confidence)
     rationale = _label(judge, "rationale") or "Judge confirmed supersession."
     decision_id = f"supersession:{old.quote_id}:{newer.quote_id}"
     evidence = ObsolescenceEvidence(
@@ -227,33 +233,40 @@ def propose_obsolescence(
     """Propose review flags; a human still decides before any quote is hidden.
 
     ``max_pairs`` caps judge calls for money control; ``None`` leaves it uncapped.
-    Deterministic record order is preserved, so the cap always drops the same tail pairs.
+    Records are grouped by normalized speaker, topic and section. Group order and record
+    order are preserved, so the cap always drops the same deterministic tail.
     """
     proposed: list[ObsolescenceFlag] = []
     pairs_evaluated = 0
     pairs_skipped = 0
     cap_reached = False
-    for index, old in enumerate(records):
-        old_speaker = normalise_text((speakers or {}).get(old.quote_id, "")).casefold()
-        for newer in records[index + 1 :]:
-            if speakers is not None:
-                newer_speaker = normalise_text(speakers.get(newer.quote_id, "")).casefold()
-                if not old_speaker or not newer_speaker or old_speaker != newer_speaker:
+    if speakers is None:
+        groups = [list(records)]
+    else:
+        grouped: dict[tuple[str, str, str], list[ExportQuoteRecord]] = {}
+        for record in records:
+            speaker = normalise_text(speakers.get(record.quote_id, "")).casefold()
+            if speaker:
+                grouped.setdefault((speaker, record.topic_id, record.section_id), []).append(record)
+        groups = list(grouped.values())
+
+    for group in groups:
+        for index, old in enumerate(group):
+            for newer in group[index + 1 :]:
+                if not _eligible_pair(old, newer):
                     continue
-            if not _eligible_pair(old, newer):
-                continue
-            if not cap_reached and max_pairs is not None and pairs_evaluated >= max_pairs:
-                cap_reached = True
-            if cap_reached:
-                # Count every remaining eligible pair without spending a judge call on it.
-                pairs_skipped += 1
-                continue
-            decision = _pair_decision(judge, old, newer)
-            pairs_evaluated += 1
-            flag = assess_obsolescence(old, newer, now=now, judge=decision)
-            if flag is not None:
-                proposed.append(flag)
-                break
+                if not cap_reached and max_pairs is not None and pairs_evaluated >= max_pairs:
+                    cap_reached = True
+                if cap_reached:
+                    # Count every remaining eligible pair without spending a judge call on it.
+                    pairs_skipped += 1
+                    continue
+                decision = _pair_decision(judge, old, newer)
+                pairs_evaluated += 1
+                flag = assess_obsolescence(old, newer, now=now, judge=decision)
+                if flag is not None:
+                    proposed.append(flag)
+                    break
     return ObsolescenceProposal(
         flags=proposed, pairs_evaluated=pairs_evaluated, pairs_skipped=pairs_skipped
     )

@@ -19,12 +19,16 @@ import hashlib
 import json
 import math
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import dagster as dg
+
+# define_asset_job returns this type; Dagster does not re-export it from the public namespace.
+from dagster._core.definitions.unresolved_asset_job_definition import UnresolvedAssetJobDefinition
 from pydantic import Field, field_validator
 
 from .ai.metering import CallMeter, call_meter
@@ -104,6 +108,13 @@ class DailyPipelineConfig(dg.Config):
     source_mode: str = "fixtures"
     tier: int | None = None
 
+    @field_validator("tier")
+    @classmethod
+    def _validate_tier(cls, value: int | None) -> int | None:
+        if value is not None and value not in {1, 2, 3, 4, 5}:
+            raise ValueError("tier must be one of 1, 2, 3, 4, 5")
+        return value
+
     @field_validator("source_mode")
     @classmethod
     def _validate_source_mode(cls, value: str) -> str:
@@ -125,6 +136,7 @@ class BackfillConfig(dg.Config):
     topic_id: str | None = None
     source_ids: list[str] = Field(default_factory=list)
     retry_empty: bool = False
+    retry_partial: bool = False
     browser: bool = False
     inference: str = "offline"
     accept_source_gaps: bool = False
@@ -230,11 +242,14 @@ def _audit_candidates(
     settings: Settings,
     report_date: date,
     provenance: AcquisitionProvenance | None = None,
+    *,
+    scope: str | None = None,
 ) -> list[tuple[int, int, Path, str]]:
     """(priority, mtime_ns, path, topic) for every audit of a date; live beats fixture on a tie."""
     name = f"audit-{report_date.isoformat()}.json"
     found: list[tuple[int, int, Path, str]] = []
-    for root in _audit_roots(settings, provenance):
+    roots = (settings.audit_dir / "runs" / scope,) if scope else _audit_roots(settings, provenance)
+    for root in roots:
         if not root.is_dir():
             continue
         priority = (
@@ -261,17 +276,27 @@ def _load_audit_report(
     report_date: date,
     topic_id: str | None = None,
     provenance: AcquisitionProvenance | None = None,
+    *,
+    scope: str | None = None,
 ) -> dict[str, Any]:
-    """Load the newest matching audit across canonical, fixtures and runs trees."""
+    """Load the newest matching audit, preferring the given scope over priority/mtime."""
     safe_topic = _clean_slug(topic_id, settings.active_topic)
-    candidates = [
-        (priority, mtime_ns, path)
-        for priority, mtime_ns, path, topic in _audit_candidates(settings, report_date, provenance)
-        if topic == safe_topic
-    ]
+
+    def matching(only_scope: str | None) -> list[tuple[int, int, Path]]:
+        return [
+            (priority, mtime_ns, path)
+            for priority, mtime_ns, path, topic in _audit_candidates(
+                settings, report_date, provenance, scope=only_scope
+            )
+            if topic == safe_topic
+        ]
+
+    candidates = matching(scope)
+    if not candidates and scope:
+        candidates = matching(None)
     if not candidates:
         return {}
-    newest = max(candidates, key=lambda item: (item[1], item[0]))[2]
+    newest = max(candidates, key=lambda item: (item[0], item[1]))[2]
     return cast(dict[str, Any], json.loads(newest.read_text(encoding="utf-8")))
 
 
@@ -282,10 +307,14 @@ def _provenance_from_report(report: dict[str, Any]) -> AcquisitionProvenance:
 
 
 def _selected_audit(
-    settings: Settings, report_date: date, topic_id: str | None
+    settings: Settings,
+    report_date: date,
+    topic_id: str | None,
+    *,
+    scope: str | None = None,
 ) -> tuple[dict[str, Any], AcquisitionProvenance]:
-    """Return the selected audit report and its provenance (live wins over fixtures)."""
-    report = _load_audit_report(settings, report_date, topic_id)
+    """Return the selected audit report and its provenance (scope wins over priority)."""
+    report = _load_audit_report(settings, report_date, topic_id, scope=scope)
     return report, _provenance_from_report(report)
 
 
@@ -333,19 +362,14 @@ def _check_topic(
         return _clean_slug(requested, settings.active_topic)
     candidates = _audit_candidates(settings, report_date, provenance)
     if candidates:
-        return max(candidates, key=lambda item: (item[1], item[0]))[3]
+        return max(candidates, key=lambda item: (item[0], item[1]))[3]
     return settings.active_topic
 
 
-def _check_topic_for_context(
+def _check_materialization_metadata(
     context: dg.AssetCheckExecutionContext,
-    settings: Settings,
-    report_date: date,
-    requested: str | None,
-) -> str:
-    """Prefer the topic recorded by the materialization this check accompanies."""
-    if requested:
-        return _clean_slug(requested, settings.active_topic)
+) -> Iterator[Mapping[str, Any]]:
+    """Yield metadata from the materialization this check accompanies, if any."""
     try:
         asset_key = next(iter(context.check_specs)).asset_key
         records = context.instance.get_asset_records([asset_key])
@@ -359,15 +383,36 @@ def _check_topic_for_context(
                 continue
             if partition_key and getattr(materialization, "partition_key", None) != partition_key:
                 continue
-            topic_metadata = cast(
-                "Mapping[str, Any]", getattr(materialization, "metadata", {})
-            ).get("topic_id")
-            topic_value = getattr(topic_metadata, "value", topic_metadata)
-            if topic_value:
-                return _clean_slug(str(topic_value), settings.active_topic)
-    except Exception:  # noqa: S110 - fall back to the configured topic
-        pass
+            yield cast("Mapping[str, Any]", getattr(materialization, "metadata", {}))
+    except Exception:
+        return
+
+
+def _check_topic_for_context(
+    context: dg.AssetCheckExecutionContext,
+    settings: Settings,
+    report_date: date,
+    requested: str | None,
+) -> str:
+    """Prefer the topic recorded by the materialization this check accompanies."""
+    if requested:
+        return _clean_slug(requested, settings.active_topic)
+    for metadata in _check_materialization_metadata(context):
+        topic_metadata = metadata.get("topic_id")
+        topic_value = getattr(topic_metadata, "value", topic_metadata)
+        if topic_value:
+            return _clean_slug(str(topic_value), settings.active_topic)
     return _check_topic(settings, report_date, requested)
+
+
+def _check_scope_for_context(context: dg.AssetCheckExecutionContext) -> str | None:
+    """Prefer the artifact scope recorded by the materialization this check accompanies."""
+    for metadata in _check_materialization_metadata(context):
+        scope_metadata = metadata.get("artifact_scope")
+        scope_value = getattr(scope_metadata, "value", scope_metadata)
+        if scope_value:
+            return str(scope_value)
+    return None
 
 
 def _context_partition_key(context: dg.AssetCheckExecutionContext) -> str | None:
@@ -488,22 +533,62 @@ def _observed_retention_months(settings: Settings, database: DatabaseResourceHan
     return list(_retention_health(settings, database)["partition_months"])
 
 
-def build_definitions() -> dg.Definitions:
-    """Build Dagster definitions lazily so importing this module never starts a daemon."""
-    runtime_settings = get_settings()
-    global _OBSERVABILITY_CONFIGURED
-    if not _OBSERVABILITY_CONFIGURED:
-        # Dagster owns the root logging handlers; never reset them on definitions rebuild.
-        configure_observability(runtime_settings, force=False)
-        _OBSERVABILITY_CONFIGURED = True
-    # Automation always starts STOPPED in code. Persisted Dagster state, the UI, or
-    # scripts/ops/enable_automation.ps1 are the only activation paths.
-    schedule_status = dg.DefaultScheduleStatus.STOPPED
-    sensor_status = dg.DefaultSensorStatus.STOPPED
-    partitions_def = dg.DailyPartitionsDefinition(
-        start_date=PARTITION_START, end_offset=1, timezone=SCHEDULE_TIMEZONE
-    )
-    job_resource_defs = {"settings": settings_resource, "database": database_resource}
+@dataclass(frozen=True)
+class _DefinitionsContext:
+    """Shared inputs for the definition builders; keeps Dagster setup lazy."""
+
+    runtime_settings: Settings
+    partitions_def: dg.DailyPartitionsDefinition
+    schedule_status: dg.DefaultScheduleStatus
+    sensor_status: dg.DefaultSensorStatus
+    job_resource_defs: Mapping[str, dg.ResourceDefinition]
+
+
+@dataclass(frozen=True)
+class _AssetsBundle:
+    daily_quotes_digest: dg.AssetsDefinition
+    archive_backfill: dg.AssetsDefinition
+    manual_source_fetch: dg.AssetsDefinition
+    source_admission_probe: dg.AssetsDefinition
+    scheduled_blob_prune: dg.AssetsDefinition
+    gold_set_evaluation: dg.AssetsDefinition
+    retention_readiness_report: dg.AssetsDefinition
+
+    def as_list(self) -> list[dg.AssetsDefinition]:
+        return [
+            self.daily_quotes_digest,
+            self.archive_backfill,
+            self.manual_source_fetch,
+            self.source_admission_probe,
+            self.scheduled_blob_prune,
+            self.gold_set_evaluation,
+            self.retention_readiness_report,
+        ]
+
+
+@dataclass(frozen=True)
+class _JobsBundle:
+    job: UnresolvedAssetJobDefinition
+    backfill_job: UnresolvedAssetJobDefinition
+    source_fetch_job: UnresolvedAssetJobDefinition
+    source_probe_job: UnresolvedAssetJobDefinition
+    prune_job: UnresolvedAssetJobDefinition
+    governance_job: UnresolvedAssetJobDefinition
+
+    def as_list(self) -> list[UnresolvedAssetJobDefinition]:
+        return [
+            self.job,
+            self.backfill_job,
+            self.source_fetch_job,
+            self.source_probe_job,
+            self.prune_job,
+            self.governance_job,
+        ]
+
+
+def _build_assets(ctx: _DefinitionsContext) -> _AssetsBundle:
+    """Build the seven domain assets; their names are part of the Dagster contract."""
+    partitions_def = ctx.partitions_def
 
     @dg.asset(
         partitions_def=partitions_def,
@@ -571,7 +656,9 @@ def build_definitions() -> dg.Definitions:
             context.add_output_metadata(summary)
             return summary
 
-        audit_report, _ = _selected_audit(app_settings, report_date, result.topic_id)
+        audit_report, _ = _selected_audit(
+            app_settings, report_date, result.topic_id, scope=result.artifact_scope
+        )
         checks: dict[str, Any] = audit_report.get("checks", {})
         digest_md = (
             result.digest_path.read_text(encoding="utf-8")
@@ -587,6 +674,7 @@ def build_definitions() -> dg.Definitions:
         metadata: dict[str, Any] = {
             "run_id": result.run_id,
             "topic_id": result.topic_id,
+            "artifact_scope": result.artifact_scope,
             "report_date": result.report_date.isoformat(),
             "quotes": len(result.records),
             "coverage": len(result.coverage),
@@ -621,10 +709,12 @@ def build_definitions() -> dg.Definitions:
                         allow_fixtures=False,
                         topic_id=result.topic_id,
                         provenance=str(result.provenance),
-                        scope="dagster",
+                        scope=f"dagster-{_context_run_key(context)}",
                         report_date=result.report_date,
                         run_id=str(getattr(getattr(context, "run", None), "run_id", "") or ""),
                     )
+                if g_stats.errors:
+                    raise RuntimeError("Neo4j sync failed: " + "; ".join(g_stats.errors))
                 metadata["neo4j_quotes_projected"] = g_stats.quotes_projected
                 metadata["neo4j_fixture_records_skipped"] = g_stats.fixture_records_skipped
             except Exception as g_err:
@@ -664,7 +754,6 @@ def build_definitions() -> dg.Definitions:
             "same rights-gated historical backfill used by `mq backfill`. Off by default: "
             "execute=true and a positive max_cost are required to make network calls."
         ),
-        retry_policy=dg.RetryPolicy(max_retries=1, delay=2),
     )
     def archive_backfill(
         context: dg.AssetExecutionContext,
@@ -758,6 +847,7 @@ def build_definitions() -> dg.Definitions:
                     # Unfiltered runs must keep canonical scope; resolved rows would narrow it.
                     source_ids=requested_ids,
                     retry_empty=config.retry_empty,
+                    retry_partial=config.retry_partial,
                     browser=config.browser,
                     allow_paid=config.allow_paid,
                     orchestrator_run_id=_dagster_run_id(context),
@@ -1126,6 +1216,25 @@ def build_definitions() -> dg.Definitions:
         )
         return report
 
+    return _AssetsBundle(
+        daily_quotes_digest=daily_quotes_digest,
+        archive_backfill=archive_backfill,
+        manual_source_fetch=manual_source_fetch,
+        source_admission_probe=source_admission_probe,
+        scheduled_blob_prune=scheduled_blob_prune,
+        gold_set_evaluation=gold_set_evaluation,
+        retention_readiness_report=retention_readiness_report,
+    )
+
+
+def _build_asset_checks(
+    *,
+    daily_quotes_digest: dg.AssetsDefinition,
+    gold_set_evaluation: dg.AssetsDefinition,
+    retention_readiness_report: dg.AssetsDefinition,
+) -> list[dg.AssetChecksDefinition]:
+    """Build the eight contract asset checks."""
+
     @dg.asset_check(
         blocking=True,
         asset=retention_readiness_report,
@@ -1186,7 +1295,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, provenance = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, provenance = _selected_audit(app_settings, report_date, topic, scope=scope)
         path = _store_path(
             app_settings,
             report_date,
@@ -1219,7 +1329,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, _ = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, _ = _selected_audit(app_settings, report_date, topic, scope=scope)
         gates_pass = bool(report.get("checks", {}).get("gates_pass", False))
         return dg.AssetCheckResult(
             passed=gates_pass,
@@ -1242,7 +1353,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, _ = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, _ = _selected_audit(app_settings, report_date, topic, scope=scope)
         if not report:
             return dg.AssetCheckResult(
                 passed=False,
@@ -1279,7 +1391,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, provenance = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, provenance = _selected_audit(app_settings, report_date, topic, scope=scope)
         path = _store_path(
             app_settings, report_date, topic, provenance, scope=report.get("artifact_scope")
         )
@@ -1340,7 +1453,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, provenance = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, provenance = _selected_audit(app_settings, report_date, topic, scope=scope)
         path = _store_path(
             app_settings, report_date, topic, provenance, scope=report.get("artifact_scope")
         )
@@ -1393,7 +1507,8 @@ def build_definitions() -> dg.Definitions:
         app_settings = settings
         report_date = _check_date(context, app_settings, config.topic_id)
         topic = _check_topic_for_context(context, app_settings, report_date, config.topic_id)
-        report, provenance = _selected_audit(app_settings, report_date, topic)
+        scope = _check_scope_for_context(context)
+        report, provenance = _selected_audit(app_settings, report_date, topic, scope=scope)
         source_mode = str(report.get("source_mode", "fixtures"))
         is_live = source_mode in {"live", "blobs"} or provenance != "fixture"
         if not is_live:
@@ -1490,6 +1605,29 @@ def build_definitions() -> dg.Definitions:
             description=description,
         )
 
+    return [
+        retention_index_bloat_within_limit,
+        export_schema_valid,
+        audit_gates_pass,
+        coverage_gaps_disclosed,
+        t0_rights_boundary_enforced,
+        quote_rights_limits_respected,
+        live_export_has_no_fixture_records,
+        gold_set_thresholds_met,
+    ]
+
+
+def _build_jobs(
+    *,
+    daily_quotes_digest: dg.AssetsDefinition,
+    archive_backfill: dg.AssetsDefinition,
+    manual_source_fetch: dg.AssetsDefinition,
+    source_admission_probe: dg.AssetsDefinition,
+    scheduled_blob_prune: dg.AssetsDefinition,
+    gold_set_evaluation: dg.AssetsDefinition,
+    retention_readiness_report: dg.AssetsDefinition,
+) -> _JobsBundle:
+    """Build asset jobs from the assets already constructed."""
     job = dg.define_asset_job(
         name="daily_quotes_digest_job",
         selection=[daily_quotes_digest],
@@ -1523,6 +1661,25 @@ def build_definitions() -> dg.Definitions:
         selection=[gold_set_evaluation, retention_readiness_report],
         tags={"domain": "media_quotes"},
     )
+
+    return _JobsBundle(
+        job=job,
+        backfill_job=backfill_job,
+        source_fetch_job=source_fetch_job,
+        source_probe_job=source_probe_job,
+        prune_job=prune_job,
+        governance_job=governance_job,
+    )
+
+
+def _build_schedules(
+    ctx: _DefinitionsContext,
+    *,
+    job: UnresolvedAssetJobDefinition,
+    prune_job: UnresolvedAssetJobDefinition,
+) -> list[dg.ScheduleDefinition]:
+    """Build schedules; automation defaults to STOPPED in code."""
+    schedule_status = ctx.schedule_status
 
     @dg.schedule(
         name="daily_digest_schedule",
@@ -1662,6 +1819,21 @@ def build_definitions() -> dg.Definitions:
             ),
         )
 
+    return [
+        daily_digest_schedule,
+        tier1_six_hourly_schedule,
+        tier2_daily_schedule,
+        tier3_daily_schedule,
+        daily_blob_prune_plan_schedule,
+        weekly_blob_prune_execute_schedule,
+    ]
+
+
+def _build_sensor(ctx: _DefinitionsContext) -> dg.SensorDefinition:
+    """Build the review-queue SLA sensor."""
+    runtime_settings = ctx.runtime_settings
+    sensor_status = ctx.sensor_status
+
     @dg.sensor(
         name="review_queue_sla_sensor",
         minimum_interval_seconds=300,
@@ -1757,37 +1929,52 @@ def build_definitions() -> dg.Definitions:
             )
         )
 
+    return review_queue_sla_sensor
+
+
+def build_definitions() -> dg.Definitions:
+    """Build Dagster definitions lazily so importing this module never starts a daemon."""
+    runtime_settings = get_settings()
+    global _OBSERVABILITY_CONFIGURED
+    if not _OBSERVABILITY_CONFIGURED:
+        # Dagster owns the root logging handlers; never reset them on definitions rebuild.
+        configure_observability(runtime_settings, force=False)
+        _OBSERVABILITY_CONFIGURED = True
+    # Automation always starts STOPPED in code. Persisted Dagster state, the UI, or
+    # scripts/ops/enable_automation.ps1 are the only activation paths.
+    ctx = _DefinitionsContext(
+        runtime_settings=runtime_settings,
+        partitions_def=dg.DailyPartitionsDefinition(
+            start_date=PARTITION_START, end_offset=1, timezone=SCHEDULE_TIMEZONE
+        ),
+        schedule_status=dg.DefaultScheduleStatus.STOPPED,
+        sensor_status=dg.DefaultSensorStatus.STOPPED,
+        job_resource_defs={"settings": settings_resource, "database": database_resource},
+    )
+    assets = _build_assets(ctx)
+    checks = _build_asset_checks(
+        daily_quotes_digest=assets.daily_quotes_digest,
+        gold_set_evaluation=assets.gold_set_evaluation,
+        retention_readiness_report=assets.retention_readiness_report,
+    )
+    jobs = _build_jobs(
+        daily_quotes_digest=assets.daily_quotes_digest,
+        archive_backfill=assets.archive_backfill,
+        manual_source_fetch=assets.manual_source_fetch,
+        source_admission_probe=assets.source_admission_probe,
+        scheduled_blob_prune=assets.scheduled_blob_prune,
+        gold_set_evaluation=assets.gold_set_evaluation,
+        retention_readiness_report=assets.retention_readiness_report,
+    )
+    schedules = _build_schedules(ctx, job=jobs.job, prune_job=jobs.prune_job)
+    sensor = _build_sensor(ctx)
     return dg.Definitions(
-        assets=[
-            daily_quotes_digest,
-            archive_backfill,
-            manual_source_fetch,
-            source_admission_probe,
-            scheduled_blob_prune,
-            gold_set_evaluation,
-            retention_readiness_report,
-        ],
-        asset_checks=[
-            export_schema_valid,
-            audit_gates_pass,
-            coverage_gaps_disclosed,
-            t0_rights_boundary_enforced,
-            quote_rights_limits_respected,
-            live_export_has_no_fixture_records,
-            gold_set_thresholds_met,
-            retention_index_bloat_within_limit,
-        ],
-        jobs=[job, backfill_job, source_fetch_job, source_probe_job, prune_job, governance_job],
-        schedules=[
-            daily_digest_schedule,
-            tier1_six_hourly_schedule,
-            tier2_daily_schedule,
-            tier3_daily_schedule,
-            daily_blob_prune_plan_schedule,
-            weekly_blob_prune_execute_schedule,
-        ],
-        sensors=[review_queue_sla_sensor],
-        resources=job_resource_defs,
+        assets=assets.as_list(),
+        asset_checks=checks,
+        jobs=jobs.as_list(),
+        schedules=schedules,
+        sensors=[sensor],
+        resources=ctx.job_resource_defs,
     )
 
 

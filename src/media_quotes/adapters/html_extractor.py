@@ -44,10 +44,11 @@ def _sync_quote_html_speaker(quote_html: str, speaker: str) -> str:
 
 class _QuoteBuffer:
     def __init__(
-        self, start: int, dom_path: str, attrs: dict[str, str]
+        self, start: int, dom_path: str, attrs: dict[str, str], span_depth: int = 0
     ) -> None:  # pragma: no cover
         self.start = start
         self.dom_path = dom_path
+        self.span_depth = span_depth
         self.parts: list[str] = []
         self.speaker = attrs.get("data-speaker", "")
         self.role = attrs.get("data-role", "")
@@ -69,6 +70,7 @@ class _FixtureHTMLParser(HTMLParser):
         self.publication_name = ""
         self.quotes: list[dict[str, Any]] = []
         self._buffers: list[_QuoteBuffer] = []
+        self._span_depth = 0
         self._capture: str | None = None
         self._captured: list[str] = []
         self._paragraphs = 0
@@ -77,6 +79,7 @@ class _FixtureHTMLParser(HTMLParser):
     def handle_starttag(
         self, tag: str, attrs: list[tuple[str, str | None]]
     ) -> None:  # pragma: no cover
+        """Track canonical/meta tags, text spans and quote buffers."""
         if tag in {"script", "style"}:
             self._ignored_depth += 1
             return
@@ -99,11 +102,15 @@ class _FixtureHTMLParser(HTMLParser):
             self._newline()
         elif tag == "div":
             self._newline()
-        if tag == "span" and "quote" in values.get("class", "").split():
-            path = f"html/body/article/p[{self._paragraphs}]/span[{len(self.quotes) + 1}]"
-            self._buffers.append(_QuoteBuffer(self.length, path, values))
+        if tag == "span":
+            opening_depth = self._span_depth
+            self._span_depth += 1
+            if "quote" in values.get("class", "").split():
+                path = f"html/body/article/p[{self._paragraphs}]/span[{len(self.quotes) + 1}]"
+                self._buffers.append(_QuoteBuffer(self.length, path, values, opening_depth))
 
     def handle_data(self, data: str) -> None:  # pragma: no cover
+        """Append text to the body, quote buffers and active capture."""
         if self._ignored_depth:
             return
         self._append(data)
@@ -113,6 +120,7 @@ class _FixtureHTMLParser(HTMLParser):
             self._captured.append(data)
 
     def handle_endtag(self, tag: str) -> None:  # pragma: no cover
+        """Close title/h1 capture, quote spans and ignored script/style blocks."""
         if tag in {"script", "style"}:
             self._ignored_depth = max(0, self._ignored_depth - 1)
             return
@@ -121,8 +129,10 @@ class _FixtureHTMLParser(HTMLParser):
             self._capture = None
         if tag in {"p", "h1", "div"}:
             self._newline()
-        if tag == "span" and self._buffers:
-            self._finish_quote(self._buffers.pop())
+        if tag == "span":
+            self._span_depth = max(0, self._span_depth - 1)
+            if self._buffers and self._buffers[-1].span_depth == self._span_depth:
+                self._finish_quote(self._buffers.pop())
 
     def _append(self, data: str) -> None:  # pragma: no cover
         self.parts.append(data)
@@ -219,6 +229,7 @@ class _JsonLdParser(HTMLParser):
         self._current: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Begin collecting a JSON-LD <script> block."""
         if tag.lower() == "script":
             attr_dict = {k.lower(): (v or "").lower() for k, v in attrs}
             if attr_dict.get("type") == "application/ld+json":
@@ -226,12 +237,14 @@ class _JsonLdParser(HTMLParser):
                 self._current = []
 
     def handle_endtag(self, tag: str) -> None:
+        """Finish the active JSON-LD block and store its collected text."""
         if tag.lower() == "script" and self._in_json_ld:
             self._in_json_ld = False
             self.blocks.append("".join(self._current))
             self._current = []
 
     def handle_data(self, data: str) -> None:
+        """Collect text inside an active JSON-LD block."""
         if self._in_json_ld:
             self._current.append(data)
 

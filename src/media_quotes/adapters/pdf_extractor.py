@@ -40,6 +40,8 @@ _ESCAPE_MAP = {
 }
 _NAMED_ESCAPE_RE = re.compile(rb"\\([()\\nrtbf])")
 _LINE_CONTINUATION_RE = re.compile(rb"\\\r?\n")
+# Cap Flate expansion so a compressible "stream" cannot exhaust memory.
+_MAX_STREAM_BYTES = 8 * 1024 * 1024
 
 
 def _unescape_pdf_string(value: bytes) -> str:
@@ -56,8 +58,12 @@ def _decode_stream(stream_bytes: bytes) -> str:
     for match in re.finditer(rb"stream[\r\n]+(.*?)[\r\n]+endstream", stream_bytes, re.DOTALL):
         chunk = match.group(1)
         try:
-            decompressed.append(zlib.decompress(chunk))
-        except Exception:
+            inflater = zlib.decompressobj()
+            expanded = inflater.decompress(chunk, _MAX_STREAM_BYTES)
+            # Not reaching EOF means the cap truncated the stream: fail closed with the
+            # original bytes rather than materialising an unbounded decompression bomb.
+            decompressed.append(expanded if inflater.eof else chunk)
+        except zlib.error:
             decompressed.append(chunk)
 
     data = b"\n".join(decompressed) if decompressed else stream_bytes

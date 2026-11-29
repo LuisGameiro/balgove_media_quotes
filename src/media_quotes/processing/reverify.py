@@ -12,6 +12,7 @@ import re
 import shutil
 import unicodedata
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, time
 from functools import lru_cache
@@ -153,18 +154,33 @@ def _run_id() -> str:
     return f"reverify-{stamp}-{uuid5(NAMESPACE_URL, stamp).hex[:6]}"
 
 
-def _fold_with_index(text: str) -> tuple[str, list[int]]:
-    """Fold NFC/smart quotes/dashes/whitespace while keeping offsets into the raw text."""
-    folded: list[str] = []
-    indices: list[int] = []
+def _fold_with_index(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """Fold NFC/smart quotes/dashes/whitespace while keeping raw offsets for every output char."""
+    clusters: list[tuple[int, int]] = []
+    start = 0
     for position, char in enumerate(text):
-        for out in unicodedata.normalize("NFC", char).translate(_SMART_MAP):
-            folded.append(out)
-            indices.append(position)
+        if (
+            position
+            and not unicodedata.combining(char)
+            and not unicodedata.category(char).startswith("M")
+        ):
+            clusters.append((start, position))
+            start = position
+    if text:
+        clusters.append((start, len(text)))
+
+    folded: list[str] = []
+    spans: list[tuple[int, int]] = []
+    for start, end in clusters:
+        normalised = unicodedata.normalize("NFC", text[start:end]).translate(_SMART_MAP)
+        for char in normalised:
+            folded.append(char)
+            spans.append((start, end))
+
     chars: list[str] = []
-    positions: list[int] = []
+    positions: list[tuple[int, int]] = []
     pending_space = False
-    for char, position in zip(folded, indices, strict=False):
+    for char, span in zip(folded, spans, strict=False):
         if char.isspace():
             if pending_space:
                 continue
@@ -173,7 +189,7 @@ def _fold_with_index(text: str) -> tuple[str, list[int]]:
         else:
             pending_space = False
         chars.append(char)
-        positions.append(position)
+        positions.append(span)
     normalised = "".join(chars)
     lead = len(normalised) - len(normalised.lstrip())
     tail = len(normalised) - len(normalised.rstrip()) if normalised.strip() else 0
@@ -193,8 +209,8 @@ def _occurrences(text: str, quote: str) -> list[tuple[int, int]]:
         hit = folded.find(needle, at)
         if hit < 0:
             return found
-        start = positions[hit]
-        end = positions[hit + len(needle) - 1] + 1
+        start = positions[hit][0]
+        end = positions[hit + len(needle) - 1][1]
         if end > start:
             found.append((start, end))
         at = hit + 1
@@ -265,17 +281,48 @@ def _postgres_evidence(
     return str(row[0]), int(row[1]), int(row[2])
 
 
-def _blob_evidence(
+def _postgres_evidence_batch(
     settings: Settings,
-    record: ExportQuoteRecord,
-    cache: dict[tuple[str, str], str | None] | None = None,
-) -> str | None:
-    key = (record.source_id, record.article_url)
-    if cache is not None and key in cache:
-        return cache[key]
-    folder = settings.blob_dir / record.source_id
-    found: str | None = None
-    if folder.is_dir():
+    quote_ids: set[str],
+    session: Any,
+) -> dict[str, tuple[str, int, int] | None]:
+    """Load evidence for many quotes in one query instead of one query per quote."""
+    if not settings.persist_to_postgres or not quote_ids:
+        return {}
+    from sqlalchemy import select
+
+    from ..db.tables import articles_table, quotes_table
+
+    rows = session.execute(
+        select(
+            quotes_table.c.canonical_quote_id,
+            articles_table.c.extracted_text,
+            quotes_table.c.char_start,
+            quotes_table.c.char_end,
+        )
+        .select_from(
+            quotes_table.join(
+                articles_table,
+                quotes_table.c.article_id == articles_table.c.article_id,
+            )
+        )
+        .where(quotes_table.c.canonical_quote_id.in_(quote_ids))
+    ).all()
+    found: dict[str, tuple[str, int, int] | None] = {quote_id: None for quote_id in quote_ids}
+    for quote_id, text_value, start, end in rows:
+        if text_value and start is not None and end is not None:
+            found[str(quote_id)] = (str(text_value), int(start), int(end))
+    return found
+
+
+def _build_blob_index(settings: Settings) -> dict[str, dict[str, Path]]:
+    """Index all meta sidecars once: {source_id: {article_url: blob_path}}."""
+    index: dict[str, dict[str, Path]] = {}
+    root = settings.blob_dir
+    if not root.is_dir():
+        return index
+    for folder in sorted(path for path in root.iterdir() if path.is_dir()):
+        urls: dict[str, Path] = {}
         for meta_path in sorted(folder.glob("*.meta")):
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -286,30 +333,41 @@ def _blob_evidence(
             url = str(
                 meta.get("article_url") or meta.get("canonical_url") or meta.get("url") or ""
             ).strip()
-            if not url or url != record.article_url:
+            if not url or url in urls:
                 continue
             for suffix in _BLOB_SUFFIXES:
                 blob = folder / f"{meta_path.stem}{suffix}"
-                if not blob.is_file():
-                    continue
-                try:
-                    raw = blob.read_bytes()
-                except OSError:
-                    continue
-                decoded = raw.decode("utf-8", errors="replace")
-                if suffix in {".html", ".htm", ".xml"}:
-                    parsed = parse_newspaper_html(decoded, source_url=record.article_url)
-                    text = str(parsed.get("article_text") or "")
-                else:
-                    text = decoded
-                if text.strip():
-                    found = text
+                if blob.is_file():
+                    urls[url] = blob
                     break
-            if found is not None:
-                break
-    if cache is not None:
-        cache[key] = found
-    return found
+        if urls:
+            index[folder.name] = urls
+    return index
+
+
+def _blob_evidence(
+    settings: Settings,
+    record: ExportQuoteRecord,
+    cache: dict[str, dict[str, Path]] | None = None,
+) -> str | None:
+    url = record.article_url
+    if not url:
+        return None
+    index = cache if cache is not None else _build_blob_index(settings)
+    blob = index.get(record.source_id, {}).get(url)
+    if blob is None:
+        return None
+    try:
+        raw = blob.read_bytes()
+    except OSError:
+        return None
+    decoded = raw.decode("utf-8", errors="replace")
+    if blob.suffix in {".html", ".htm", ".xml"}:
+        parsed = parse_newspaper_html(decoded, source_url=url)
+        text = str(parsed.get("article_text") or "")
+    else:
+        text = decoded
+    return text or None
 
 
 def _evidence_for(
@@ -317,13 +375,17 @@ def _evidence_for(
     record: ExportQuoteRecord,
     *,
     session: Any | None = None,
-    blob_cache: dict[tuple[str, str], str | None] | None = None,
+    blob_cache: dict[str, dict[str, Path]] | None = None,
+    postgres_evidence: dict[str, tuple[str, int, int] | None] | None = None,
 ) -> Evidence | None:
-    stored = (
-        _postgres_evidence(settings, record.quote_id)
-        if session is None
-        else _postgres_evidence(settings, record.quote_id, session)
-    )
+    if postgres_evidence is not None:
+        stored = postgres_evidence.get(record.quote_id)
+    else:
+        stored = (
+            _postgres_evidence(settings, record.quote_id)
+            if session is None
+            else _postgres_evidence(settings, record.quote_id, session)
+        )
     if stored is not None:
         text, start, end = stored
         offsets: list[tuple[int, int]] = []
@@ -396,7 +458,8 @@ def _verify_record(
     context: ExportContext,
     *,
     session: Any | None = None,
-    blob_cache: dict[tuple[str, str], str | None] | None = None,
+    blob_cache: dict[str, dict[str, Path]] | None = None,
+    postgres_evidence: dict[str, tuple[str, int, int] | None] | None = None,
 ) -> tuple[str | None, ExportQuoteRecord | None]:
     policy_flags: dict[str, Any] = {
         "source_id": record.source_id,
@@ -411,7 +474,13 @@ def _verify_record(
         "publication_date": record.publication_date,
     }
     window_start, window_end = _window(context.report_date, settings)
-    evidence = _evidence_for(settings, record, session=session, blob_cache=blob_cache)
+    evidence = _evidence_for(
+        settings,
+        record,
+        session=session,
+        blob_cache=blob_cache,
+        postgres_evidence=postgres_evidence,
+    )
     if evidence is None:
         return "evidence_missing", None
     now = datetime.now(UTC)
@@ -477,7 +546,8 @@ def _plan_file(
     registry: Mapping[str, SourceRegistryRow],
     *,
     session: Any | None = None,
-    blob_cache: dict[tuple[str, str], str | None] | None = None,
+    blob_cache: dict[str, dict[str, Path]] | None = None,
+    postgres_evidence: dict[str, tuple[str, int, int] | None] | None = None,
 ) -> FilePlan:
     context = _export_context(path, settings.export_dir)
     plan = FilePlan(context=context)
@@ -516,6 +586,7 @@ def _plan_file(
                 plan.context,
                 session=session,
                 blob_cache=blob_cache,
+                postgres_evidence=postgres_evidence,
             )
             if reason is not None or repaired is None:
                 plan.quarantined.append(
@@ -532,9 +603,17 @@ def _plan_file(
 def _build_plans(settings: Settings) -> tuple[list[FilePlan], int]:
     files, skipped = _discover(settings)
     registry = {row.source_id: row for row in _load_registry(settings)}
-    blob_cache: dict[tuple[str, str], str | None] = {}
+    blob_cache = _build_blob_index(settings)
     if settings.persist_to_postgres:
         with default_session_context(settings) as session:
+            quote_ids: set[str] = set()
+            for path in files:
+                with path.open(encoding="utf-8", newline="\n") as handle:
+                    for raw in handle:
+                        record = _parse_line(raw.rstrip("\r\n"))
+                        if record is not None:
+                            quote_ids.add(record.quote_id)
+            postgres_evidence = _postgres_evidence_batch(settings, quote_ids, session)
             plans = [
                 _plan_file(
                     settings,
@@ -542,18 +621,13 @@ def _build_plans(settings: Settings) -> tuple[list[FilePlan], int]:
                     registry,
                     session=session,
                     blob_cache=blob_cache,
+                    postgres_evidence=postgres_evidence,
                 )
                 for path in files
             ]
     else:
         plans = [_plan_file(settings, path, registry, blob_cache=blob_cache) for path in files]
     return plans, skipped
-
-
-def _all_touched(plans: Sequence[FilePlan]) -> list[str]:
-    ids = [record.quote_id for plan in plans for record in plan.kept]
-    ids.extend(entry.quote_id for plan in plans for entry in plan.quarantined if entry.quote_id)
-    return ids
 
 
 def _backups(settings: Settings, plans: Sequence[FilePlan], run_id: str) -> list[str]:
@@ -655,7 +729,10 @@ def _delete_graph(settings: Settings, plans: Sequence[FilePlan]) -> bool:
     driver = get_driver(settings)
     try:
         with graph_session(driver, settings.neo4j_database) as session:
-            delete_quote_ids_from_graph(session, _all_touched(plans))
+            quarantined_ids = [
+                entry.quote_id for plan in plans for entry in plan.quarantined if entry.quote_id
+            ]
+            delete_quote_ids_from_graph(session, quarantined_ids)
     finally:
         driver.close()
     return True
@@ -709,15 +786,15 @@ def reverify(settings: Settings, *, execute: bool = False) -> ReverifyResult:
             stage = "backup"
             result.backups = _backups(settings, plans, result.run_id)
             result.last_successful_stage = "backup"
-            # Graph purge precedes the Postgres unpublish: a required graph failure must
-            # abort before Postgres changes, leaving no stale Quote nodes behind.
-            stage = "graph_delete"
-            result.graph = "deleted" if _delete_graph(settings, plans) else "skipped"
-            result.last_successful_stage = "graph_delete"
             stage = "postgres"
             _apply_postgres(settings, plans, result.run_id)
             result.postgres = "ok" if settings.persist_to_postgres else "skipped"
             result.last_successful_stage = "postgres"
+            # Delete only quarantined nodes after Postgres commits. Kept nodes remain
+            # available if a later stage fails and are refreshed by the projection below.
+            stage = "graph_delete"
+            result.graph = "deleted" if _delete_graph(settings, plans) else "skipped"
+            result.last_successful_stage = "graph_delete"
             stage = "jsonl"
             result.quarantine_files = _write_exports(plans, result.run_id)
             result.last_successful_stage = "jsonl"
@@ -728,10 +805,20 @@ def reverify(settings: Settings, *, execute: bool = False) -> ReverifyResult:
             result.graph = "ok" if _project_graph(settings, plans, result.run_id) else "skipped"
             result.last_successful_stage = "graph_project"
         result.status = "executed" if execute else "planned"
+        if result.status == "executed":
+            for backup in result.backups:
+                with suppress(OSError):
+                    Path(backup).unlink(missing_ok=True)
     except Exception as exc:
         result.status = "failed"
         result.failed_stage = stage
         result.error = f"{type(exc).__name__}: {exc}"
+        # Any failure after the backup stage can leave exports half-written; restore them.
+        for backup in result.backups:
+            source = Path(backup)
+            target = source.with_name(source.name.removesuffix(f".bak-{result.run_id}"))
+            with suppress(OSError):
+                shutil.copyfile(source, target)
     return result
 
 

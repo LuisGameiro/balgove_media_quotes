@@ -69,11 +69,13 @@ class BrowserPageFetcher:
         headless: bool = False,
         delay_seconds: float = 1.0,
         max_bytes: int = 10_000_000,
+        extra_hosts: frozenset[str] = frozenset(),
         launch: Callable[[], Any] | None = None,
     ) -> None:
         if not row.usable:
             raise SourceNotPermitted(f"source '{row.source_id}' is not permitted for browser fetch")
         self._row = row
+        self._extra_hosts = extra_hosts
         self._profile_dir = profile_dir
         self._headless = headless
         self._delay = delay_seconds
@@ -141,12 +143,22 @@ class BrowserPageFetcher:
         Playwright follows redirects, so the final-URL check in ``_load`` alone would let a
         cross-host redirect load body bytes first; this guard stops it at request time.
         """
-        allowed = allowed_hosts_for(self._row)
+        allowed = allowed_hosts_for(self._row) | self._extra_hosts
 
         def guard(route: Any, request: Any = None) -> None:
             url = str(request.url if request is not None else route.request.url)
-            host = (urlparse(url).hostname or "").lower()
-            if host in allowed:
+            try:
+                parsed = urlparse(url)
+                permitted = (
+                    parsed.scheme == "https"
+                    and (parsed.hostname or "").lower() in allowed
+                    and parsed.port in (None, 443)
+                    and parsed.username is None
+                    and parsed.password is None
+                )
+            except ValueError:
+                permitted = False
+            if permitted:
                 route.continue_()
             else:
                 route.abort()
@@ -181,7 +193,9 @@ class BrowserPageFetcher:
         # Playwright follows redirects: the approved initial URL is not enough.
         final_url = str(getattr(page, "url", ""))
         try:
-            assert_url_permitted(final_url, self._row, check_dns=True)
+            assert_url_permitted(
+                final_url, self._row, extra_hosts=self._extra_hosts, check_dns=True
+            )
         except ValueError as exc:
             raise RuntimeError(
                 f"browser fetch {url} redirected to unapproved URL {final_url!r}"
@@ -204,7 +218,7 @@ class BrowserPageFetcher:
         """Load one validated URL and return its final HTML."""
         # Same validator the HTTP fetcher uses: https, registered host, port 443 only,
         # no embedded credentials, and a global-IP DNS check.
-        assert_url_permitted(url, self._row, check_dns=True)
+        assert_url_permitted(url, self._row, extra_hosts=self._extra_hosts, check_dns=True)
         startup_error = getattr(self, "_startup_error", None)
         if startup_error is not None:
             raise RuntimeError(

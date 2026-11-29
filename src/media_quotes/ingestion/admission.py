@@ -10,16 +10,26 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
+from defusedxml.common import DefusedXmlException
+from defusedxml.ElementTree import ParseError
 
 from ..adapters import parse_rss_feed, parse_sitemap_xml
+from ..cli.common import _queue_lock
 from ..processing.export import atomic_write_text
 from ..source_configs import probe_source_admission, robots_allows
-from .fetch import _read_response, _url_with_host, assert_url_permitted_async, fetch_policy_from
+from .fetch import (
+    TokenBucket,
+    _read_response,
+    _url_with_host,
+    assert_url_permitted_async,
+    fetch_policy_from,
+)
 
 if TYPE_CHECKING:
     from ..config import Settings
@@ -58,6 +68,7 @@ def probe_source_live(
     ``probe_granted_rights`` is always false.
     """
     policy = fetch_policy_from(settings)
+    bucket = TokenBucket(policy.requests_per_second)
     registry_row = config.to_registry_row()
     feed_url = _configured_feed_url(config, topic_id)
     allowed_hosts = {
@@ -79,9 +90,10 @@ def probe_source_live(
     feed_text: str | None = None
     sample_html: str | None = None
     sample_url = ""
+    candidate = ""
 
     async def run() -> None:
-        nonlocal network_calls, robots_text, feed_raw, feed_text, sample_html, sample_url
+        nonlocal network_calls, robots_text, feed_raw, feed_text, sample_html, sample_url, candidate
         client_kwargs = policy.client_kwargs()
         if transport is not None:
             client_kwargs["transport"] = transport
@@ -105,6 +117,11 @@ def probe_source_live(
             except ValueError as exc:  # rejected before any request leaves the process
                 errors.append(f"{url}: {exc}")
                 return None
+            # One bucket gates robots, feed and sample alike so the probe cannot outrun
+            # the configured live fetch rate.
+            while not bucket.allow(time.monotonic()):
+                deficit = max(0.0, 1.0 - bucket.tokens) / bucket.rate_per_second
+                await asyncio.sleep(max(deficit, 0.001))
             network_calls += 1
             stream_url = url
             stream_kwargs: dict[str, Any] = {}
@@ -143,22 +160,14 @@ def probe_source_live(
                 feed_raw = await get(feed_url)
 
             feed_text = feed_raw.decode("utf-8", errors="replace") if feed_raw is not None else None
-            probe_source_admission(
-                config.homepage_url,
-                feed_url=feed_url,
-                robots_txt_content=robots_text,
-                feed_sample_content=feed_text,
-                archive_start_date=config.archive_start_date,
-            )
 
-            candidate = ""
             if feed_text is not None:
                 try:
                     if "<urlset" in feed_text.lower() or "<sitemapindex" in feed_text.lower():
                         entries = parse_sitemap_xml(feed_text)
                     else:
                         entries = parse_rss_feed(feed_text)
-                except Exception as exc:
+                except (ParseError, DefusedXmlException, ValueError) as exc:
                     errors.append(f"feed parse failed: {exc}")
                     entries = []
                 for entry in entries:
@@ -167,11 +176,16 @@ def probe_source_live(
                         candidate = url
                         break
 
-            if candidate and robots_text is not None and robots_allows(robots_text, candidate):
-                raw = await get(candidate)
-                if raw is not None:
-                    sample_url = candidate
-                    sample_html = raw.decode("utf-8", errors="replace")
+            if candidate and robots_text is not None:
+                if not robots_allows(robots_text, candidate):
+                    errors.append(
+                        f"{candidate}: sample article skipped; robots.txt disallows this path"
+                    )
+                else:
+                    raw = await get(candidate)
+                    if raw is not None:
+                        sample_url = candidate
+                        sample_html = raw.decode("utf-8", errors="replace")
 
     asyncio.run(run())
 
@@ -191,6 +205,11 @@ def probe_source_live(
     if feed_url and feed_text is None:
         # A configured feed that could not be fetched is never a depth pass.
         probe["feed_depth_ok"] = False
+        probe["admission_ready"] = False
+    if candidate and not sample_url:
+        # A candidate was found but no sample was fetched (robots-blocked or fetch failed):
+        # an empty sample is not evidence of a first-hand check.
+        probe["first_hand_check_ok"] = False
         probe["admission_ready"] = False
     report_path = (
         settings.audit_dir
@@ -218,8 +237,8 @@ def probe_source_live(
         "report_path": str(report_path),
         **probe,
     }
-    report_path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(
-        report_path, json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
-    )
+    with _queue_lock(report_path):
+        atomic_write_text(
+            report_path, json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        )
     return report

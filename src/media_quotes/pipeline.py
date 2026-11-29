@@ -487,6 +487,7 @@ def _persist_result(
     *,
     pipeline: str,
     session_context: SessionContextFactory | None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     from .db.repository import (
         append_audit_events,
@@ -502,8 +503,6 @@ def _persist_result(
 
     window_start, _ = window(result.report_date, settings)
     assigned_by = "llm" if settings.llm_provider == "openrouter" else "rule"
-    # Defence in depth: only topic-accepted records may ever reach quote tables.
-    publishable = [record for record in result.records if record.topic_status == "accepted"]
     context_factory = session_context or default_session_context
     try:
         with context_factory(settings) as session:
@@ -516,10 +515,10 @@ def _persist_result(
                 commit=False,
             )
             articles_n, quotes_n = persist_articles_and_quotes(
-                session, publishable, result.offsets, commit=False
+                session, result.records, result.offsets, commit=False
             )
             classifications_n = persist_quote_classifications(
-                session, publishable, result.offsets, assigned_by=assigned_by, commit=False
+                session, result.records, result.offsets, assigned_by=assigned_by, commit=False
             )
             digest_id = ""
             if result.digest_path is not None and result.artifact_scope is None:
@@ -529,12 +528,14 @@ def _persist_result(
                     window_start=window_start,
                     window_end=result.report_date,
                     md_path=str(result.digest_path),
-                    records=publishable,
+                    records=result.records,
                     topic_id=result.topic_id,
                     provenance=result.provenance,
                     commit=False,
                 )
-            flags_n = persist_obsolescence_flags(session, list(result.review_flags), commit=False)
+            flags_n = persist_obsolescence_flags(
+                session, list(result.review_flags), commit=False, now=now
+            )
             delete_audit_events_for_run(session, result.run_id, commit=False)
             append_audit_events(session, list(result.events) + list(result.coverage), commit=False)
             finish_pipeline_run(
@@ -544,8 +545,12 @@ def _persist_result(
                 stats={
                     **result.checks,
                     "topic_id": result.topic_id,
-                    "quotes": len(publishable),
-                    "topic_gated_records": len(result.records) - len(publishable),
+                    "quotes": len(result.records),
+                    "topic_gated_records": sum(
+                        1
+                        for event in result.events
+                        if event.get("step") == "topic_gate" and event.get("status") == "rejected"
+                    ),
                     "articles": articles_n,
                     "stored_quotes": quotes_n,
                     "classifications": classifications_n,
@@ -553,6 +558,7 @@ def _persist_result(
                     "digest_id": digest_id,
                 },
                 commit=False,
+                pipeline=pipeline,
             )
             session.commit()
     except Exception as exc:
@@ -590,7 +596,10 @@ def run_daily_pipeline(
     source_ids: set[str] | None = None,
 ) -> DailyPipelineResult:
     """Run one report date under the shared lock and the existing root trace."""
-    with advisory_lock(settings):
+    effective_persist = (
+        settings.persist_to_postgres if persist_to_postgres is None else persist_to_postgres
+    )
+    with advisory_lock(settings, persist=effective_persist):
         return _run_daily_pipeline_impl(
             settings,
             report_date=report_date,
@@ -649,26 +658,58 @@ def _run_daily_pipeline_impl(
         review_queue_path,
         run_scope,
     )
-    from .processing.audit import _audit_report, _write_audit
+    from .processing.audit import _audit_markdown, _audit_report, _audit_target_dir
     from .processing.curation import dedupe_quotes, review_badge
-    from .processing.digest import write_digest
+    from .processing.digest import render_digest
     from .processing.export import atomic_write_text, local_store_path, write_jsonl
 
-    provisional_scope = run_scope(
-        source_mode, tier=tier, source_ids=source_ids, provenance=provenance, run_id=run_id
-    )
     active_topic_id = str(
         topic_id or getattr(settings, "active_topic", DEFAULT_TOPIC_ID) or DEFAULT_TOPIC_ID
     )
     topic_pack = _load_topic_pack(settings, active_topic_id, strict=topic_id is not None)
-    provisional_run_id = run_id or _run_id(
-        report_date,
-        settings,
-        topic_id=active_topic_id,
+    initial_provenance = provenance
+    initial_scope = run_scope(
+        source_mode,
+        tier=tier,
+        source_ids=source_ids,
         provenance=provenance,
-        source_mode=source_mode,
-        scope=provisional_scope,
+        run_id=run_id,
     )
+    if initial_scope is None:
+        base_run_id = run_id or _run_id(
+            report_date,
+            settings,
+            topic_id=active_topic_id,
+            provenance=provenance,
+            source_mode=source_mode,
+        )
+        scope_run_id = run_id
+        provisional_scope = None
+        provisional_run_id = base_run_id
+    else:
+        base_run_id = run_id or _run_id(
+            report_date,
+            settings,
+            topic_id=active_topic_id,
+            provenance=provenance,
+            source_mode=source_mode,
+        )
+        scope_run_id = base_run_id if source_ids else run_id
+        provisional_scope = run_scope(
+            source_mode,
+            tier=tier,
+            source_ids=source_ids,
+            provenance=provenance,
+            run_id=scope_run_id,
+        )
+        provisional_run_id = run_id or _run_id(
+            report_date,
+            settings,
+            topic_id=active_topic_id,
+            provenance=provenance,
+            source_mode=source_mode,
+            scope=provisional_scope,
+        )
     records, coverage, gaps, events, rejected, offsets = _collect(
         settings,
         run_id=provisional_run_id,
@@ -695,15 +736,24 @@ def _run_daily_pipeline_impl(
     # Collection may settle the run-level provenance (e.g. all live_feed records). Only
     # then can the scope and default run ID be final; events carry the provisional ID.
     scope = run_scope(
-        source_mode, tier=tier, source_ids=source_ids, provenance=provenance, run_id=run_id
-    )
-    actual_run_id = run_id or _run_id(
-        report_date,
-        settings,
-        topic_id=active_topic_id,
+        source_mode,
+        tier=tier,
+        source_ids=source_ids,
         provenance=provenance,
-        source_mode=source_mode,
-        scope=scope,
+        run_id=scope_run_id,
+    )
+    actual_run_id = (
+        provisional_run_id
+        if scope == provisional_scope and provenance == initial_provenance
+        else run_id
+        or _run_id(
+            report_date,
+            settings,
+            topic_id=active_topic_id,
+            provenance=provenance,
+            source_mode=source_mode,
+            scope=scope,
+        )
     )
     if actual_run_id != provisional_run_id:
         # Coverage rows are appended as audit events too, so they must carry the settled
@@ -843,21 +893,22 @@ def _run_daily_pipeline_impl(
             review_badges[flag.evidence.old_quote_id] = badge
 
     digest_path = None
+    digest_markdown = ""
     digest_inference_failures: list[str] = []
     if not failed_live:
         # A failed live run must not publish a digest that looks like normal output.
-        digest_path = write_digest(
+        digest_path = _digest_path(
+            settings,
+            report_date,
+            topic_id=active_topic_id,
+            provenance=provenance,
+            scope=scope,
+        )
+        digest_markdown = render_digest(
             kept,
             report_date=report_date,
             window_start=_window(report_date, settings)[0],
             window_end=report_date,
-            out_path=_digest_path(
-                settings,
-                report_date,
-                topic_id=active_topic_id,
-                provenance=provenance,
-                scope=scope,
-            ),
             sections_csv=settings.sections_csv,
             topic_pack=topic_pack,
             provider=_call_factory(
@@ -869,7 +920,7 @@ def _run_daily_pipeline_impl(
             now=now,
             inference_failures=digest_inference_failures,
         )
-        # Quotes are already written; a provider failure is disclosed, never retried.
+        # A provider failure is disclosed in the digest, never retried.
         for section_id in digest_inference_failures:
             events.append(
                 _event(
@@ -882,15 +933,6 @@ def _run_daily_pipeline_impl(
                     error_type="InferenceProviderError",
                 )
             )
-
-    logs_path = settings.logs_dir / f"{actual_run_id}.jsonl"
-    atomic_write_text(
-        logs_path,
-        "".join(
-            json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
-            for event in events
-        ),
-    )
 
     should_persist = (
         settings.persist_to_postgres if persist_to_postgres is None else persist_to_postgres
@@ -914,11 +956,10 @@ def _run_daily_pipeline_impl(
     )
     if failed_live:
         report["artifacts"]["digest"] = ""
-    audit_json_path, audit_md_path = _write_audit(
-        settings, report, provenance=provenance, scope=scope
-    )
-    _write_json(audit_json_path.parent / f"{actual_run_id}.json", report)
-    write_jsonl(kept, store_path)
+    audit_dir = _audit_target_dir(settings, active_topic_id, provenance, scope)
+    audit_json_path = audit_dir / f"audit-{report_date.isoformat()}.json"
+    audit_md_path = audit_json_path.with_suffix(".md")
+    logs_path = settings.logs_dir / f"{actual_run_id}.jsonl"
 
     gates_pass = bool(report["checks"].get("gates_pass", False))
     status = "failed" if failed_live or not gates_pass else "partial" if gaps else "succeeded"
@@ -948,6 +989,30 @@ def _run_daily_pipeline_impl(
 
     if should_persist:
         result.persistence.update(
-            _persist_result(result, settings, pipeline=pipeline, session_context=session_context)
+            _persist_result(
+                result,
+                settings,
+                pipeline=pipeline,
+                session_context=session_context,
+                now=now,
+            )
         )
+
+    # Publish only after persistence succeeds. The file lock also serialises runs when
+    # PERSIST_TO_POSTGRES is off, so the advisory lock is not the only guard.
+    with _queue_lock(audit_dir / "artifacts.json"):
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(
+            logs_path,
+            "".join(
+                json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
+                for event in events
+            ),
+        )
+        _write_json(audit_json_path, report)
+        atomic_write_text(audit_md_path, _audit_markdown(report))
+        _write_json(audit_json_path.parent / f"{actual_run_id}.json", report)
+        write_jsonl(kept, store_path)
+        if digest_path is not None:
+            atomic_write_text(digest_path, digest_markdown)
     return result

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import subprocess
 import time
@@ -30,6 +31,11 @@ def _disabled(reason: str) -> Status:
     return "disabled", reason
 
 
+def _safe_exception(exc: Exception) -> str:
+    message = re.sub(r"([a-z][a-z0-9+.-]*://)[^/@\s]+@", r"\1***@", str(exc))
+    return f"{type(exc).__name__}: {message}"
+
+
 def _check_data() -> Status:
     errors = validate_data_dir(DATA_DIR)
     if errors:
@@ -44,14 +50,18 @@ def _check_postgres(settings: Settings, probe: bool) -> Status:
         return "config-ok", "PERSIST_TO_POSTGRES=true (probe skipped)"
     from ..db.engine import create_db_engine
 
-    engine = create_db_engine(settings)
+    engine = None
     try:
+        engine = create_db_engine(settings)
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
     except Exception as exc:
-        return "unreachable", f"{type(exc).__name__}: {exc}"
+        if engine is None:
+            return "misconfigured", _safe_exception(exc)
+        return "unreachable", _safe_exception(exc)
     finally:
-        engine.dispose()
+        if engine is not None:
+            engine.dispose()
     return "ok", "SELECT 1 succeeded"
 
 
@@ -79,7 +89,7 @@ def _check_llm(settings: Settings) -> Status:
     provider = str(settings.llm_provider).strip().lower()
     translation = str(settings.translation_mode).strip().lower()
     judge = str(settings.ai_judge_mode).strip().lower()
-    if provider == "local" and translation == "off" and judge == "off":
+    if provider == "local" and translation in {"off", "detect_only"} and judge == "off":
         return _disabled("local provider; no live model calls")
 
     issues: list[str] = []
@@ -218,7 +228,7 @@ def _probe_llm(
         completion = client.chat.completions.create(
             model=settings.llm_model_snapshot,
             messages=[{"role": "user", "content": "Reply with the single word: ok"}],
-            max_tokens=1,
+            max_completion_tokens=1,
         )
         str(completion.choices[0].message.content or "")
     except Exception as exc:

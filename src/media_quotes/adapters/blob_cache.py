@@ -13,6 +13,7 @@ from typing import Any, cast
 
 from ..config import get_settings
 from ..processing.export import atomic_write_text, safe_replace
+from ..risk_controls.models import RetentionPolicy
 
 __all__ = ["BlobCache", "FixtureSource"]
 
@@ -32,6 +33,7 @@ class BlobCache:
         self.root = (root or get_settings().blob_dir).resolve()
 
     def store(self, source_id: str, raw: bytes, *, suffix: str = ".html") -> tuple[str, Path]:
+        """Store raw bytes under their sha256 digest; return (digest, path)."""
         if not _SAFE_ID.fullmatch(source_id):
             raise ValueError(f"invalid source id for blob cache: {source_id!r}")
         digest = hashlib.sha256(raw).hexdigest()
@@ -61,6 +63,7 @@ class BlobCache:
         return digest, target
 
     def read(self, source_id: str, digest: str, *, suffix: str = ".html") -> bytes:
+        """Read the cached blob identified by source id and sha256 digest."""
         if not _SAFE_ID.fullmatch(source_id) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("invalid source_id or sha256 digest")
         ext = suffix if suffix.startswith(".") else f".{suffix}"
@@ -146,10 +149,19 @@ class BlobCache:
         target = self.url_dates_path(source_id)
         if target is None:
             raise ValueError("invalid source id for blob cache")
+        cutoff = RetentionPolicy().prune_cutoffs(date.today())[0]
+        kept: dict[str, str] = {}
+        for url, published in dates.items():
+            try:
+                published_date = date.fromisoformat(published)
+            except (TypeError, ValueError):
+                continue
+            if published_date >= cutoff:
+                kept[url] = published
         target.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(
             target,
-            json.dumps(dict(dates), indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+            json.dumps(kept, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
         )
 
 
@@ -164,6 +176,7 @@ class FixtureSource:
         self.root = (root or get_settings().fixtures_dir).resolve()
 
     def list_refs(self, source_id: str) -> list[str]:
+        """List fixture refs for a source, sorted by filename."""
         folder = self._folder(source_id)
         if not folder.is_dir():
             return []
@@ -175,6 +188,7 @@ class FixtureSource:
         return [f"{_FIXTURE_SCHEME}{source_id}/{name}" for name in names]
 
     def read(self, ref: str) -> bytes:
+        """Read a path-confined fixture ref as bytes."""
         source_id, name = self._split(ref)
         path = (self._folder(source_id) / name).resolve()
         if not path.is_relative_to(self.root):

@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from ..config import DEFAULT_TOPIC_ID
 from ..enums import AcquisitionProvenance
 from ..text_utils import normalise_text
-from .engine import create_db_engine, session_scope
+from .engine import session_scope
 from .tables import (
     articles_table,
     audit_events_table,
@@ -227,7 +227,7 @@ def _assign_canonical_quote_ids(session: Session, quote_values: list[dict[str, A
 
 def persist_articles_and_quotes(
     session: Session,
-    records: list[ExportQuoteRecord],
+    records: Sequence[ExportQuoteRecord],
     offsets: dict[str, dict[str, Any]],
     *,
     extractor_version: str = "fixture-replay-v1",
@@ -424,7 +424,7 @@ def persist_articles_and_quotes(
 
 def persist_quote_classifications(
     session: Session,
-    records: list[ExportQuoteRecord],
+    records: Sequence[ExportQuoteRecord],
     offsets: dict[str, dict[str, Any]],
     *,
     assigned_by: str = "rule",
@@ -502,7 +502,7 @@ def persist_digest_manifest(
     window_start: date,
     window_end: date,
     md_path: str,
-    records: list[ExportQuoteRecord],
+    records: Sequence[ExportQuoteRecord],
     topic_id: str = DEFAULT_TOPIC_ID,
     provenance: AcquisitionProvenance = "fixture",
     commit: bool = True,
@@ -556,6 +556,7 @@ def persist_obsolescence_flags(
     flags: list[ObsolescenceFlag],
     *,
     commit: bool = True,
+    now: datetime | None = None,
 ) -> int:
     """Sync human-in-the-loop obsolescence flags to PostgreSQL when matching quotes exist."""
     if not flags:
@@ -587,7 +588,7 @@ def persist_obsolescence_flags(
             {
                 "flag_id": flag_id,
                 "quote_id": quote_uuid,
-                "is_obsolete": flag.may_hide_quote(now=datetime.now(UTC)),
+                "is_obsolete": flag.may_hide_quote(now=now or datetime.now(UTC)),
                 "reason": f"[{flag.state}] {flag.reason_code or flag.evidence.rationale}",
                 "superseded_by": superseded_list,
             }
@@ -620,7 +621,7 @@ def start_pipeline_run(
     *,
     run_id: str,
     pipeline: str,
-    partition_date: date,
+    partition_date: date | None,
     topic_id: str = DEFAULT_TOPIC_ID,
     stats: dict[str, Any] | None = None,
     commit: bool = True,
@@ -649,16 +650,31 @@ def finish_pipeline_run(
     status: str,
     stats: dict[str, Any],
     commit: bool = True,
+    pipeline: str = "unknown",
 ) -> None:
     """Terminal run state (running→succeeded/failed/partial) with final stats."""
     if status not in {"succeeded", "failed", "partial"}:
         raise ValueError(f"invalid terminal run status: {status}")
+    run_uuid = _run_uuid(run_id)
+    finished_at = datetime.now(UTC)
     statement = (
         update(pipeline_runs_table)
-        .where(pipeline_runs_table.c.run_id == _run_uuid(run_id))
-        .values(status=status, stats=_jsonable(stats), finished_at=datetime.now(UTC))
+        .where(pipeline_runs_table.c.run_id == run_uuid)
+        .values(status=status, stats=_jsonable(stats), finished_at=finished_at)
     )
-    session.execute(statement)
+    result = session.execute(statement)
+    if getattr(result, "rowcount", 0) == 0:
+        # Recovery insert: a failed first run rolled back its 'running' row. pg_insert
+        # emits ON CONFLICT supported by both PostgreSQL and SQLite.
+        recovery = pg_insert(pipeline_runs_table).values(
+            run_id=run_uuid,
+            pipeline=pipeline,
+            status=status,
+            stats=_jsonable(stats),
+            topic_id=DEFAULT_TOPIC_ID,
+            finished_at=finished_at,
+        )
+        session.execute(recovery.on_conflict_do_nothing(index_elements=["run_id"]))
     if commit:
         session.commit()
 
@@ -683,8 +699,6 @@ def append_audit_events(
     """Append audit/coverage events; never updates existing rows."""
     if not events:
         return 0
-    if _is_postgres_session(session):
-        session.execute(text("SELECT public.provision_audit_partitions(1)"))
     values = []
     for event in events:
         values.append(
@@ -865,6 +879,7 @@ def read_export_records(
             articles_table.c.publication_date >= window_start,
             articles_table.c.publication_date <= report_date,
             quotes_table.c.verification_status == "verified",
+            quotes_table.c.topic_status == "accepted",
         )
         .order_by(articles_table.c.publication_date, quotes_table.c.canonical_quote_id)
     )
@@ -979,7 +994,7 @@ def provision_audit_partitions(session: Session, *, months_ahead: int = 1) -> No
     if not _is_postgres_session(session):
         return
     session.execute(
-        text("SELECT public.provision_audit_partitions(:months_ahead)"),
+        text("SELECT provision_audit_partitions(:months_ahead)"),
         {"months_ahead": months_ahead},
     )
 
@@ -991,7 +1006,7 @@ def audit_partition_months(session: Session) -> list[date]:
             "SELECT c.relname "
             "FROM pg_inherits h "
             "JOIN pg_class c ON c.oid = h.inhrelid "
-            "WHERE h.inhparent = 'public.audit_events'::regclass "
+            "WHERE h.inhparent = 'audit_events'::regclass "
             "AND c.relname ~ '^audit_events_[0-9]{4}_[0-9]{2}$'"
         )
     ).scalars()
@@ -1013,7 +1028,7 @@ def audit_default_partition_summary(session: Session) -> dict[str, Any]:
                 "COALESCE(array_agg(DISTINCT "
                 "date_trunc('month', created_at AT TIME ZONE 'UTC')::date), "
                 "ARRAY[]::date[]) AS months "
-                "FROM public.audit_events_default"
+                "FROM audit_events_default"
             )
         )
         .mappings()
@@ -1061,18 +1076,25 @@ def measure_longest_transaction_seconds(session: Session) -> float:
 
 def measure_index_bloat_ratio(session: Session) -> float | None:
     """Measure leaf-index free/deleted-page ratio; None means pgstattuple is unavailable."""
+    # shortcut: relpages is the cheap catalog estimate of leaf pages, so pgstatindex is
+    # skipped for small indexes; the exact leaf_pages check still applies to survivors.
     statement = text(
         "SELECT MAX(bloat), COUNT(*) FROM ("
         "  SELECT LEAST(1.0, GREATEST(0.0, "
-        "    (deleted_pages::numeric + empty_pages::numeric) / NULLIF(leaf_pages::numeric, 0), "
-        "    1.0 - avg_leaf_density::numeric / 100.0)) AS bloat "
-        "  FROM pg_stat_user_indexes i "
-        "  JOIN pg_class idx ON idx.oid = i.indexrelid "
-        "  JOIN pg_am am ON am.oid = idx.relam "
-        "  CROSS JOIN LATERAL pgstatindex(i.indexrelid) s "
-        "  WHERE i.schemaname = current_schema() AND am.amname = 'btree' "
-        "    AND s.leaf_pages >= 10 AND s.avg_leaf_density IS NOT NULL "
-        "    AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = i.indexrelid)"
+        "    (s.deleted_pages::numeric + s.empty_pages::numeric) "
+        "      / NULLIF(s.leaf_pages::numeric, 0), "
+        "    1.0 - s.avg_leaf_density::numeric / 100.0)) AS bloat "
+        "  FROM ("
+        "    SELECT i.indexrelid "
+        "    FROM pg_stat_user_indexes i "
+        "    JOIN pg_class idx ON idx.oid = i.indexrelid "
+        "    JOIN pg_am am ON am.oid = idx.relam "
+        "    WHERE i.schemaname = current_schema() AND am.amname = 'btree' "
+        "      AND idx.relpages >= 10 "
+        "      AND NOT EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhparent = i.indexrelid)"
+        "  ) candidate "
+        "  CROSS JOIN LATERAL pgstatindex(candidate.indexrelid) s "
+        "  WHERE s.leaf_pages >= 10 AND s.avg_leaf_density IS NOT NULL "
         ") measured"
     )
     try:
@@ -1113,6 +1135,7 @@ def apply_reverification_to_postgres(
     repaired: Sequence[ExportQuoteRecord],
     quarantined: Mapping[str, str],
     run_id: str,
+    partition_date: date | None = None,
 ) -> None:
     """Repair speaker attribution on quotes and quarantine reverification failures.
 
@@ -1125,14 +1148,21 @@ def apply_reverification_to_postgres(
     if not repaired and not quarantined:
         return
 
+    from ..pipeline import default_session_context
+    from .locking import advisory_lock
+
     events: list[dict[str, Any]] = []
-    # session_scope commits once on success and rolls back + re-raises on any DB error.
-    with session_scope(create_db_engine(settings)) as session:
+    # Shared engine and shared write lock; session_scope keeps one commit/rollback boundary.
+    with (
+        advisory_lock(settings),
+        default_session_context(settings) as session,
+        session_scope(lambda: session),
+    ):
         start_pipeline_run(
             session,
             run_id=run_id,
             pipeline="reverify",
-            partition_date=settings.report_date,
+            partition_date=partition_date,
             commit=False,
         )
         for record in repaired:
@@ -1186,4 +1216,5 @@ def apply_reverification_to_postgres(
             status="succeeded",
             stats={"repaired": len(repaired), "quarantined": len(quarantined)},
             commit=False,
+            pipeline="reverify",
         )

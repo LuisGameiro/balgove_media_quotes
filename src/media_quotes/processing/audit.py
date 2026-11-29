@@ -7,6 +7,7 @@ compatibility re-exports there and no caller outside the CLI depends on them.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 from typing import Any, cast
@@ -19,24 +20,48 @@ from .export import atomic_write_text, local_store_path
 from .window import window
 
 
+@dataclass(frozen=True, slots=True)
+class _AuditRequest:
+    """Grouped keyword arguments for :func:`_audit_report`."""
+
+    report_date: date
+    run_id: str
+    records: Sequence[ExportQuoteRecord]
+    coverage: Sequence[dict[str, Any]]
+    gaps: Sequence[dict[str, Any]]
+    events: Sequence[dict[str, Any]]
+    rejected: int
+    review_queue: Sequence[dict[str, Any]] = ()
+    topic_id: str = DEFAULT_TOPIC_ID
+    provenance: AcquisitionProvenance = "fixture"
+    source_mode: str = "fixtures"
+    scope: str | None = None
+    should_persist: bool | None = None
+    allow_empty_records: bool = False
+
+
 def _audit_report(  # pragma: no cover
     settings: Settings,
-    *,
-    report_date: date,
-    run_id: str,
-    records: Sequence[ExportQuoteRecord],
-    coverage: Sequence[dict[str, Any]],
-    gaps: Sequence[dict[str, Any]],
-    events: Sequence[dict[str, Any]],
-    rejected: int,
-    review_queue: Sequence[dict[str, Any]] = (),
-    topic_id: str = DEFAULT_TOPIC_ID,
-    provenance: AcquisitionProvenance = "fixture",
-    source_mode: str = "fixtures",
-    scope: str | None = None,
-    should_persist: bool | None = None,
-    allow_empty_records: bool = False,
+    request: _AuditRequest | None = None,
+    **legacy: Any,
 ) -> dict[str, Any]:
+    # shortcut: untyped legacy kwargs stay accepted, drop when every caller passes _AuditRequest.
+    if request is None:
+        request = _AuditRequest(**legacy)
+    report_date = request.report_date
+    run_id = request.run_id
+    records = request.records
+    coverage = request.coverage
+    gaps = request.gaps
+    events = request.events
+    rejected = request.rejected
+    review_queue = request.review_queue
+    topic_id = request.topic_id
+    provenance = request.provenance
+    source_mode = request.source_mode
+    scope = request.scope
+    should_persist = request.should_persist
+    allow_empty_records = request.allow_empty_records
     persist = settings.persist_to_postgres if should_persist is None else should_persist
     window_start, window_end = window(report_date, settings)
     try:
