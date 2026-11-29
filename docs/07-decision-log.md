@@ -65,6 +65,7 @@ pending evidence, partial rollout) are the ones worth reading. Paths in **Where*
 | DEC-54 | Compare restored snapshots before reverification                    | Repair/quarantine changes are expected and must not fail restore integrity | `scripts/ops/backup_restore_rehearsal.ps1` | Active; restored Postgres IDs/content hashes pass before expected quarantine |
 | DEC-55 | Run the real restore rehearsal quarterly with scratch cleanup      | Backups are unproven until a repeatable restore succeeds | `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` | Approved; local task runs 02:00 on quarter boundaries, next 2027-01-01 |
 | DEC-56 | Allow zero-record checks only for disclosed degraded live runs     | No-news days must pass without weakening archive or failed-run gates | `src/media_quotes/orchestration.py` | Active; live + passing audit gates + disclosed gaps required; regression tests pass |
+| DEC-57 | Use dashboard.localhost with internal TLS and loopback-only access | The operator does not require public dashboard reachability | `docker/caddy/Caddyfile` | Active; https://dashboard.localhost:8443 returns 200; internal CA is not publicly trusted |
 
 DEC-26 applies only to the proof report. DEC-27 governs the collection pipeline: a live run never
 falls back to fixtures. DEC-36 is a retrieval route only; it grants no rights and skips no verification.

@@ -101,8 +101,9 @@ while offline fixture/blob runs remain available from the CLI.
 
 ### OUT-3 and Q-4 — dashboard and quality
 
-- Deploy the dashboard with its password secret and HTTPS reverse proxy; confirm Markdown, logs and
-  coverage render in the target environment.
+- Local dashboard HTTPS is active at `https://dashboard.localhost:8443` (fallback
+  `https://localhost:8443`) behind Caddy's internal CA, bound only to `127.0.0.1`. No public
+  reachability is required by the operator; the internal root is not publicly trusted.
 - The dashboard mode label now follows the selected audit's `provenance` and `source_mode`, not only
   the Postgres provider configuration.
 - `quote_html` is not captured for text-only live extraction; the formatting gap is documented and

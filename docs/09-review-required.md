@@ -28,7 +28,9 @@ closure.
 - Managed OTLP deployment is deferred by operator decision on 2026-11-28; no endpoint or token is
   required unless that decision is reversed.
 - The quarterly restore cadence is approved and registered locally for 02:00 on 01 Jan/Apr/Jul/Oct;
-  the next run is 2027-01-01. The public dashboard domain has not yet been supplied.
+  the next run is 2027-01-01.
+- The operator chose local-only dashboard access. `dashboard.localhost:8443` is served through
+  Caddy's internal CA and bound to `127.0.0.1`; no public domain or public reachability is required.
 - Live CLI commands remain available and print a non-blocking recommendation to use Dagster.
 - Dagster instance storage uses a separate Postgres `dagster` database. The launcher scripts export
   `.env` values. The shared collection concurrency limit is 1.
@@ -56,7 +58,7 @@ closure.
 | RV-10 | Expand the three confirmed obsolete labels into a larger held-out set | Reviewed — expansion open | Both same-interview false positives were rejected by the operator; reconcile canonical IDs and obtain more human labels before expanding | [09a — Obsolescence review](09a-obsolescence-review.md) |
 | RV-11 | Add an approved quote to Le Monde or Suspilne | Optional | Only if broader gold-set coverage is wanted; governance already passes | `data/gold_set/live-feed-v3-review.md` |
 | RV-12 | Decide whether pending obsolescence proposals persist with `is_obsolete=false` before sign-off | Open | Keep proposals stored but excluded until human verdict, unless deletion is required | [05c — Governance](05c-governance.md#review) |
-| RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | HTTPS staging passed — awaiting actual domain | Caddy internal TLS proxy returned 200 for `/` and `/healthz`; supply the public hostname, then configure DNS and a real certificate | `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md) |
+| RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | Closed — local HTTPS active | `dashboard.localhost:8443` and the localhost fallback return 200 through Caddy internal TLS; loopback-only, no public reachability required | `docker/caddy/Caddyfile`, `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md#dashboard) |
 | RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Open | Document the gap for now; code capture only if rendered formatting is required | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
 | RV-15 | Prove real-source cleaning, relevance and metadata accuracy, plus a live load test with no transaction over 60 seconds | Staging load test passed | 10 readers for 60 seconds per phase: HTTPS p95 125 ms, Postgres reads p95 406 ms, zero errors, no increase in idle transactions | `var/output/audit/production-readiness-2026-11-28.json`, [08 — Capabilities and operations](08-capabilities-and-operations.md) |
 | RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local rehearsal passed; quarterly task registered | Postgres 16 dump/restore, bootstrap, doctor, database-backed restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Local task next runs 2027-01-01; production hosts need their own service-account task | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` |
@@ -85,7 +87,7 @@ Scope: commits `5eacfb7..9d2ed41` plus the 2026-11-28 blocker fixes on `omos/sen
 | Reuters one-day brute-force sample | Executed — 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
 | Scratch restore rehearsal | Pass — bootstrap, doctor, database-backed restore-drill and reverify; 1 expected quarantine |
 | Quarterly restore runner/task | Pass — real run cleaned up scratch DB/artifacts; task registered for 2027-01-01 |
-| HTTPS dashboard staging | Pass — Caddy internal TLS, root and health endpoints 200 |
+| Local dashboard HTTPS | Pass — `dashboard.localhost:8443`, Caddy internal TLS, root/health 200, loopback-only |
 | 60-second staging load test | Pass — 10 readers, zero errors, p95 125 ms HTTPS / 406 ms Postgres |
 
 ### Resolved findings
