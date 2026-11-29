@@ -33,7 +33,7 @@ through hidden aliases.
 | `maintenance prune` | `--tombstones`, `--execute`, `--dry-run`, `--ack-no-references` | Plan or execute tombstone-gated blob deletion |
 | `maintenance purge-fixtures` | `--execute`, `--dry-run` | Plan or execute irreversible fixture-row deletion |
 | `maintenance retention` | none | Print observed-month retention and lock-readiness plan |
-| `maintenance restore-drill` | `--date`, `--topic`, `--provenance`, `--reference` | Compare two derived exports |
+| `maintenance restore-drill` | `--date`, `--topic`, `--provenance`, `--reference`, `--from-db` | Compare exports, or verify reference IDs/content hashes from Postgres |
 | `maintenance reverify` | `--execute` | Re-verify local exports against stored evidence; dry-run by default, quarantine failures |
 | `batch` | `--requests`, `--max-cost`, `--execute`, `--status`, `--apply` | OpenRouter batch plan, submit, status and apply |
 | `graph init` | none | Apply Neo4j constraints and indexes |

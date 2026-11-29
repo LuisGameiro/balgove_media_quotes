@@ -36,6 +36,7 @@ scripts/ops/          run_all.ps1 (thin demo wrapper), manual_validate.ps1, run_
                       quarterly_restore_rehearsal.py and schedule_restore_rehearsal.ps1
 scripts/data/         gold-fixture and topic-matrix generators
 scripts/migrations/   repair_speakers.py, retag_provenance.py and retier_exports.py
+docker/caddy/       Caddyfile (loopback-only dashboard HTTPS with internal TLS)
 scripts/diagnostics/  source_proof.py, test_scraper.py, brute_discover.py and bbc_coverage.py
 scripts/setup/        install_check_profile.ps1
 scripts/package_evaluator.py  one-off evaluator-pack builder

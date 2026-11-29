@@ -7,7 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/src \
     PATH="/app/.venv/bin:$PATH"
 
-RUN pip install --no-cache-dir uv==0.13.10 && mkdir -p /var/dagster
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir uv==0.13.10 \
+    && mkdir -p /var/dagster
 
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./

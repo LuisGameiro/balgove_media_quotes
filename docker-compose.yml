@@ -50,8 +50,6 @@ services:
     command: ["--config=/etc/otelcol/config.yaml"]
     env_file: .env
     environment:
-      # Required by otelcol-config.yaml; passed explicitly because Compose does not
-      # load .env.otel.example. Put both values in the repo .env before `compose up`.
       OTELCOL_EXPORTER_OTLP_ENDPOINT: ${OTELCOL_EXPORTER_OTLP_ENDPOINT:?set OTELCOL_EXPORTER_OTLP_ENDPOINT in .env}
       OTELCOL_EXPORTER_OTLP_TOKEN: ${OTELCOL_EXPORTER_OTLP_TOKEN:-}
     volumes:

@@ -13,10 +13,10 @@ work below should not silently resolve them.
 - Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
   export the process flags and use `-EnableSchedules` or start them in the UI; check persisted
   state first. See [Dagster automation](05d-operations.md#dagster-automation).
-- Prove Reuters and BBC are checked on every required day; record failures as coverage gaps. RV-21
-  is fixed in code, the isolated Tier-1 pipeline returns `partial` with gaps and a digest, and the
-  single Dagster control plane was reloaded on 2026-11-28. Confirm the next scheduled run uses the
-  new behavior. Archive/backfill runs remain fail-closed.
+- RV-21 is confirmed: the authorized manual Tier-1 partition `2026-11-28` returned `partial`, disclosed
+  Reuters `no_daily_feed` and BBC `official_feed` gaps, produced a digest and passed all six asset
+  checks. The single control plane is live with schedules/sensor running. Continue recording failures
+  as coverage gaps; archive/backfill runs remain fail-closed.
 - Reuters archive backfill walks the dated HTML sitemap pages only (2026-11-26), with a compiled
   keyword prefilter, one retry after a blocked page and a 100-article daily cap. The opt-in headful
   Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
@@ -102,8 +102,9 @@ while offline fixture/blob runs remain available from the CLI.
 
 ### OUT-3 and Q-4 — dashboard and quality
 
-- Deploy the dashboard with its password secret and HTTPS reverse proxy; confirm Markdown, logs and
-  coverage render in the target environment.
+- Local dashboard HTTPS is active at `https://dashboard.localhost:8443` (fallback
+  `https://localhost:8443`) behind Caddy's internal CA, bound only to `127.0.0.1`. No public
+  reachability is required by the operator; the internal root is not publicly trusted.
 - The dashboard mode label now follows the selected audit's `provenance` and `source_mode`, not only
   the Postgres provider configuration.
 - `quote_html` is not captured for text-only live extraction; the formatting gap is documented and
@@ -122,8 +123,9 @@ while offline fixture/blob runs remain available from the CLI.
   empty-DB and production-URL guards, then bootstraps, doctors, verifies restored records with
   `restore-drill --from-db`, and re-verifies isolated scratch artifacts. Operator evidence records a
   successful 2026-11-28 Postgres 16 rehearsal. `quarterly_restore_rehearsal.py` and
-  `schedule_restore_rehearsal.ps1` implement the quarterly cadence; production hosts still need their
-  own service-account task (RV-16).
+  `schedule_restore_rehearsal.ps1` implement the approved quarterly cadence; operator evidence records
+  the local task registered for 2027-01-01. A production host still needs its own service-account task
+  (RV-16).
 - The collector forwards to a managed `otlphttp/managed` endpoint configured through
   `.env.otel.example` (`OTELCOL_EXPORTER_OTLP_ENDPOINT` base URL, bearer token); the app sends to
   the collector. Minimal spans exist for the daily pipeline and historical backfill. Production
@@ -182,15 +184,16 @@ while offline fixture/blob runs remain available from the CLI.
 - RV-20 extraction regression closed after preserving surface-name aliases and raising the
   reasoning-model completion budget to 4000 tokens; paid-judge evidence remains separate from
   the offline gate.
-- RV-21 code path fixed and the single Dagster control plane reloaded: feedless sources are
-  disclosed without collector exceptions, and checked daily runs with zero relevant
-  mandatory-source quotes degrade with gaps. Next scheduled run remains the final confirmation.
+- RV-21 confirmed by the authorized manual Tier-1 partition: zero relevant quotes degraded to
+  `partial` with disclosed gaps and a digest, and every asset check passed. Archive/backfill remains
+  fail-closed.
 - Full repository gate passes: 1,923 tests, 91.66% coverage, build, smoke, requirements, static
   checks and both synthetic evaluations.
 - One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
   pages returned HTTP 401 and two sitemap parts returned 404.
-- Real Postgres 16 scratch restore rehearsal passed: bootstrap, doctor, restore-drill and
-  reverify; 7 records repaired and 1 expected quarantine. The schema now permits `quarantined`.
+- Real Postgres 16 scratch restore rehearsal passed: bootstrap, doctor, database-backed
+  restore-drill and reverify; 7 records repaired and 1 expected quarantine. The schema now permits
+  `quarantined`, and operator evidence records the quarterly task active for 2027-01-01.
 - Caddy HTTPS staging passed for the dashboard root and health endpoint.
 - 60-second staging load test passed with 10 readers: zero errors, HTTPS p95 125 ms, Postgres
   read p95 406 ms, and no increase in idle transactions.

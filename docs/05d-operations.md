@@ -220,6 +220,27 @@ uv run streamlit run src/media_quotes/dashboard.py --server.address 127.0.0.1
 The dashboard caches file reads and shows run metrics, digests, logs, coverage, review flags,
 registry rows and a read-only quote browser. `mq dashboard` prints launch guidance.
 
+Local HTTPS is configured in `docker/caddy/Caddyfile` for **`https://dashboard.localhost:8443`**,
+with `https://localhost:8443` as a fallback alias. Caddy uses its internal CA and Docker publishes
+port 8443 only on `127.0.0.1`; no public DNS, router forwarding or public certificate is required.
+The running container is `mq-dashboard-caddy` with persistent CA storage in the
+`mq-dashboard-caddy-data` volume. To restart it after Docker starts:
+
+```powershell
+docker run -d --name mq-dashboard-caddy --restart unless-stopped `
+  -p 127.0.0.1:8443:8443 `
+  --mount "type=bind,source=$PWD\docker\caddy\Caddyfile,target=/etc/caddy/Caddyfile,readonly" `
+  -v mq-dashboard-caddy-data:/data caddy:2.10-alpine
+```
+
+The internal root is not publicly trusted. Windows may block automatic trust-store installation,
+so Chrome/Edge can show a local certificate warning. The root can be copied from the container for
+optional manual trust:
+
+```powershell
+docker cp mq-dashboard-caddy:/data/caddy/pki/authorities/local/root.crt .\mq-dashboard-caddy-root.crt
+```
+
 ## Topics
 
 `topics` lists, scaffolds or shows topic packs. `--action` is `list`, `init` or `show`; `init` uses

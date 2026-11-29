@@ -92,7 +92,7 @@ a given database, never both.
 
 **Default:** `source_mode: "fixtures"` — a safe replay of synthetic files under `var/output/fixtures`. Live collection requires explicit config (`source_mode: live`). The schedules request live; a manual asset run does not.
 
-**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. RV-20's extraction regression is closed: the offline rerun measures article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
+**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. RV-20 is closed and the full evaluation passes: article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, judge kappa `0.7108`, zero escalations and obsolete precision `1.0`. Speaker accuracy is `0.7872` (informational). Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
 
 ## 5. Checks — what they protect
 

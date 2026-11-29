@@ -201,6 +201,11 @@ The dashboard has eight tabs:
 
 The quote browser loads the newest 500 governed records by default; callers can request all records. It never shows article bodies. Fixture and scoped artifacts are filtered from the main views.
 
+Local HTTPS is active at `https://dashboard.localhost:8443` with `https://localhost:8443` as a fallback.
+`docker/caddy/Caddyfile` uses Caddy's internal CA and publishes port 8443 only on `127.0.0.1`; no
+public DNS or public certificate is required. The internal root is not publicly trusted, so the
+browser can show a local certificate warning until an operator imports the root manually.
+
 Deployment is still open work. For any hosted deployment, use HTTPS and a reverse proxy with real access control. The custom auth cookie is set by JavaScript and is not HttpOnly; the per-session lockout is not a distributed rate limit. The `dashboard` extra now requires `streamlit>=1.55`, because the app uses `st.tabs(on_change=...)` and other 1.55-era component APIs; the lockfile pins a newer version, so the locked environment works. Older Streamlit releases are not covered by that declaration.
 
 ## Dagster
@@ -400,7 +405,7 @@ directory for diagnosis.
 
 The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,923 tests with 91.66% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
-Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS staging returned 200, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Managed OTLP credentials, public dashboard DNS/certificate and recurring restore cadence remain pending.
+Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS returned 200, the authorized Tier-1 partition passed all six asset checks with `partial` status, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Operator evidence records the quarterly restore task registered for 2027-01-01. Managed OTLP credentials remain pending; public dashboard reachability is not required.
 
 The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-26. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 
