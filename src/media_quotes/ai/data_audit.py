@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..adapters.quote_extractor import _find_attribution, extract_quotes, valid_speaker_name
 from ..config import DEFAULT_TOPIC_ID, Settings
@@ -30,8 +30,8 @@ from .llm_live import (
     PinnedOpenAIClient,
     escape_quote_delimiter,
     prompt_hash,
+    respond_locked,
 )
-from .llm_openrouter import make_openrouter_client
 from .quote_audit import _Article, _audit_path, _load_articles, write_report
 
 if TYPE_CHECKING:
@@ -149,6 +149,7 @@ def _request(
     records: list[dict[str, Any]],
     *,
     model_snapshot: str,
+    max_completion_tokens: int = 4000,
 ) -> LLMRequest:
     article_payload = escape_quote_delimiter(article.text)
     stored = [
@@ -177,7 +178,7 @@ def _request(
     ).hexdigest()
     cache_key = hashlib.sha256(
         f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{prompt_hash(_SYSTEM_PROMPT)}:"
-        f"{model_snapshot}:{input_hash}".encode()
+        f"{model_snapshot}:{max_completion_tokens}:{input_hash}".encode()
     ).hexdigest()
     return LLMRequest(
         decision_type="data-audit",
@@ -195,32 +196,21 @@ def _request(
 def _client(
     settings: Settings, *, session_context: SessionContextFactory | None = None
 ) -> PinnedOpenAIClient:
-    if settings.llm_provider.strip().lower() != "openrouter":
-        raise ConfigError("audit data requires LLM_PROVIDER=openrouter")
-    from .llm_cache import DbDecisionCache
+    from .audit_client import make_audit_client
 
-    cache_hooks = (
-        DbDecisionCache(settings, session_context=session_context)
-        if settings.persist_to_postgres
-        else None
-    )
-    return PinnedOpenAIClient(
-        make_openrouter_client(settings),
-        model_snapshot=settings.llm_model_snapshot,
+    return make_audit_client(
+        settings,
+        label="audit data",
         prompt_version=PROMPT_VERSION,
-        schema_hash_value=_SCHEMA_HASH,
-        cache_hooks=cache_hooks,
-        max_completion_tokens=settings.openrouter_max_completion_tokens,
+        schema_hash=_SCHEMA_HASH,
+        session_context=session_context,
     )
 
 
 def _parse_response(raw: str) -> _Response:
-    if not raw.lstrip().startswith("{"):
-        raise ConfigError("data audit response must be a JSON object")
-    try:
-        return _Response.model_validate(json.loads(raw))
-    except (json.JSONDecodeError, ValidationError) as exc:
-        raise ConfigError("data audit response does not match the schema") from exc
+    from .audit_client import parse_audit_response
+
+    return parse_audit_response(raw, label="data audit", model=_Response.model_validate)
 
 
 def validate_proposals(
@@ -460,8 +450,13 @@ def audit_data(
             if str(record.get("article_url") or "")
             == str(article.metadata.get("canonical_url") or "")
         ]
-        request = _request(article, article_records, model_snapshot=pinned.model_snapshot)
-        decision = pinned.respond(request)
+        request = _request(
+            article,
+            article_records,
+            model_snapshot=pinned.model_snapshot,
+            max_completion_tokens=settings.openrouter_max_completion_tokens,
+        )
+        decision = respond_locked(pinned, request, settings)
         decisions.append(decision)
         if decision.refusal or decision.incomplete:
             items.append(

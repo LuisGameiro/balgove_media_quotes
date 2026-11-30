@@ -11,6 +11,7 @@ import csv
 import hashlib
 import hmac
 import json
+import logging
 import re
 import secrets
 import sys
@@ -44,6 +45,16 @@ def get_settings() -> Settings:
         module = import_module("media_quotes.config")
 
     return cast("Settings", module.get_settings())
+
+
+def _dagster_ops() -> Any:
+    """Resolve the Dagster helper both as a package and as a Streamlit script."""
+    if __package__:
+        return import_module(".dagster_ops", __package__)
+    src_dir = str(Path(__file__).resolve().parents[1])
+    if src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+    return import_module("media_quotes.dagster_ops")
 
 
 def _attribution_label(speaker: str, byline: str) -> str:
@@ -303,14 +314,14 @@ def _canonical_audit_candidates(audit_dir: Path) -> list[Path]:
 
 
 def _within_window(path: Path, start: date, end: date) -> bool:
-    """Dated audit files must fall in [start, end]; malformed names fail open."""
+    """Dated audit files must fall in [start, end]; impossible dates fail closed."""
     match = _AUDIT_DATED_NAME.fullmatch(path.name)
     if match is None:
         return True
     try:
         day = date.fromisoformat(match.group(1))
     except ValueError:
-        return True
+        return False
     return start <= day <= end
 
 
@@ -322,7 +333,7 @@ def daily_source_coverage(
 ) -> list[dict[str, Any]]:
     """Collect per-source coverage from canonical audit reports only.
 
-    Only filenames dated inside the recent window are opened; malformed names fail open.
+    Only filenames dated inside the recent window are opened; impossible dates fail closed.
     """
     if report_window_days is None:
         report_window_days = get_settings().report_window_days
@@ -1464,6 +1475,136 @@ def _render_graph(cfg: Settings, topic: str) -> None:
             st.caption("Enter a quote ID to see its supersession chain.")
 
 
+def _record_dagster_action(cfg: Settings, action: str, target: str, ok: bool, detail: str) -> None:
+    """Keep a durable trail of dashboard mutations; never store credentials."""
+    path = cfg.audit_dir / "dashboard-actions.jsonl"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                        "action": action,
+                        "target": target,
+                        "ok": ok,
+                        "detail": detail,
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+    except OSError:
+        logging.getLogger("media_quotes.dashboard").warning(
+            "Could not record Dagster dashboard action"
+        )
+
+
+def _dagster_live(cfg: Settings, enabled: bool) -> None:
+    ops = _dagster_ops()
+    st.subheader("Active runs (auto-refresh 30s)")
+    try:
+        instance = ops.resolve_instance(cfg)
+        rows = ops.active_runs(instance)
+    except Exception as exc:
+        st.caption(f"Could not read active runs: {type(exc).__name__}")
+        return
+    if not rows:
+        st.caption("No queued or running Dagster runs.")
+        return
+    st.dataframe(rows, hide_index=True, alt="Active Dagster runs")
+    for row in rows:
+        run_id = row["run_id"]
+        short = run_id[:8]
+        with st.expander(f"Terminate {row['job']} ({short})"):
+            typed = st.text_input(f"Type {short} to confirm", key=f"dagster_run_confirm_{short}")
+            if st.button(
+                "Terminate run",
+                key=f"dagster_run_action_{short}",
+                disabled=not (enabled and typed.strip() == short),
+                width="content",
+            ):
+                result = ops.terminate_run(run_id)
+                _record_dagster_action(cfg, "terminate_run", run_id, result.ok, result.message)
+                if result.ok:
+                    st.success("Termination requested.")
+                    st.rerun()
+                else:
+                    st.error(result.message)
+
+
+if st is not None and hasattr(st, "fragment"):
+    _dagster_live = st.fragment(run_every="30s")(_dagster_live)
+
+
+def _render_dagster(cfg: Settings) -> None:
+    ops = _dagster_ops()
+    with st.container(border=True):
+        st.subheader("Dagster")
+        try:
+            instance = ops.resolve_instance(cfg)
+            snap = ops.snapshot(instance)
+        except Exception as exc:
+            st.warning(f"Dagster instance unavailable: {type(exc).__name__}")
+            st.caption("Set DAGSTER_HOME and DAGSTER_DATABASE_URL as for the Dagster daemon.")
+            return
+        st.caption(f"Instance: {snap['home'] or 'default'} · reads from Dagster storage")
+        enabled = bool(getattr(cfg, "dashboard_allow_dagster_mutations", False))
+        web_ok = bool(ops.webserver_available())
+        if not enabled:
+            st.info(
+                "Control buttons are off. Set DASHBOARD_ALLOW_DAGSTER_MUTATIONS=true to enable."
+            )
+        elif not web_ok:
+            st.warning(
+                "Dagster webserver is not reachable at 127.0.0.1:3000; start it with "
+                ".\\scripts\\ops\\run_dagster.ps1. Reads still work."
+            )
+        _dagster_live(cfg, enabled and web_ok)
+
+        st.subheader("Automation")
+        automation = snap["automation"]
+        st.dataframe(
+            [
+                {key: row[key] for key in ("name", "kind", "status", "location")}
+                for row in automation
+            ],
+            hide_index=True,
+            alt="Dagster schedules and sensors",
+        )
+        st.caption("Live and blob-prune schedules can spend money or delete data.")
+        for row in automation:
+            running = str(row["status"]).upper() == "RUNNING"
+            with st.expander(f"{row['name']} · {row['status']}"):
+                typed = st.text_input(
+                    f"Type {row['name']} to confirm",
+                    key=f"dagster_auto_confirm_{row['name']}",
+                )
+                label = "Stop" if running else "Start"
+                if st.button(
+                    label,
+                    key=f"dagster_auto_action_{row['name']}",
+                    disabled=not (enabled and web_ok and typed.strip() == row["name"]),
+                    width="content",
+                ):
+                    result = ops.toggle_automation(row, enable=not running)
+                    _record_dagster_action(
+                        cfg,
+                        f"{label.lower()}_automation",
+                        row["name"],
+                        result.ok,
+                        result.message,
+                    )
+                    if result.ok:
+                        st.success(f"{label} requested for {row['name']}.")
+                        st.rerun()
+                    else:
+                        st.error(result.message)
+
+        st.subheader("Recent runs")
+        st.dataframe(snap["runs"], hide_index=True, alt="Recent Dagster runs")
+
+
 def main(settings: Settings | None = None) -> None:  # pragma: no cover
     """Launch the Streamlit app when installed; otherwise print deterministic guidance."""
     if st is None:
@@ -1668,6 +1809,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
     tabs = st.tabs(
         [
             ":material/dashboard: Overview",
+            ":material/bolt: Dagster",
             ":material/description: Digests",
             ":material/format_quote: Quotes",
             ":material/article: Articles",
@@ -1680,6 +1822,7 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
     )
     (
         overview,
+        dagster_tab,
         digests_tab,
         quotes_tab,
         articles_tab,
@@ -1702,6 +1845,9 @@ def main(settings: Settings | None = None) -> None:  # pragma: no cover
                 ),
                 live_rows,
             )
+    if dagster_tab.open:
+        with dagster_tab:
+            _render_dagster(cfg)
     if digests_tab.open:
         with digests_tab:
             _render_digests(selected_topic, digest_root)

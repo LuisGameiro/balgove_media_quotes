@@ -10,14 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 _ASSIGNMENT = re.compile(r"^\s*#?\s*([A-Za-z_][A-Za-z0-9_]*)\s*=")
 # config.py derives these output dirs from OUTPUT_DIR; they are not independent Settings inputs.
 _DERIVED_DIRS = frozenset({"DIGEST_DIR", "BLOB_DIR", "AUDIT_DIR", "EXPORT_DIR", "LOGS_DIR"})
-# Documented outside Settings and consumed by Dagster or the OTLP collector.
-_DOCUMENTED_NON_SETTINGS = frozenset(
-    {
-        "DAGSTER_HOME",
-        "OTELCOL_EXPORTER_OTLP_ENDPOINT",
-        "OTELCOL_EXPORTER_OTLP_TOKEN",
-    }
-)
+# Documented outside Settings and consumed by Dagster.
+_DOCUMENTED_NON_SETTINGS = frozenset({"DAGSTER_HOME"})
 
 
 def env_keys(path: Path, *, active_only: bool = False) -> set[str]:

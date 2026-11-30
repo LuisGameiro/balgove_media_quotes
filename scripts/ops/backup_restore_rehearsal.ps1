@@ -256,7 +256,6 @@ try {
     $env:NEO4J_PASSWORD = ''
     $env:NEO4J_URI = ''
     $env:NEO4J_DATABASE = ''
-    $env:OTEL_ENABLED = 'false'
 
     $pythonExe = Join-Path $RepoRoot '.venv\Scripts\python.exe'
     $Python = if (Test-Path -LiteralPath $pythonExe) { $pythonExe } else { 'python' }

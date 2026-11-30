@@ -250,7 +250,7 @@ def test_neo4j_deletion_failure_fails_execution(
     monkeypatch.setattr("media_quotes.graph.get_driver", no_driver)
     settings = _graph_settings(tmp_path)
 
-    # A required graph deletion that cannot start aborts before any Postgres write.
+    # Postgres is authoritative and commits first; the failed graph step is reported.
     assert _do_purge_fixtures(settings, execute=True) == EXIT_FAILURE
     report = json.loads(capsys.readouterr().out)
     assert report["postgres"] == "ok"
@@ -258,8 +258,8 @@ def test_neo4j_deletion_failure_fails_execution(
     assert report["planned"]["neo4j_quotes"] == 0
     assert report["deleted"]["neo4j_quotes"] == 0
     assert any("neo4j extra missing" in issue for issue in report["issues"])
-    assert sql.commits == 0
-    assert not any(statement.startswith("DELETE") for statement in sql.statements)
+    assert sql.commits == 1
+    assert any(statement.startswith("DELETE") for statement in sql.statements)
     assert graph.statements == []
 
     # A dry run has no deletion requirement, so the same outage is only reported.
@@ -288,12 +288,12 @@ def test_neo4j_delete_statement_failure_is_a_partial_failure(
     assert report["planned"]["neo4j_quotes"] == NEO4J_COUNT
     assert report["deleted"]["neo4j_quotes"] == 0
     assert any("graph write rejected" in issue for issue in report["issues"])
-    assert sql.commits == 0
-    assert not any(statement.startswith("DELETE") for statement in sql.statements)
+    assert sql.commits == 1
+    assert any(statement.startswith("DELETE") for statement in sql.statements)
     assert [cypher for cypher, _ in graph.statements] == [_NEO4J_COUNT_CYPHER]
 
 
-def test_graph_delete_consume_failure_aborts_postgres_delete(
+def test_graph_delete_consume_failure_reports_partial_failure_after_postgres_delete(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     class _FailOnConsumeResult(_FakeCypherResult):
@@ -320,11 +320,11 @@ def test_graph_delete_consume_failure_aborts_postgres_delete(
     assert report["planned"]["neo4j_quotes"] == NEO4J_COUNT
     assert report["deleted"]["neo4j_quotes"] == 0
     assert any("graph write summary unavailable" in issue for issue in report["issues"])
-    assert sql.commits == 0
-    assert not any(statement.startswith("DELETE") for statement in sql.statements)
+    assert sql.commits == 1
+    assert any(statement.startswith("DELETE") for statement in sql.statements)
 
 
-def test_graph_cleanup_precedes_postgres_delete(
+def test_postgres_delete_precedes_graph_cleanup(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     events: list[str] = []
@@ -366,8 +366,8 @@ def test_graph_cleanup_precedes_postgres_delete(
     assert events.count("graph-orphan-delete") == 5
     assert events.count("postgres-delete") == len(_FIXTURE_DELETE_SQL)
     assert events.index("graph-quote-delete") < events.index("graph-orphan-delete")
-    assert events.index("graph-orphan-delete") < events.index("postgres-delete")
     assert events.index("postgres-delete") < events.index("postgres-commit")
+    assert events.index("postgres-commit") < events.index("graph-quote-delete")
 
 
 def test_main_dispatches_execute_flag(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

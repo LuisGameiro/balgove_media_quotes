@@ -49,6 +49,10 @@ class CallMeter:
         if cache_key is not None:
             self._seen_keys.discard(cache_key)
 
+    def release_key(self, cache_key: str) -> None:
+        """Free a billed key after a provider call that produced no usable decision."""
+        self._seen_keys.discard(cache_key)
+
     def stats(self) -> dict[str, int]:
         return {
             "attempted_calls": self.attempted,

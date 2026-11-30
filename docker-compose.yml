@@ -32,8 +32,6 @@ services:
       POSTGRES_PORT: "5432"
       PERSIST_TO_POSTGRES: "true"
       MULTI_HOST: "true"
-      OTEL_ENABLED: ${OTEL_ENABLED:-false}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318/v1/traces
       SYNC_TO_NEO4J: "false"
     volumes:
       - ./var/dagster:/var/dagster
@@ -41,23 +39,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-
-  otel-collector:
-    # Opt-in while managed OTLP deployment is deferred. Enable with --profile otel and
-    # set OTELCOL_EXPORTER_OTLP_ENDPOINT before starting the collector.
-    profiles: ["otel"]
-    image: otel/opentelemetry-collector:0.111.0
-    # Missing endpoint fails collector validation immediately; never restart-loop it.
-    restart: "no"
-    command: ["--config=/etc/otelcol/config.yaml"]
-    env_file: .env
-    environment:
-      OTELCOL_EXPORTER_OTLP_ENDPOINT: ${OTELCOL_EXPORTER_OTLP_ENDPOINT:-}
-      OTELCOL_EXPORTER_OTLP_TOKEN: ${OTELCOL_EXPORTER_OTLP_TOKEN:-}
-    volumes:
-      - ./otelcol-config.yaml:/etc/otelcol/config.yaml:ro
-    ports:
-      - "127.0.0.1:4318:4318"
 
   neo4j:
     profiles: ["graph"]

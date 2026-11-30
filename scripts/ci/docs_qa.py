@@ -94,24 +94,11 @@ def details(items: Sequence[str], limit: int = 5) -> str:
     return "; ".join(items[:limit])
 
 
-def contains_all(text: str, needles: Iterable[str]) -> bool:
-    return all(needle in text for needle in needles)
-
-
-def contains_any(text: str, needles: Iterable[str]) -> bool:
-    return any(needle in text for needle in needles)
-
-
 def between(text: str, start: str, end: str | None = None) -> str:
     _, separator, tail = text.partition(start)
     if not separator:
         return ""
     return tail.partition(end)[0] if end else tail
-
-
-def fenced_block(text: str) -> str:
-    parts = text.split("```")
-    return parts[1] if len(parts) > 2 else ""
 
 
 def duplicates(values: Iterable[str]) -> list[str]:

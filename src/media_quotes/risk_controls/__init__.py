@@ -1,7 +1,7 @@
 """RSK-07/08/11 policy package with a flat compatibility API."""
 
 from ..exceptions import BudgetExceededError
-from .budget import budget_gate, estimate_backfill
+from .budget import budget_gate, estimate_backfill, estimate_error
 from .models import (
     STRICT,
     BackfillEstimate,
@@ -35,6 +35,7 @@ __all__ = [
     "assess_obsolescence",
     "budget_gate",
     "estimate_backfill",
+    "estimate_error",
     "obsoletion_allowed",
     "partition_name",
     "propose_obsolescence",

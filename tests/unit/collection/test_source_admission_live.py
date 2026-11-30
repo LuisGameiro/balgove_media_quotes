@@ -174,6 +174,27 @@ def test_failed_feed_fetch_is_not_admission_ready(tmp_path: Path) -> None:
     assert any("/feed.xml" in error for error in report["errors"])
 
 
+def test_source_without_feed_is_not_admission_ready(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nAllow: /\n")
+        return httpx.Response(404)
+
+    config = _config().model_copy(update={"feed_url": ""})
+    report = probe_source_live(
+        config,
+        settings=_settings(tmp_path),
+        topic_id=TOPIC,
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert report["robots_txt_ok"] is True
+    assert report["network_calls"] == 1  # robots.txt only
+    assert report["feed_depth_ok"] is False
+    assert report["first_hand_check_ok"] is False
+    assert report["admission_ready"] is False
+
+
 def test_feed_and_sample_success(tmp_path: Path) -> None:
     report = probe_source_live(
         _config(),

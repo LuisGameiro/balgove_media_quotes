@@ -42,6 +42,7 @@ def test_structured_inference_output_is_not_refusal(payload: str) -> None:
         '{"quote_text": "x", "quote_text_en": "I cannot provide details"}',
         '{"text": "I cannot assist with that"}',
         '{"summary": "As an AI I must refuse"}',
+        '{"inference": "ok", "refusal": "I cannot assist with that"}',
     ],
 )
 def test_structured_json_value_with_refusal_is_rejected(payload: str) -> None:
@@ -216,26 +217,22 @@ def test_provider_call_is_cached_on_success() -> None:
     assert responses.calls[0]["temperature"] == 0.0
 
 
-def test_refusal_and_incomplete_are_negative_cached() -> None:
+def test_refusals_are_in_memory_only_and_never_persisted() -> None:
     responses = FakeChat(text="I refuse")
     written: list[str] = []
     c = client(responses, cache_write=lambda key, value: written.append(key))
-    refused = c.respond(request())
-    assert refused.refusal and refused.output == {}
-    assert written == ["k1"]
+    first = c.respond(request())
+    second = c.respond(request())
+    assert first.refusal and first.output == {}
+    assert second.refusal and second.cached
+    assert len(responses.calls) == 1  # no second billable provider call
+    assert written == []
 
     responses2 = FakeChat(text="", finish_reason="incomplete")
-    c2 = client(responses2, cache_write=lambda key, value: written.append(key))
+    written2: list[str] = []
+    c2 = client(responses2, cache_write=lambda key, value: written2.append(key))
     incomplete = c2.respond(request())
-    assert incomplete.incomplete and written == ["k1", "k1"]
-
-    soft = client(
-        FakeChat(text="I must refuse to answer this request."),
-        cache_write=lambda key, value: written.append(key),
-    )
-    refused_softly = soft.respond(request())
-    assert refused_softly.refusal and refused_softly.output == {}
-    assert written == ["k1", "k1", "k1"]
+    assert incomplete.incomplete and written2 == []
 
 
 def test_schema_hash_reads_file(tmp_path: Path) -> None:

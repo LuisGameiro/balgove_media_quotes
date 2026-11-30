@@ -13,10 +13,14 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
+
+if TYPE_CHECKING:
+    from ..config import Settings
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..db.locking import advisory_lock
 from ..exceptions import ConfigError
 from .metering import record_cache_hit, record_call
 
@@ -41,6 +45,8 @@ _AUTHORED_TEXT_FIELDS: Final[tuple[str, ...]] = (
     "inference",
     "text",
     "summary",
+    "refusal",
+    "reason",
 )
 
 _REFUSAL_TRIGGERS: Final[tuple[str, ...]] = (
@@ -219,6 +225,8 @@ class PinnedOpenAIClient:
         self.cache_lookup = cache_lookup
         self.cache_write = cache_write
         self.cache_hooks = cache_hooks
+        # Refusals stay in memory only: a poisoned reply must never become a permanent DB cache row.
+        self._refusals: dict[str, LLMDecision] = {}
 
     def respond(self, request: LLMRequest) -> LLMDecision:
         """Cache → provider → audit-ready decision; fail closed on refusal/incomplete."""
@@ -234,6 +242,10 @@ class PinnedOpenAIClient:
         # shortcut the injection check on a poisoned prompt.
         if contains_instruction_override(strip_quote_blocks(request.user_prompt)):
             raise ConfigError("untrusted text contains instruction-override patterns")
+        refused = self._refusals.get(request.cache_key)
+        if refused is not None:
+            record_cache_hit()
+            return refused.model_copy(update={"cached": True})
         if self.cache_hooks is not None:
             cached = cast("LLMDecision | None", self.cache_hooks.lookup(request))
             if cached is not None:
@@ -262,24 +274,40 @@ class PinnedOpenAIClient:
             if meter is not None:
                 meter.release(request.cache_key)
             raise
-        choice = response.choices[0]
-        message = getattr(choice, "message", None)
-        raw = str(getattr(message, "content", None) or "")
-        refusal_attr = str(getattr(message, "refusal", "") or "")
-        refusal = bool(refusal_attr) or is_refusal_text(raw, message_refusal=refusal_attr)
-        incomplete = str(getattr(choice, "finish_reason", "")) in {
-            "length",
-            "content_filter",
-            "incomplete",
-        }
-        decision = LLMDecision(
-            output={} if refusal or incomplete else {"text": str(raw)},
-            refusal=refusal,
-            incomplete=incomplete,
-            provider_response_id=str(getattr(response, "id", "") or ""),
-        )
-        if self.cache_hooks is not None:
-            self.cache_hooks.write(request, decision)
-        elif self.cache_write is not None:
-            self.cache_write(request.cache_key, decision)
+        try:
+            choice = response.choices[0]
+            message = getattr(choice, "message", None)
+            raw = str(getattr(message, "content", None) or "")
+            refusal_attr = str(getattr(message, "refusal", "") or "")
+            refusal = bool(refusal_attr) or is_refusal_text(raw, message_refusal=refusal_attr)
+            incomplete = str(getattr(choice, "finish_reason", "")) in {
+                "length",
+                "content_filter",
+                "incomplete",
+            }
+            decision = LLMDecision(
+                output={} if refusal or incomplete else {"text": str(raw)},
+                refusal=refusal,
+                incomplete=incomplete,
+                provider_response_id=str(getattr(response, "id", "") or ""),
+            )
+            if refusal or incomplete:
+                self._refusals[request.cache_key] = decision
+            elif self.cache_hooks is not None:
+                self.cache_hooks.write(request, decision)
+            elif self.cache_write is not None:
+                self.cache_write(request.cache_key, decision)
+        except Exception:
+            # The provider was already billed, so keep the count but allow a retry of this key.
+            if meter is not None:
+                meter.release_key(request.cache_key)
+            raise
         return decision
+
+
+def respond_locked(
+    client: PinnedOpenAIClient, request: LLMRequest, settings: Settings
+) -> LLMDecision:
+    """Serialise cache miss → paid call → cache write across processes."""
+    with advisory_lock(settings):
+        return client.respond(request)

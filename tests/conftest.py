@@ -96,6 +96,7 @@ def no_shared_lock_in_unit_tests(
         "media_quotes.pipeline",
         "media_quotes.ingestion.backfill",
         "media_quotes.cli.maintenance",
+        "media_quotes.ai.llm_live",
     ):
         module = importlib.import_module(module_name)
         monkeypatch.setattr(module, "advisory_lock", no_lock, raising=False)

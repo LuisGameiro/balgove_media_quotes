@@ -296,22 +296,16 @@ def _write_live_blob_gold_set(
     )
     cache = BlobCache(settings.blob_dir)
     quote = "every additional battery protects homes across the country"
-    payload = {
-        "article_text": f"Officials said talks continued. A minister said {quote} this winter.",
-        "quote_spans": [
-            {
-                "quote_text": quote,
-                "speaker": "A minister",
-                "attribution_span": "A minister said",
-                "section_id": "war_intensity",
-            }
-        ],
-        "canonical_url": "",
-        "title": "Live blob headline",
-        "byline": "A Reporter",
-        "publication_date": settings.report_date.isoformat(),
-    }
-    digest, _ = cache.store("guardian", json.dumps(payload).encode("utf-8"), suffix=".json")
+    filler = "Officials said talks continued in Kyiv on Thursday. " * 12
+    body = (
+        "<html><head><title>Live blob headline</title>"
+        f'<meta property="article:published_time" content="{settings.report_date.isoformat()}">'
+        '<meta name="author" content="A Reporter">'
+        "</head><body>"
+        f'<p>{filler}A minister said "{quote}" this winter.</p>'
+        "</body></html>"
+    ).encode()
+    digest, _ = cache.store("guardian", body, suffix=".html")
     cache.store_meta(
         "guardian",
         digest,
@@ -319,6 +313,7 @@ def _write_live_blob_gold_set(
             "url": "https://example.invalid/live-eval",
             "title": "Live blob headline",
             "provenance": provenance,
+            "published": settings.report_date.isoformat(),
         },
     )
     gold = {
@@ -326,7 +321,7 @@ def _write_live_blob_gold_set(
         "provenance": provenance,
         "articles": [
             {
-                "article_ref": f"blob://guardian/{digest}.json",
+                "article_ref": f"blob://guardian/{digest}.html",
                 "source_id": "guardian",
                 "publication_date": settings.report_date.isoformat(),
                 "relevant": True,
@@ -468,32 +463,29 @@ def test_live_full_eval_one_judge_api_failure_cannot_pass_calibration(
         relevant = index < 4
         verdict = "confirm" if relevant else "reject"
         url = f"https://example.invalid/{verdict}-{index}"
-        payload = {
-            "article_text": (
-                f"Officials said talks continued {index}. A minister said {quote} this winter."
-            ),
-            "quote_spans": [
-                {
-                    "quote_text": quote,
-                    "speaker": "A minister",
-                    "attribution_span": "A minister said",
-                    "section_id": "war_intensity",
-                }
-            ],
-            "canonical_url": "",
-            "title": f"Live blob headline {index}",
-            "byline": "A Reporter",
-            "publication_date": settings.report_date.isoformat(),
-        }
-        digest, _ = cache.store("guardian", json.dumps(payload).encode("utf-8"), suffix=".json")
+        filler = f"Officials said talks continued in Kyiv on Thursday {index}. " * 12
+        body = (
+            f"<html><head><title>Live blob headline {index}</title>"
+            f'<meta property="article:published_time" content="{settings.report_date.isoformat()}">'
+            '<meta name="author" content="A Reporter">'
+            "</head><body>"
+            f'<p>{filler}A minister said "{quote}" this winter.</p>'
+            "</body></html>"
+        ).encode()
+        digest, _ = cache.store("guardian", body, suffix=".html")
         cache.store_meta(
             "guardian",
             digest,
-            {"url": url, "title": f"Live blob headline {index}", "provenance": "live_feed"},
+            {
+                "url": url,
+                "title": f"Live blob headline {index}",
+                "provenance": "live_feed",
+                "published": settings.report_date.isoformat(),
+            },
         )
         articles.append(
             {
-                "article_ref": f"blob://guardian/{digest}.json",
+                "article_ref": f"blob://guardian/{digest}.html",
                 "source_id": "guardian",
                 "publication_date": settings.report_date.isoformat(),
                 "relevant": relevant,

@@ -24,6 +24,7 @@ from .llm_live import (
     escape_quote_delimiter,
     parse_structured_decision,
     prompt_hash,
+    respond_locked,
 )
 from .llm_openrouter import make_openrouter_client
 
@@ -215,13 +216,21 @@ class OpenRouterTranslationProvider:
         )
         if contains_instruction_override(quote_text):
             raise ConfigError("untrusted quote text contains instruction-override patterns")
-        decision = self._pinned_client.respond(
+        decision = respond_locked(
+            self._pinned_client,
             _build_request(
-                cache_key=content_hash([digest, prompt_hash(_SYSTEM_PROMPT)]),
+                cache_key=content_hash(
+                    [
+                        digest,
+                        prompt_hash(_SYSTEM_PROMPT),
+                        str(self._settings.openrouter_max_completion_tokens),
+                    ]
+                ),
                 model_snapshot=self._model_snapshot,
                 prompt_version=prompt_version,
                 user_prompt=user_prompt,
-            )
+            ),
+            self._settings,
         )
         if decision.refusal or decision.incomplete:
             raise ConfigError("translation response was refused or incomplete")

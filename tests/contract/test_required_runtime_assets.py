@@ -77,15 +77,6 @@ def test_ci_waits_for_neo4j_and_smokes_the_image() -> None:
     assert "docker run --rm" in text
 
 
-def test_compose_otel_is_opt_in() -> None:
-    text = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    assert "OTEL_ENABLED: ${OTEL_ENABLED:-false}" in text
-    collector = text.split("  otel-collector:", 1)[1].split("\n  neo4j:", 1)[0]
-    assert 'profiles: ["otel"]' in collector
-    assert "OTELCOL_EXPORTER_OTLP_ENDPOINT: ${OTELCOL_EXPORTER_OTLP_ENDPOINT:-}" in collector
-    assert 'restart: "no"' in collector
-
-
 @pytest.mark.parametrize("gate", GATES)
 def test_gate_referenced_ci_scripts_exist(gate: str) -> None:
     text = (ROOT / gate).read_text(encoding="utf-8")

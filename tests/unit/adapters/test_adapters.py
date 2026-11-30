@@ -415,6 +415,22 @@ def test_fixture_source_path_traversal_and_invalid_refs(tmp_path: Path) -> None:
         fs.read("fixture://valid-src/missing.html")
 
 
+def test_fixture_source_symlink_stays_in_its_source(tmp_path: Path) -> None:
+    fs = FixtureSource(root=tmp_path)
+    first = tmp_path / "source-a"
+    second = tmp_path / "source-b"
+    first.mkdir()
+    second.mkdir()
+    (second / "secret.html").write_text("<p>secret</p>", encoding="utf-8")
+    try:
+        (first / "link.html").symlink_to(second / "secret.html")
+    except OSError as exc:  # Windows may deny symlink creation without developer mode.
+        pytest.skip(f"symlinks unavailable: {exc}")
+    with pytest.raises(ValueError, match="escapes the fixture source"):
+        fs.read("fixture://source-a/link.html")
+    assert fs.list_refs("source-a") == []
+
+
 def test_blob_cache_store_and_read(tmp_path: Path) -> None:
     cache = BlobCache(root=tmp_path)
     data = b"<h1>Article Title</h1><p>Body text</p>"

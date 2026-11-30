@@ -11,7 +11,6 @@ from contextlib import nullcontext
 from datetime import UTC, date, datetime, time
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -790,16 +789,10 @@ def test_tiered_run_scope_includes_a_stable_run_id_hash() -> None:
 def test_tiered_runs_with_distinct_ids_do_not_overwrite_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import media_quotes.observability as observability
-
     settings = _settings(tmp_path)
     _only_sources(monkeypatch, settings)
     cache = BlobCache(settings.blob_dir)
     _install_collector(monkeypatch, {src: _success(cache, src) for src in _SOURCES})
-    tracer = MagicMock()
-    tracer.start_as_current_span.return_value.__enter__.return_value = MagicMock()
-    monkeypatch.setattr(observability, "get_tracer", lambda: tracer)
-
     day = REPORT_DATE.isoformat()
     results = [
         run_daily_pipeline(
@@ -813,7 +806,6 @@ def test_tiered_runs_with_distinct_ids_do_not_overwrite_artifacts(
     ]
 
     assert len({result.artifact_scope for result in results}) == 2
-    tracer.start_as_current_span.assert_called_with("media_quotes.pipeline.run_daily_pipeline")
     for result in results:
         scope = result.artifact_scope
         assert scope and scope.startswith("live-t1-r-")

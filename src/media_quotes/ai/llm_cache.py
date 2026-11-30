@@ -65,8 +65,9 @@ class DbDecisionCache:
         )
 
     def write(self, request: LLMRequest, decision: LLMDecision) -> Any:
-        # Negative-cache refusals/incomplete too: otherwise an identical later prompt
-        # reaches the meter again and aborts the run as a duplicate billed call.
+        # A refused or incomplete reply stays in memory only; a database cache row is permanent.
+        if decision.refusal or decision.incomplete:
+            return None
         from ..db.repository import DecisionCacheEntry, upsert_decision_cache
 
         envelope = {

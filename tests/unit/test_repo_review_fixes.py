@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import date
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -89,7 +90,7 @@ def test_canonical_export_is_not_published_when_persistence_fails(
     assert not list(settings.export_dir.rglob("*.jsonl"))
 
 
-def test_persist_result_deletes_run_events_before_appending(
+def test_persist_result_appends_run_events_without_deleting_earlier_attempts(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
     session = MagicMock()
@@ -104,9 +105,6 @@ def test_persist_result_deletes_run_events_before_appending(
     monkeypatch.setattr(repository, "persist_quote_classifications", lambda *a, **k: 0)
     monkeypatch.setattr(repository, "persist_digest_manifest", lambda *a, **k: "digest")
     monkeypatch.setattr(repository, "persist_obsolescence_flags", lambda *a, **k: 0)
-    monkeypatch.setattr(
-        repository, "delete_audit_events_for_run", lambda *a, **k: calls.append("delete")
-    )
     monkeypatch.setattr(repository, "append_audit_events", lambda *a, **k: calls.append("append"))
     monkeypatch.setattr(repository, "finish_pipeline_run", lambda *a, **k: None)
 
@@ -123,7 +121,32 @@ def test_persist_result_deletes_run_events_before_appending(
         status="succeeded",
     )
     _persist_result(result, settings_for(tmp_path), pipeline="test", session_context=fake_context)
-    assert calls == ["delete", "append"]
+    assert calls == ["append"]
+
+
+def test_append_audit_events_skips_duplicates_without_deleting_history() -> None:
+    session = MagicMock()
+    event = {
+        "run_id": "retry-run",
+        "step": "pipeline",
+        "entity_type": "article",
+        "entity_id": "a1",
+        "status": "failed",
+        "details": {"error": "boom"},
+    }
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            SimpleNamespace(
+                step="pipeline",
+                entity_type="article",
+                entity_id="a1",
+                status="failed",
+                details={"error": "boom"},
+            )
+        ]
+    )
+    assert repository.append_audit_events(session, [event], commit=False) == 0
+    assert session.execute.call_count == 1  # only the existence check, no insert or delete
 
 
 def test_persist_result_uses_kept_records_only(tmp_path: Any, monkeypatch: Any) -> None:
@@ -164,7 +187,7 @@ def test_persist_result_uses_kept_records_only(tmp_path: Any, monkeypatch: Any) 
     assert captured == [(record,)]
 
 
-def test_persist_result_passes_pipeline_now_to_obsolescence(
+def test_persist_result_does_not_pass_report_date_as_obsolescence_now(
     tmp_path: Any, monkeypatch: Any
 ) -> None:
     from datetime import UTC, datetime
@@ -205,4 +228,4 @@ def test_persist_result_passes_pipeline_now_to_obsolescence(
     _persist_result(
         result, settings_for(tmp_path), pipeline="test", session_context=fake_context, now=now
     )
-    assert seen["now"] is now
+    assert "now" not in seen  # a backfill must not rewind the hold clock

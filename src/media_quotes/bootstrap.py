@@ -120,8 +120,9 @@ def initialize_database(
     with engine.begin() as connection:
         if allow_legacy_retag:
             connection.exec_driver_sql("SET LOCAL media_quotes.allow_legacy_retag = 'on'")
-        connection.exec_driver_sql(sql)
+        # Reconcile legacy tables before the schema's index statements reference new columns.
         _add_missing_columns(connection)
+        connection.exec_driver_sql(sql)
     return 1
 
 

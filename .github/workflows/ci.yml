@@ -130,14 +130,8 @@ jobs:
           cat > .env <<'EOF'
           POSTGRES_PASSWORD=test-password
           NEO4J_PASSWORD=test-password
-          OTELCOL_EXPORTER_OTLP_ENDPOINT=
-          OTELCOL_EXPORTER_OTLP_TOKEN=
           EOF
           docker compose config --quiet
-      - name: Validate OTLP profile config
-        run: |
-          sed -i 's/^OTELCOL_EXPORTER_OTLP_ENDPOINT=.*/OTELCOL_EXPORTER_OTLP_ENDPOINT=https:\/\/example.invalid:4318/' .env
-          docker compose --profile otel config --quiet
 
   secret-scan:
     name: Secret scan

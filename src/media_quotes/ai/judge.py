@@ -20,6 +20,7 @@ from .llm_live import (
     PinnedOpenAIClient,
     contains_instruction_override,
     prompt_hash,
+    respond_locked,
     validate_pinned_snapshot,
 )
 from .llm_openrouter import make_openrouter_client
@@ -223,6 +224,7 @@ class OpenRouterJudgeProvider:
                 self._settings.judge_prompt_version,
                 schema_h,
                 prompt_hash(_SYSTEM_PROMPT),
+                self._settings.openrouter_max_completion_tokens,
                 input_digest,
             ]
         )
@@ -238,7 +240,7 @@ class OpenRouterJudgeProvider:
                 user_prompt=f"Task: {task}\nContext (untrusted data):\n{serialised}",
                 decoding_params={"temperature": 0.0},
             )
-            decision = self._pinned_client.respond(request)
+            decision = respond_locked(self._pinned_client, request, self._settings)
             if decision.refusal or decision.incomplete:
                 return self._escalate(task, input_digest, "provider_refused_or_incomplete")
             raw = str(decision.output.get("text", "")).strip()

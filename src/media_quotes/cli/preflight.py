@@ -132,17 +132,6 @@ def _check_dashboard_token_secret(settings: Settings) -> Status:
     )
 
 
-def _check_otel(settings: Settings) -> Status:
-    if not settings.otel_enabled:
-        return _disabled("OTEL_ENABLED=false")
-    endpoint = str(settings.otel_exporter_otlp_endpoint or "")
-    if not endpoint.startswith("http"):
-        return "misconfigured", "OTEL_EXPORTER_OTLP_ENDPOINT must be an http(s) URL"
-    if not _installed("opentelemetry.exporter.otlp.proto.http.trace_exporter"):
-        return "misconfigured", "install the OpenTelemetry OTLP exporter"
-    return "ok", f"exporter configured for {endpoint} (no network probe)"
-
-
 def _check_dagster(settings: Settings) -> Status:
     if not settings.enable_tier1_schedules and not settings.enable_review_sla_sensor:
         return _disabled("ENABLE_* automation flags are false")
@@ -152,7 +141,7 @@ def _check_dagster(settings: Settings) -> Status:
 
 
 def _check_docker(settings: Settings, probe: bool) -> Status:
-    needed = settings.persist_to_postgres or settings.sync_to_neo4j or settings.otel_enabled
+    needed = settings.persist_to_postgres or settings.sync_to_neo4j
     if not needed:
         return _disabled("no Docker-backed feature enabled")
     if not probe:
@@ -221,16 +210,19 @@ def _probe_llm(
     if not chat:
         return "ok", result
     from ..ai.llm_openrouter import make_openrouter_client
+    from ..ai.metering import CallMeter, call_meter, record_call
 
     started = time.monotonic()
     try:
-        client = make_openrouter_client(settings)
-        completion = client.chat.completions.create(
-            model=settings.llm_model_snapshot,
-            messages=[{"role": "user", "content": "Reply with the single word: ok"}],
-            max_completion_tokens=1,
-        )
-        str(completion.choices[0].message.content or "")
+        with call_meter(CallMeter(max_calls=1)):
+            record_call()
+            client = make_openrouter_client(settings)
+            completion = client.chat.completions.create(
+                model=settings.llm_model_snapshot,
+                messages=[{"role": "user", "content": "Reply with the single word: ok"}],
+                max_completion_tokens=1,
+            )
+            str(completion.choices[0].message.content or "")
     except Exception as exc:
         return "unreachable", f"chat probe failed: {type(exc).__name__}: {exc}"
     return "ok", f"{result}; chat reply in {time.monotonic() - started:.2f}s"
@@ -252,7 +244,6 @@ def _do_preflight(settings: Settings, *, probe: bool = True, chat_probe: bool = 
         ("llm / openrouter", lambda: llm_status),
         ("dashboard", lambda: _check_dashboard(settings)),
         ("dashboard token secret", lambda: _check_dashboard_token_secret(settings)),
-        ("otel", lambda: _check_otel(settings)),
         ("dagster", lambda: _check_dagster(settings)),
     ]
     failed = False

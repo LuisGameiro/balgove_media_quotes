@@ -290,6 +290,20 @@ def test_daily_source_coverage_fails_open_on_malformed_filename(tmp_path: Path) 
     ]
 
 
+def test_daily_source_coverage_rejects_impossible_dated_filename(tmp_path: Path) -> None:
+    write_audit(
+        tmp_path,
+        {
+            "topic_id": "ukraine-war",
+            "report_date": "2020-01-01",
+            "provenance": "live_feed",
+            "coverage": [{"source_id": "forged", "quotes": 1}],
+        },
+        day="audit-2026-99-99.json",
+    )
+    assert daily_source_coverage(tmp_path) == []
+
+
 def test_run_scopes_expose_scoped_artifacts_without_touching_canonical(tmp_path: Path) -> None:
     audit_dir = tmp_path / "audit"
     export_dir = tmp_path / "quotes"

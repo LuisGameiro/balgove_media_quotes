@@ -233,13 +233,12 @@ def test_nested_different_namespace_fails_instead_of_reusing_wrong_lock(
 def test_pipeline_takes_lock_but_backfill_wrapper_does_not(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the per-day pipeline takes the lock; the long backfill wrapper adds a span."""
+    """Only the per-day pipeline takes the lock; the long backfill wrapper does not."""
     from media_quotes import pipeline
     from media_quotes.ingestion import backfill
 
-    settings = _multi_host_settings(tmp_path, otel_enabled=True)
+    settings = _multi_host_settings(tmp_path)
     locks: list[str] = []
-    spans: list[tuple[str, dict[str, Any]]] = []
 
     @contextmanager
     def fake_lock(
@@ -250,13 +249,7 @@ def test_pipeline_takes_lock_but_backfill_wrapper_does_not(
         locks.append(namespace)
         yield
 
-    @contextmanager
-    def fake_span(_settings: Settings, name: str, attributes: Any) -> Iterator[None]:
-        spans.append((name, dict(attributes)))
-        yield
-
     monkeypatch.setattr(pipeline, "advisory_lock", fake_lock)
-    monkeypatch.setattr(backfill, "observation_span", fake_span)
 
     sentinel = object()
     monkeypatch.setattr(pipeline, "_run_daily_pipeline_impl", lambda *_a, **_kw: sentinel)
@@ -268,6 +261,3 @@ def test_pipeline_takes_lock_but_backfill_wrapper_does_not(
     ) == {"ok": 1}
 
     assert locks == [ARTIFACT_WRITE_LOCK]  # backfill's multi-day wrapper holds no lock
-    assert [name for name, _attrs in spans] == ["mq.historical_backfill"]
-    assert spans[0][1]["start"] == "2026-11-01"
-    assert spans[0][1]["end"] == "2026-11-02"

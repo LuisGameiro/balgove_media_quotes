@@ -508,7 +508,7 @@ def test_execute_without_persistence_builds_no_db_cache(
         seen.append(raw_client)
         return raw_client
 
-    monkeypatch.setattr(quote_audit, "make_openrouter_client", fake_client)
+    monkeypatch.setattr("media_quotes.ai.audit_client.make_openrouter_client", fake_client)
     monkeypatch.setattr(quote_audit, "_load_articles", lambda *a, **k: ([], []))
     monkeypatch.setattr(quote_audit, "_published_texts", lambda *a, **k: set())
 
@@ -536,22 +536,27 @@ def test_live_blob_audit_filters_sidecar_provenance_and_never_reads_fixtures(
     ).model_copy(update={"enabled": True})
     monkeypatch.setattr("media_quotes.cli.common._load_registry", lambda _settings: [guardian])
 
-    body = json.dumps(
-        {
-            "article_text": "Officials said talks continued in Kyiv on Thursday.",
-            "publication_date": DAY.isoformat(),
-            "canonical_url": "",
-        }
-    ).encode("utf-8")
-    live_digest, _ = cache.store("guardian", body, suffix=".json")
+    filler = "Officials said talks continued in Kyiv on Thursday. " * 12
+    body = f"<html><body><p>{filler}</p></body></html>".encode()
+    live_digest, _ = cache.store("guardian", body, suffix=".html")
     cache.store_meta(
-        "guardian", live_digest, {"url": "https://example.invalid/live", "provenance": "live_feed"}
+        "guardian",
+        live_digest,
+        {
+            "url": "https://example.invalid/live",
+            "provenance": "live_feed",
+            "published": DAY.isoformat(),
+        },
     )
-    other_digest, _ = cache.store("guardian", body + b" ", suffix=".json")
+    other_digest, _ = cache.store("guardian", body + b" ", suffix=".html")
     cache.store_meta(
         "guardian",
         other_digest,
-        {"url": "https://example.invalid/other", "provenance": "manual_sample"},
+        {
+            "url": "https://example.invalid/other",
+            "provenance": "manual_sample",
+            "published": DAY.isoformat(),
+        },
     )
 
     # A real fixture holding a quote that must never be audited in live mode.
@@ -613,16 +618,13 @@ def test_live_blob_sidecar_date_skips_fetch_outside_window(
     monkeypatch.setattr("media_quotes.cli.common._load_registry", lambda _settings: [guardian])
 
     def body(marker: str) -> bytes:
-        return json.dumps(
-            {
-                "article_text": f"Officials said {marker} talks continued in Kyiv on Thursday.",
-                # In-window in the blob itself; only the stale sidecar says otherwise.
-                "publication_date": DAY.isoformat(),
-                "canonical_url": "",
-            }
-        ).encode("utf-8")
+        filler = f"Officials said {marker} talks continued in Kyiv on Thursday. " * 12
+        return (
+            f'<html><head><meta property="article:published_time" content="{DAY.isoformat()}">'
+            f"</head><body><p>{filler}</p></body></html>"
+        ).encode()
 
-    stale, _ = cache.store("guardian", body("stale"), suffix=".json")
+    stale, _ = cache.store("guardian", body("stale"), suffix=".html")
     cache.store_meta(
         "guardian",
         stale,
@@ -632,11 +634,11 @@ def test_live_blob_sidecar_date_skips_fetch_outside_window(
             "published": (DAY - timedelta(days=60)).isoformat(),
         },
     )
-    undated, _ = cache.store("guardian", body("undated"), suffix=".json")
+    undated, _ = cache.store("guardian", body("undated"), suffix=".html")
     cache.store_meta(
         "guardian", undated, {"url": "https://example.invalid/undated", "provenance": "live_feed"}
     )
-    in_window, _ = cache.store("guardian", body("in-window"), suffix=".json")
+    in_window, _ = cache.store("guardian", body("in-window"), suffix=".html")
     cache.store_meta(
         "guardian",
         in_window,
@@ -702,24 +704,27 @@ def test_live_blob_audit_skips_malformed_blob_without_aborting(
     ).model_copy(update={"enabled": True})
     monkeypatch.setattr("media_quotes.cli.common._load_registry", lambda _settings: [guardian])
 
-    good = json.dumps(
-        {
-            "article_text": "Officials said talks continued in Kyiv on Thursday.",
-            "publication_date": DAY.isoformat(),
-            "canonical_url": "",
-        }
-    ).encode("utf-8")
-    good_digest, _ = cache.store("guardian", good, suffix=".json")
+    filler = "Officials said talks continued in Kyiv on Thursday. " * 12
+    good = f"<html><body><p>{filler}</p></body></html>".encode()
+    good_digest, _ = cache.store("guardian", good, suffix=".html")
     cache.store_meta(
         "guardian",
         good_digest,
-        {"url": "https://example.invalid/good", "provenance": "live_feed"},
+        {
+            "url": "https://example.invalid/good",
+            "provenance": "live_feed",
+            "published": DAY.isoformat(),
+        },
     )
-    bad_digest, _ = cache.store("guardian", b"{not valid json", suffix=".json")
+    bad_digest, _ = cache.store("guardian", b"<html><body></body></html>", suffix=".html")
     cache.store_meta(
         "guardian",
         bad_digest,
-        {"url": "https://example.invalid/bad", "provenance": "live_feed"},
+        {
+            "url": "https://example.invalid/bad",
+            "provenance": "live_feed",
+            "published": DAY.isoformat(),
+        },
     )
 
     report, _path = quote_audit.audit_missed_quotes(
@@ -727,4 +732,4 @@ def test_live_blob_audit_skips_malformed_blob_without_aborting(
     )
 
     assert report["articles_scanned"] == 1
-    assert any(bad_digest in item for item in report["skipped_articles"])
+    assert any("empty article text" in item for item in report["skipped_articles"])

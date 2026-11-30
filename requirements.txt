@@ -73,10 +73,6 @@ filelock==4.2.12
     # via dagster
 fsspec==2026.9.0
     # via universal-pathlib
-googleapis-common-protos==1.76.0
-    # via
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
 gql==4.0.0
     # via dagster-graphql
 graphene==3.4.3
@@ -92,7 +88,6 @@ grpcio==1.85.3
     # via
     #   dagster
     #   grpcio-health-checking
-    #   opentelemetry-exporter-otlp-proto-grpc
 grpcio-health-checking==1.85.3
     # via dagster
 h11==0.16.0
@@ -171,43 +166,6 @@ numpy==2.5.5
     #   streamlit
 openai==3.55.1
     # via media-quotes
-opentelemetry-api==1.45.2
-    # via
-    #   media-quotes
-    #   opentelemetry-exporter-http-transport
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-    #   opentelemetry-sdk
-    #   opentelemetry-semantic-conventions
-opentelemetry-exporter-http-transport==0.66b2
-    # via opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp==1.45.2
-    # via media-quotes
-opentelemetry-exporter-otlp-common==0.66b2
-    # via
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-common==1.45.2
-    # via
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-exporter-otlp-proto-grpc==1.45.2
-    # via opentelemetry-exporter-otlp
-opentelemetry-exporter-otlp-proto-http==1.45.2
-    # via opentelemetry-exporter-otlp
-opentelemetry-proto==1.45.2
-    # via
-    #   opentelemetry-exporter-otlp-proto-common
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-sdk==1.45.2
-    # via
-    #   media-quotes
-    #   opentelemetry-exporter-otlp-common
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-opentelemetry-semantic-conventions==0.66b2
-    # via opentelemetry-sdk
 packaging==26.3
     # via
     #   altair
@@ -226,9 +184,7 @@ propcache==0.5.4
 protobuf==7.36.2
     # via
     #   dagster
-    #   googleapis-common-protos
     #   grpcio-health-checking
-    #   opentelemetry-proto
     #   streamlit
 psutil==7.2.2 ; sys_platform == 'win32'
     # via dagster
@@ -291,8 +247,6 @@ requests==2.34.2
     #   dagster
     #   dagster-graphql
     #   gql
-    #   opentelemetry-exporter-http-transport
-    #   opentelemetry-exporter-otlp-proto-http
     #   requests-toolbelt
     #   streamlit
 requests-toolbelt==1.0.0
@@ -351,11 +305,6 @@ typing-extensions==4.16.0
     #   grpcio
     #   httpx2
     #   openai
-    #   opentelemetry-api
-    #   opentelemetry-exporter-otlp-proto-grpc
-    #   opentelemetry-exporter-otlp-proto-http
-    #   opentelemetry-sdk
-    #   opentelemetry-semantic-conventions
     #   psycopg
     #   pydantic
     #   pydantic-core

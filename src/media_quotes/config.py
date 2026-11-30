@@ -75,8 +75,6 @@ class Settings(BaseSettings):
     dagster_database_url: SecretStr | None = None
     log_level: str = "INFO"
     log_json: bool = True
-    otel_enabled: bool = False
-    otel_exporter_otlp_endpoint: str | None = None
 
     output_dir: Path = Path("var/output")
     digest_dir: Path = Path("var/output/digests")
@@ -121,6 +119,8 @@ class Settings(BaseSettings):
     # Separate from the password: signing key for remember-me tokens. Not validated here;
     # the dashboard refuses to start without it (CLI shares Settings).
     dashboard_token_secret: SecretStr | None = None
+    # Explicit opt-in before the dashboard may terminate runs or toggle automation.
+    dashboard_allow_dagster_mutations: bool = False
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_app_url: str = "https://github.com/LuisGameiro/balgove_media_quotes"
     openrouter_app_title: str = "Media Quotes Collection System"

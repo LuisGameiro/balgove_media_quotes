@@ -571,14 +571,22 @@ def persist_obsolescence_flags(
             )
         ).all()
     )
+    flag_ids = [
+        _run_uuid(f"obs-flag:{flag.evidence.old_quote_id}:{flag.evidence.decision_id}:{flag.state}")
+        for flag in flags
+    ]
+    existing_hidden = dict(
+        session.execute(
+            select(
+                obsolescence_flags_table.c.flag_id, obsolescence_flags_table.c.is_obsolete
+            ).where(obsolescence_flags_table.c.flag_id.in_(flag_ids))
+        ).all()
+    )
     rows: list[dict[str, Any]] = []
-    for flag in flags:
+    for flag, flag_id in zip(flags, flag_ids, strict=True):
         quote_uuid = mapping.get(flag.evidence.old_quote_id)
         if not quote_uuid:
             continue
-        flag_id = _run_uuid(
-            f"obs-flag:{flag.evidence.old_quote_id}:{flag.evidence.decision_id}:{flag.state}"
-        )
         superseded_list = (
             [mapping[flag.evidence.new_quote_id]]
             if flag.evidence.new_quote_id and flag.evidence.new_quote_id in mapping
@@ -588,7 +596,9 @@ def persist_obsolescence_flags(
             {
                 "flag_id": flag_id,
                 "quote_id": quote_uuid,
-                "is_obsolete": flag.may_hide_quote(now=now or datetime.now(UTC)),
+                # Never turn a hidden quote back on when re-running an older report date.
+                "is_obsolete": bool(existing_hidden.get(flag_id))
+                or flag.may_hide_quote(now=now or datetime.now(UTC)),
                 "reason": f"[{flag.state}] {flag.reason_code or flag.evidence.rationale}",
                 "superseded_by": superseded_list,
             }
@@ -699,19 +709,54 @@ def append_audit_events(
     """Append audit/coverage events; never updates existing rows."""
     if not events:
         return 0
+    run_uuid = _run_uuid(str(events[0]["run_id"])) if events[0].get("run_id") else None
+    existing: set[tuple[Any, ...]] = set()
+    if run_uuid is not None:
+        rows = session.execute(
+            select(
+                audit_events_table.c.step,
+                audit_events_table.c.entity_type,
+                audit_events_table.c.entity_id,
+                audit_events_table.c.status,
+                audit_events_table.c.details,
+            ).where(audit_events_table.c.run_id == run_uuid)
+        ).all()
+        existing = {
+            (
+                row.step,
+                row.entity_type,
+                row.entity_id,
+                row.status,
+                json.dumps(row.details, sort_keys=True, default=str),
+            )
+            for row in rows
+        }
     values = []
     for event in events:
+        details = _jsonable(event.get("details") or _event_details(event))
+        fingerprint = (
+            str(event.get("step") or "unknown"),
+            event.get("entity_type"),
+            event.get("entity_id"),
+            str(event.get("status") or "unknown"),
+            json.dumps(details, sort_keys=True, default=str),
+        )
+        if fingerprint in existing:
+            continue
+        existing.add(fingerprint)
         values.append(
             {
-                "run_id": _run_uuid(str(event["run_id"])) if event.get("run_id") else None,
+                "run_id": run_uuid,
                 "trace_id": event.get("trace_id"),
-                "step": str(event.get("step") or "unknown"),
-                "entity_type": event.get("entity_type"),
-                "entity_id": event.get("entity_id"),
-                "status": str(event.get("status") or "unknown"),
-                "details": _jsonable(event.get("details") or _event_details(event)),
+                "step": fingerprint[0],
+                "entity_type": fingerprint[1],
+                "entity_id": fingerprint[2],
+                "status": fingerprint[3],
+                "details": details,
             }
         )
+    if not values:
+        return 0
     session.execute(audit_events_table.insert().values(values))
     if commit:
         session.commit()

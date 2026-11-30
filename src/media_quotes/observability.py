@@ -1,22 +1,16 @@
-"""Structured logging and optional OpenTelemetry distributed tracing."""
+"""Structured logging with secret redaction."""
 
 from __future__ import annotations
 
-import atexit
-import functools
 import logging
 import re
 import sys
-from collections.abc import Callable, Iterator, Mapping, MutableMapping, Sequence
-from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, ParamSpec, TypeVar
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
+from typing import Any, ParamSpec, TypeVar
 
 import structlog
 
 from .config import Settings
-
-if TYPE_CHECKING:
-    from opentelemetry.trace import Tracer
 
 _SENSITIVE_PATTERNS = (
     "password",
@@ -84,27 +78,15 @@ redact_sensitive = redact_event_dict
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
-_active_tracer: Tracer | None = None
+# Process-wide dedupe state stays module-level so callers can inspect/reset it directly.
+_CONFIGURED_SIGNATURE: tuple[Any, ...] | None = None
 
 
-def get_tracer() -> Tracer | None:
-    """Return the tracer installed by configure_tracing, if tracing is enabled."""
-    return _active_tracer
-
-
-def root_span(name: str) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
-    """Wrap work in a top-level OTel span; a no-op while tracing is disabled."""
+def root_span(_name: str) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Compatibility decorator; distributed tracing was removed."""
 
     def decorate(func: Callable[_P, _R]) -> Callable[_P, _R]:
-        @functools.wraps(func)
-        def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
-            tracer = get_tracer()
-            if tracer is None:
-                return func(*args, **kwargs)
-            with tracer.start_as_current_span(name):
-                return func(*args, **kwargs)
-
-        return wrapped
+        return func
 
     return decorate
 
@@ -143,80 +125,11 @@ def configure_logging(settings: Settings, force: bool = True) -> None:
     )
 
 
-def configure_tracing(settings: Settings) -> Tracer | None:
-    """Configure OpenTelemetry tracing if enabled; return the tracer when active."""
-    global _active_tracer
-    _active_tracer = None
-    if not settings.otel_enabled:
-        return None
-
-    from importlib import import_module
-
-    try:
-        trace = import_module("opentelemetry.trace")
-        provider = import_module("opentelemetry.sdk.trace").TracerProvider()
-        export = import_module("opentelemetry.sdk.trace.export")
-        if settings.otel_exporter_otlp_endpoint:
-            otlp = import_module("opentelemetry.exporter.otlp.proto.http.trace_exporter")
-            exporter = otlp.OTLPSpanExporter(endpoint=settings.otel_exporter_otlp_endpoint)
-        else:
-            exporter = export.ConsoleSpanExporter()
-        provider.add_span_processor(export.BatchSpanProcessor(exporter))
-        try:
-            trace.set_tracer_provider(provider)
-        except Exception as exc:
-            # Another library installed a provider first; OpenTelemetry refuses overrides.
-            logging.getLogger(__name__).warning(
-                "OTEL_ENABLED=true but a tracer provider is already installed (%s); "
-                "using the existing provider",
-                exc,
-            )
-        else:
-            atexit.register(provider.shutdown)
-        _active_tracer = trace.get_tracer("media_quotes")
-        return _active_tracer
-    except ImportError:
-        # Fail closed: OTEL_ENABLED without the SDK must not crash process startup.
-        logging.getLogger(__name__).warning(
-            "OTEL_ENABLED=true but OpenTelemetry packages are unavailable; tracing disabled"
-        )
-        return None
-
-
-# Process-wide dedupe state stays module-level so callers can inspect/reset it directly.
-_CONFIGURED_SIGNATURE: tuple[Any, ...] | None = None
-_CONFIGURED_TRACER: Tracer | None = None
-
-
-def configure_observability(settings: Settings, force: bool = True) -> Tracer | None:
-    """Configure logging/tracing once per distinct settings signature unless forced."""
-    global _CONFIGURED_SIGNATURE, _CONFIGURED_TRACER
-    signature = (
-        settings.log_level,
-        settings.log_json,
-        settings.otel_enabled,
-        settings.otel_exporter_otlp_endpoint,
-    )
+def configure_observability(settings: Settings, force: bool = True) -> None:
+    """Configure logging once per distinct settings signature unless forced."""
+    global _CONFIGURED_SIGNATURE
+    signature = (settings.log_level, settings.log_json)
     if not force and signature == _CONFIGURED_SIGNATURE:
-        return _CONFIGURED_TRACER
+        return
     configure_logging(settings, force=force)
-    tracer = configure_tracing(settings)
     _CONFIGURED_SIGNATURE = signature
-    _CONFIGURED_TRACER = tracer
-    return tracer
-
-
-@contextmanager
-def observation_span(
-    settings: Settings, name: str, attributes: Mapping[str, Any]
-) -> Iterator[None]:
-    """Emit one optional OTel span; callers pass identifiers only, never payload text."""
-    if not settings.otel_enabled:
-        yield
-        return
-    tracer = configure_observability(settings, force=False)
-    if tracer is None:
-        yield
-        return
-    with tracer.start_as_current_span(name, attributes=dict(attributes)):
-        yield

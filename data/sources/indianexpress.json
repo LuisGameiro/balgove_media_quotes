@@ -2,7 +2,7 @@
   "source_id": "indianexpress",
   "source_name": "The Indian Express",
   "homepage_url": "https://indianexpress.com",
-  "feed_url": "https://indianexpress.com/feed/",
+  "feed_url": "https://indianexpress.com/section/world/feed/",
   "tier": 3,
   "cadence_hours": 24,
   "country_region": "India",
@@ -17,8 +17,21 @@
   "discovery_method": "rss",
   "archive_start_date": "2026-10-01",
   "enabled": true,
-  "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Rights review approved for canary on 2026-11-28; partial paywall remains a disclosed coverage gap.",
+  "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Rights review approved for canary on 2026-11-28; partial paywall remains a disclosed coverage gap. The general feed is a fast-rotating homepage feed; the official world-section feed is preferred so older Ukraine articles remain discoverable.",
   "routes": [
+    {
+      "route_id": "route-indianexpress-world-ukraine",
+      "route_type": "rss",
+      "discovery_url": "https://indianexpress.com/section/world/feed/",
+      "topic_rule_id": "ukraine-war-v1",
+      "topic_id": "ukraine-war",
+      "priority": 80,
+      "fallback_route_id": "route-indianexpress-ukraine-default",
+      "approved": true,
+      "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
+      "translation_rights_confirmed": false,
+      "notes": "Official world-section RSS. Live check 2026-11-30 returned dated Ukraine entries (Zelenskyy/Putin 2026-11-27), so it is preferred over the fast-rotating homepage feed for topic discovery. Same blanket licence; partial paywall gaps stay disclosed."
+    },
     {
       "route_id": "route-indianexpress-ukraine-default",
       "route_type": "rss",
@@ -30,12 +43,12 @@
       "approved": true,
       "license_reference": "ALL-SOURCES-LICENSE-ATTESTED-2026-11-23",
       "translation_rights_confirmed": false,
-      "notes": "Operator attested blanket licence 2026-11-23 for machine retrieval, storage, LLM grounding, verbatim quotes and backfill. Approved for canary on 2026-11-28; partial paywall remains a disclosed coverage gap. Official public feed/sitemap configured for proof; full-text retrieval remains rights-gated."
+      "notes": "General homepage feed. Kept as fallback; its rolling window drops older articles, which caused 0 discovered in the 2026-11-28 canary."
     }
   ],
   "extractor_hints": {
     "adapter": null,
-    "default_feed_url": "https://indianexpress.com/feed/",
+    "default_feed_url": "https://indianexpress.com/section/world/feed/",
     "favor_precision": false,
     "favor_recall": false,
     "include_comments": false,

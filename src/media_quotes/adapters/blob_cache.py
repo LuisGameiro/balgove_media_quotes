@@ -183,16 +183,19 @@ class FixtureSource:
         names = sorted(
             path.name
             for path in folder.iterdir()
-            if path.is_file() and path.suffix.lower() in {".html", ".json", ".xml"}
+            if not path.is_symlink()
+            and path.is_file()
+            and path.suffix.lower() in {".html", ".json", ".xml"}
         )
         return [f"{_FIXTURE_SCHEME}{source_id}/{name}" for name in names]
 
     def read(self, ref: str) -> bytes:
         """Read a path-confined fixture ref as bytes."""
         source_id, name = self._split(ref)
-        path = (self._folder(source_id) / name).resolve()
-        if not path.is_relative_to(self.root):
-            raise ValueError("fixture ref escapes the fixtures directory")
+        folder = self._folder(source_id).resolve()
+        path = (folder / name).resolve()
+        if not path.is_relative_to(folder):
+            raise ValueError("fixture ref escapes the fixture source directory")
         if not path.is_file():
             raise FileNotFoundError(f"fixture not found: {ref}")
         return path.read_bytes()

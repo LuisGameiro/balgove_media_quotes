@@ -155,8 +155,6 @@ def test_docker_and_llm_live_probes(
 
     settings: Any = llm_settings(
         persist_to_postgres=True,
-        otel_enabled=True,
-        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
         dashboard_token_secret=SecretStr("test-token-secret"),
     )
     assert _do_preflight(settings, probe=True) == EXIT_OK
@@ -182,10 +180,14 @@ def test_docker_subprocesses_run_from_project_root(
         return subprocess.CompletedProcess(args, 0, "27.0.1\n", "")
 
     monkeypatch.setattr(preflight.subprocess, "run", fake_run)
+
+    import media_quotes.db.engine as engine_module
+
+    monkeypatch.setattr(engine_module, "create_db_engine", lambda _settings: _Engine())
+
     settings = settings_for(
         tmp_path,
-        otel_enabled=True,
-        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
+        persist_to_postgres=True,
         dashboard_token_secret=SecretStr("test-token-secret"),
     )
     assert _do_preflight(settings, probe=True) == EXIT_OK
@@ -204,11 +206,12 @@ def test_docker_daemon_down_is_a_blocker(
         return subprocess.CompletedProcess(args, 1, "", "Cannot connect to the Docker daemon")
 
     monkeypatch.setattr(preflight.subprocess, "run", fake_run)
-    settings = settings_for(
-        tmp_path,
-        otel_enabled=True,
-        otel_exporter_otlp_endpoint="http://127.0.0.1:4318/v1/traces",
-    )
+
+    import media_quotes.db.engine as engine_module
+
+    monkeypatch.setattr(engine_module, "create_db_engine", lambda _settings: _Engine())
+
+    settings = settings_for(tmp_path, persist_to_postgres=True)
     assert _do_preflight(settings, probe=True) == EXIT_FAILURE
     out = capsys.readouterr().out
     assert "unreachable" in out and "Cannot connect to the Docker daemon" in out

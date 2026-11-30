@@ -316,8 +316,7 @@ def test_cache_hooks_lookup_and_write_take_precedence() -> None:
     )
     result = c.respond(_request())
     assert result.refusal is True
-    assert [request.cache_key for request, _ in hooks.written] == ["k1"]
-    assert hooks.written[0][1].refusal is True
+    assert hooks.written == []  # refusals are never persisted as cache rows
     assert len(hooks.looked_up) == 1
     assert legacy_calls == []
 
@@ -355,7 +354,7 @@ def test_respond_handles_refusal_and_finish_reasons(
     assert result.incomplete is incomplete
     assert result.provider_response_id == "resp-1"
     assert bool(result.output) is not (refused or incomplete)
-    assert written == ["k1"]  # refusals/incomplete are negative-cached to prevent rebilling
+    assert written == ([] if refused or incomplete else ["k1"])
 
 
 def test_respond_handles_missing_response_id() -> None:

@@ -491,7 +491,6 @@ def _persist_result(
 ) -> dict[str, Any]:
     from .db.repository import (
         append_audit_events,
-        delete_audit_events_for_run,
         finish_pipeline_run,
         persist_articles_and_quotes,
         persist_digest_manifest,
@@ -533,10 +532,14 @@ def _persist_result(
                     provenance=result.provenance,
                     commit=False,
                 )
-            flags_n = persist_obsolescence_flags(
-                session, list(result.review_flags), commit=False, now=now
-            )
-            delete_audit_events_for_run(session, result.run_id, commit=False)
+            from .cli.common import _queue_lock as _review_lock
+            from .cli.common import load_review_flags as _reload_review_flags
+            from .cli.common import review_queue_path as _review_queue_path
+
+            with _review_lock(_review_queue_path(settings, result.provenance)):
+                # A reviewer may have decided while the digest was being rendered.
+                review_flags = _reload_review_flags(settings, provenance=result.provenance)
+            flags_n = persist_obsolescence_flags(session, list(review_flags), commit=False)
             append_audit_events(session, list(result.events) + list(result.coverage), commit=False)
             finish_pipeline_run(
                 session,
@@ -1000,7 +1003,7 @@ def _run_daily_pipeline_impl(
 
     # Publish only after persistence succeeds. The file lock also serialises runs when
     # PERSIST_TO_POSTGRES is off, so the advisory lock is not the only guard.
-    with _queue_lock(audit_dir / "artifacts.json"):
+    with _queue_lock(settings.output_dir / "artifacts.lock"):
         audit_dir.mkdir(parents=True, exist_ok=True)
         atomic_write_text(
             logs_path,

@@ -11,7 +11,6 @@ def test_env_file_is_anchored_to_project_root():
 def test_defaults_are_safe(monkeypatch):
     monkeypatch.delenv("LOG_JSON", raising=False)
     settings = Settings(_env_file=None)
-    assert settings.otel_enabled is False
     assert settings.digest_dir.name == "digests"
     assert settings.digest_dir.is_absolute()
     assert "psycopg" in settings.database_url_value

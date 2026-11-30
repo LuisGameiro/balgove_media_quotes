@@ -344,7 +344,7 @@ def test_execute_without_persistence_builds_no_db_cache(
         seen.append(raw_client)
         return raw_client
 
-    monkeypatch.setattr(module, "make_openrouter_client", fake_client)
+    monkeypatch.setattr("media_quotes.ai.audit_client.make_openrouter_client", fake_client)
 
     settings = settings_for(
         tmp_path,

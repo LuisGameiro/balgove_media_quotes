@@ -211,6 +211,11 @@ def probe_source_live(
         # an empty sample is not evidence of a first-hand check.
         probe["first_hand_check_ok"] = False
         probe["admission_ready"] = False
+    if not feed_text or not sample_html:
+        # No feed or sample means neither depth nor first-hand evidence was collected.
+        probe["feed_depth_ok"] = False
+        probe["first_hand_check_ok"] = False
+        probe["admission_ready"] = False
     report_path = (
         settings.audit_dir
         / "admission"

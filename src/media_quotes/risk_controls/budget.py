@@ -43,6 +43,21 @@ def estimate_backfill(
     )
 
 
+def estimate_error(estimated_calls: int, actual_paid_calls: int) -> float:
+    """Signed relative error of a billed-call estimate against actual paid calls.
+
+    The ±20% target is ``abs(estimate_error(...)) <= 0.20``. A zero estimate with
+    paid calls is unbounded; a zero estimate with no paid calls is exact.
+    """
+    if estimated_calls < 0 or actual_paid_calls < 0:
+        raise ValueError("call counts must be non-negative")
+    if estimated_calls == 0:
+        if actual_paid_calls == 0:
+            return 0.0
+        return math.inf
+    return (actual_paid_calls - estimated_calls) / estimated_calls
+
+
 def budget_gate(estimate: BackfillEstimate, max_cost: float) -> str:
     import math
 

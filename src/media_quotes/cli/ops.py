@@ -313,18 +313,20 @@ def _do_audit_quotes(
 ) -> int:  # pragma: no cover
     import json
 
+    from ..ai.metering import CallMeter, call_meter
     from ..ai.quote_audit import audit_missed_quotes, write_report
 
-    report, path = audit_missed_quotes(
-        settings,
-        report_date=report_date,
-        topic_id=topic_id,
-        limit=limit,
-        max_cost=max_cost,
-        execute=execute,
-        provenance=provenance,
-        source_id=source_id,
-    )
+    with call_meter(CallMeter(max_calls=limit)):
+        report, path = audit_missed_quotes(
+            settings,
+            report_date=report_date,
+            topic_id=topic_id,
+            limit=limit,
+            max_cost=max_cost,
+            execute=execute,
+            provenance=provenance,
+            source_id=source_id,
+        )
     if execute:
         write_report(report, path)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))
@@ -348,18 +350,20 @@ def _do_audit_data(
     import json
 
     from ..ai.data_audit import audit_data, write_report
+    from ..ai.metering import CallMeter, call_meter
 
-    report, path = audit_data(
-        settings,
-        report_date=report_date,
-        topic_id=topic_id,
-        limit=limit,
-        max_cost=max_cost,
-        execute=execute,
-        apply=apply,
-        provenance=provenance,
-        source_id=source_id,
-    )
+    with call_meter(CallMeter(max_calls=limit)):
+        report, path = audit_data(
+            settings,
+            report_date=report_date,
+            topic_id=topic_id,
+            limit=limit,
+            max_cost=max_cost,
+            execute=execute,
+            apply=apply,
+            provenance=provenance,
+            source_id=source_id,
+        )
     if execute:
         write_report(report, path)
     print(json.dumps(report, ensure_ascii=False, sort_keys=True, indent=2))

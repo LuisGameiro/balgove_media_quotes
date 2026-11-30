@@ -110,19 +110,6 @@ def test_check_local_allows_optional_template_keys_when_enabled(
     assert sync.check_local(example, local)[1] == 0
 
 
-def test_check_local_allows_documented_collector_keys(sync: ModuleType, tmp_path: Path) -> None:
-    example = tmp_path / ".env.example"
-    local = tmp_path / ".env"
-    example.write_text("FOO=1\n", encoding="utf-8")
-    local.write_text(
-        "FOO=1\n"
-        "OTELCOL_EXPORTER_OTLP_ENDPOINT=https://example.invalid:4318\n"
-        "OTELCOL_EXPORTER_OTLP_TOKEN=test-token\n",
-        encoding="utf-8",
-    )
-    assert sync.check_local(example, local)[1] == 0
-
-
 def test_main_validates_template_even_without_local_env(
     sync: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

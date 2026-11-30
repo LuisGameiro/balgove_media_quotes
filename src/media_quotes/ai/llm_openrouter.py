@@ -23,6 +23,7 @@ from .llm_live import (
     build_section_prompt,
     contains_instruction_override,
     prompt_hash,
+    respond_locked,
     schema_hash,
 )
 
@@ -75,6 +76,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
         if settings.llm_provider != "openrouter":
             raise ConfigError("OpenRouterInferenceProvider requires LLM_PROVIDER=openrouter")
         base_client = client or make_openrouter_client(settings)
+        self.settings = settings
         self.client = PinnedOpenAIClient(
             base_client,
             model_snapshot=settings.llm_model_snapshot,
@@ -101,6 +103,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
                     self.client.prompt_version,
                     self.client.schema_hash,
                     prompt_hash(_SYSTEM_PROMPT),
+                    self.client.max_completion_tokens,
                 ],
                 ensure_ascii=False,
                 sort_keys=True,
@@ -118,7 +121,7 @@ class OpenRouterInferenceProvider(InferenceProvider):
             user_prompt=user_prompt,
             decoding_params={"temperature": 0.0},
         )
-        decision = self.client.respond(request)
+        decision = respond_locked(self.client, request, self.settings)
         if decision.refusal or decision.incomplete:
             raise ConfigError("OpenRouter response was refused or incomplete")
         raw = str(decision.output.get("text", "")).strip()

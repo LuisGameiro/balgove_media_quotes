@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..adapters import BlobCache, FixtureSource, build_adapter
 from ..config import DEFAULT_TOPIC_ID, Settings
@@ -34,8 +34,8 @@ from .llm_live import (
     contains_instruction_override,
     escape_quote_delimiter,
     prompt_hash,
+    respond_locked,
 )
-from .llm_openrouter import make_openrouter_client
 
 if TYPE_CHECKING:
     from ..db.resources import SessionContextFactory
@@ -184,9 +184,11 @@ def _load_articles(
                 if blob_cache is not None:
                     source_url = str(sidecar.get("url") or "")
                     metadata = (
-                        adapter.parse_metadata(raw, source_url=source_url, allow_json_fixture=True)
+                        adapter.parse_metadata(
+                            raw, source_url=source_url, allow_json_fixture=is_fixture
+                        )
                         if source_url
-                        else adapter.parse_metadata(raw, allow_json_fixture=True)
+                        else adapter.parse_metadata(raw, allow_json_fixture=is_fixture)
                     )
                     if not metadata.get("canonical_url") and sidecar.get("url"):
                         metadata["canonical_url"] = str(sidecar["url"])
@@ -246,7 +248,13 @@ def _published_texts(
     }
 
 
-def _request(article: _Article, published: set[str], *, model_snapshot: str) -> LLMRequest:
+def _request(
+    article: _Article,
+    published: set[str],
+    *,
+    model_snapshot: str,
+    max_completion_tokens: int = 4000,
+) -> LLMRequest:
     article_payload = escape_quote_delimiter(article.text)
     published_payload = "\n".join(
         f"<quote>{escape_quote_delimiter(value)}</quote>" for value in sorted(published)
@@ -264,7 +272,7 @@ def _request(article: _Article, published: set[str], *, model_snapshot: str) -> 
     input_hash = hashlib.sha256(f"{article_hash}:{published_hash}".encode()).hexdigest()
     cache_key = hashlib.sha256(
         f"{PROMPT_VERSION}:{_SCHEMA_HASH}:{prompt_hash(_SYSTEM_PROMPT)}:"
-        f"{model_snapshot}:{input_hash}".encode()
+        f"{model_snapshot}:{max_completion_tokens}:{input_hash}".encode()
     ).hexdigest()
     return LLMRequest(
         decision_type="missed-quote-audit",
@@ -280,13 +288,11 @@ def _request(article: _Article, published: set[str], *, model_snapshot: str) -> 
 
 
 def _parse_response(raw: str) -> list[_Candidate]:
-    if not raw.lstrip().startswith("{"):
-        raise ConfigError("missed-quote audit response must be a JSON object")
-    try:
-        payload = json.loads(raw)
-        return _Response.model_validate(payload).candidates
-    except (json.JSONDecodeError, ValidationError) as exc:
-        raise ConfigError("missed-quote audit response does not match the schema") from exc
+    from .audit_client import parse_audit_response
+
+    return parse_audit_response(
+        raw, label="missed-quote audit", model=_Response.model_validate
+    ).candidates
 
 
 def _verify_candidate(
@@ -342,22 +348,14 @@ def _verify_candidate(
 def _client(
     settings: Settings, *, session_context: SessionContextFactory | None = None
 ) -> PinnedOpenAIClient:
-    if settings.llm_provider.strip().lower() != "openrouter":
-        raise ConfigError("audit quotes requires LLM_PROVIDER=openrouter")
-    from .llm_cache import DbDecisionCache
+    from .audit_client import make_audit_client
 
-    cache_hooks = (
-        DbDecisionCache(settings, session_context=session_context)
-        if settings.persist_to_postgres
-        else None
-    )
-    return PinnedOpenAIClient(
-        make_openrouter_client(settings),
-        model_snapshot=settings.llm_model_snapshot,
+    return make_audit_client(
+        settings,
+        label="audit quotes",
         prompt_version=PROMPT_VERSION,
-        schema_hash_value=_SCHEMA_HASH,
-        cache_hooks=cache_hooks,
-        max_completion_tokens=settings.openrouter_max_completion_tokens,
+        schema_hash=_SCHEMA_HASH,
+        session_context=session_context,
     )
 
 
@@ -419,8 +417,13 @@ def audit_missed_quotes(
                 f"exceeds --max-cost {max_cost}"
             )
         spent = round(spent + _COST_PER_ARTICLE, 4)
-        request = _request(article, published, model_snapshot=pinned.model_snapshot)
-        decision = pinned.respond(request)
+        request = _request(
+            article,
+            published,
+            model_snapshot=pinned.model_snapshot,
+            max_completion_tokens=settings.openrouter_max_completion_tokens,
+        )
+        decision = respond_locked(pinned, request, settings)
         decisions.append(decision)
         if decision.refusal or decision.incomplete:
             items.append(

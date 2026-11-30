@@ -798,7 +798,8 @@ def test_append_audit_events_persists_rows() -> None:
     ]
     inserted = append_audit_events(session, events)
     assert inserted == 1
-    session.execute.assert_called_once()
+    # One existence check for idempotency, then one insert; no delete.
+    assert session.execute.call_count == 2
     session.commit.assert_called_once()
 
 

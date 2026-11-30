@@ -17,6 +17,7 @@ from media_quotes.risk_controls import (
     ReviewQueue,
     budget_gate,
     estimate_backfill,
+    estimate_error,
     obsoletion_allowed,
     partition_name,
     retention_plan,
@@ -470,6 +471,21 @@ def test_budget_gate_warns_and_blocks() -> None:
     assert "within budget" in budget_gate(est, 200.0)
     with pytest.raises(BudgetExceededError, match="raise --max-cost or narrow the span"):
         budget_gate(est, 50.0)
+
+
+def test_estimate_error_matches_recorded_metered_runs() -> None:
+    assert estimate_error(16, 16) == 0.0
+    assert estimate_error(16, 2) == pytest.approx(-0.875)
+    assert estimate_error(16, 1) == pytest.approx(-0.9375)
+    assert estimate_error(16, 0) == -1.0
+    assert abs(estimate_error(16, 2)) > 0.20
+
+
+def test_estimate_error_handles_zero_estimate() -> None:
+    assert estimate_error(0, 0) == 0.0
+    assert estimate_error(0, 1) == float("inf")
+    with pytest.raises(ValueError, match="non-negative"):
+        estimate_error(-1, 0)
 
 
 # --- CHK-17: retention and lock bounds -----------------------------------------------------

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -231,6 +233,24 @@ def _do_review(
             print(f"no pending flag for {quote_id}", end="\n")
             return EXIT_FAILURE
         except ValueError as exc:
+            already = next(
+                (
+                    flag
+                    for flag in flags
+                    if flag.evidence.old_quote_id == quote_id and flag.state == chosen_verdict
+                ),
+                None,
+            )
+            if already is not None:
+                # The file was written before a failed DB write. Repair the DB on retry.
+                if settings.persist_to_postgres:
+                    from ..db.repository import persist_obsolescence_flags
+                    from ..pipeline import default_session_context
+
+                    with default_session_context(settings) as session:
+                        persist_obsolescence_flags(session, [already])
+                print(f"review already recorded: {quote_id} -> {chosen_verdict}")
+                return EXIT_OK
             raise ConfigError(str(exc)) from exc
 
         updated_list = []
@@ -251,6 +271,16 @@ def _do_review(
         return EXIT_OK
 
 
+@contextmanager
+def _artifact_file_lock(settings: Settings) -> Iterator[None]:
+    """Serialise offline artifact work when the Postgres advisory lock is a no-op."""
+    if settings.persist_to_postgres:
+        yield
+        return
+    with _queue_lock(settings.output_dir / "artifacts.lock"):
+        yield
+
+
 def _do_blob_prune(
     settings: Settings,
     *,
@@ -263,7 +293,7 @@ def _do_blob_prune(
     from ..governance.blob_prune import load_tombstones, prune_blobs
 
     # Hold the same lock as pipeline/backfill so reference snapshots cannot race a write.
-    with advisory_lock(settings):
+    with advisory_lock(settings), _artifact_file_lock(settings):
         effective_date = today or settings.report_date
         referenced: frozenset[str] = frozenset()
         if settings.persist_to_postgres:
@@ -526,37 +556,10 @@ def _purge_fixtures_impl(settings: Settings, *, execute: bool) -> int:
     else:
         issues.append("postgres unavailable: persistence is disabled")
 
-    # Graph work happens before the Postgres commit: a required graph failure must abort
-    # the purge instead of leaving stale Quote nodes behind.
-    if not settings.sync_to_neo4j:
-        issues.append("neo4j unavailable: SYNC_TO_NEO4J is false")
-    elif not fixture_ids:
-        issues.append("neo4j unavailable: no fixture canonical_quote_id list from Postgres")
-    else:
-        from ..graph import consume_write, get_driver, graph_session
-
-        driver = None
-        try:
-            driver = get_driver(settings)
-            with graph_session(driver, settings.neo4j_database) as graph:
-                rows = graph.run(_NEO4J_COUNT_CYPHER, ids=fixture_ids).data()
-                planned["neo4j_quotes"] = int(rows[0]["count"]) if rows else 0
-                if execute:
-                    # Force the lazy write to complete before Postgres removes the ids;
-                    # a server-reported failure must abort with no Postgres deletion.
-                    consume_write(graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids))
-                    deleted["neo4j_quotes"] = planned["neo4j_quotes"]
-                    for orphan_cypher in _NEO4J_ORPHAN_CYPHERS:
-                        consume_write(graph.run(orphan_cypher))
-            neo4j = "ok"
-        except Exception as exc:
-            issues.append(f"neo4j unavailable: {exc}")
-        finally:
-            if driver is not None:
-                driver.close()
-
+    # Postgres is authoritative: delete there first so a graph failure cannot leave the
+    # database claiming rows that have already gone from the graph.
     graph_deletion_required = execute and settings.sync_to_neo4j and bool(fixture_ids)
-    if execute and postgres == "ok" and not (graph_deletion_required and neo4j == "unavailable"):
+    if execute and postgres == "ok":
         try:
             with default_session_context(settings) as session:
                 for name, sql in _FIXTURE_DELETE_SQL:
@@ -567,6 +570,31 @@ def _purge_fixtures_impl(settings: Settings, *, execute: bool) -> int:
             postgres = "unavailable"
             for name, _sql in _FIXTURE_DELETE_SQL:
                 deleted[name] = 0
+
+    if not settings.sync_to_neo4j:
+        issues.append("neo4j unavailable: SYNC_TO_NEO4J is false")
+    elif not fixture_ids:
+        issues.append("neo4j unavailable: no fixture canonical_quote_id list from Postgres")
+    elif not (graph_deletion_required and postgres == "unavailable"):
+        from ..graph import consume_write, get_driver, graph_session
+
+        driver = None
+        try:
+            driver = get_driver(settings)
+            with graph_session(driver, settings.neo4j_database) as graph:
+                rows = graph.run(_NEO4J_COUNT_CYPHER, ids=fixture_ids).data()
+                planned["neo4j_quotes"] = int(rows[0]["count"]) if rows else 0
+                if execute:
+                    consume_write(graph.run(_NEO4J_DELETE_CYPHER, ids=fixture_ids))
+                    deleted["neo4j_quotes"] = planned["neo4j_quotes"]
+                    for orphan_cypher in _NEO4J_ORPHAN_CYPHERS:
+                        consume_write(graph.run(orphan_cypher))
+            neo4j = "ok"
+        except Exception as exc:
+            issues.append(f"neo4j unavailable: {exc}")
+        finally:
+            if driver is not None:
+                driver.close()
 
     report = {
         "command": "maintenance purge-fixtures",

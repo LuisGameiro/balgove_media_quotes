@@ -242,9 +242,11 @@ def evaluate_gold_set_report(
                     )
                     source_url = str(sidecar.get("url") or "")
                     metadata = (
-                        adapter.parse_metadata(raw, source_url=source_url, allow_json_fixture=True)
+                        adapter.parse_metadata(
+                            raw, source_url=source_url, allow_json_fixture=is_fixture
+                        )
                         if source_url
-                        else adapter.parse_metadata(raw, allow_json_fixture=True)
+                        else adapter.parse_metadata(raw, allow_json_fixture=is_fixture)
                     )
                     if not metadata.get("canonical_url") and sidecar.get("url"):
                         metadata["canonical_url"] = str(sidecar["url"])
