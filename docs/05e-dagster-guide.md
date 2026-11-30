@@ -55,7 +55,8 @@ concurrency and termination.
 **Compose daemon (deployed shape):** `docker-compose.yml` starts only a `dagster-daemon` service —
 there is no webserver or run worker service. The daemon is built from the root `Dockerfile`, mounts
 `./var/dagster:/var/dagster` and `./var/output:/app/var/output`, and sets `PERSIST_TO_POSTGRES=true`
-and `MULTI_HOST=true`. Compose injects a `postgres:5432/dagster` URL for its own service network;
+and the legacy `MULTI_HOST=true` value, which is currently unused. Compose injects a
+`postgres:5432/dagster` URL for its own service network;
 host runs use `DAGSTER_DATABASE_URL` from `.env`. Run **one daemon per instance database**: never run
 a host `dagster dev` (which starts its own webserver and daemon) against the same database, or two
 schedulers will double-fire automation. Use either the local dev path above or the Compose daemon for
@@ -92,7 +93,7 @@ a given database, never both.
 
 **Default:** `source_mode: "fixtures"` — a safe replay of synthetic files under `var/output/fixtures`. Live collection requires explicit config (`source_mode: live`). The schedules request live; a manual asset run does not.
 
-**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. RV-20 is closed and the full evaluation passes: article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, judge kappa `0.7108`, zero escalations and obsolete precision `1.0`. Speaker accuracy is `0.7872` (informational). Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
+**Governance default:** `gold_set_evaluation` uses approved `live-feed-v3` with `full: true`. It contains 47 human-approved quote labels, seven non-relevant controls, three real negatives and three confirmed obsolete IDs. RV-20's extraction regression is closed: the offline rerun measures article recall `0.92`, quote/span/metadata/category accuracy `1.0`, section accuracy `0.9787`, and speaker accuracy `0.7872` (informational). The paid-judge run recorded kappa `0.7108`, zero escalations and obsolete precision `1.0`; offline runs disable the judge. Use `gold_set: synthetic-v1` and `full: false` only for deterministic regression checks.
 
 ## 5. Checks — what they protect
 
@@ -118,8 +119,9 @@ persists running/stopped state. Check **Automation** before starting the daemon;
 closed UI means automation is off.
 
 Follow [Dagster automation](05d-operations.md#dagster-automation) for the canonical PowerShell
-procedure. The script requires both the matching process flag and switch, and starts only existing
-schedules/sensor through Dagster's persisted state. The UI and persisted state remain authoritative.
+procedure. The script loads `.env`, requires both the matching effective flag and switch, and starts
+only `daily_digest_schedule` and `review_queue_sla_sensor`. The UI and persisted state remain
+authoritative.
 
 | Automation | Timing | Request |
 | --- | --- | --- |
@@ -131,8 +133,9 @@ schedules/sensor through Dagster's persisted state. The UI and persisted state r
 | `daily_blob_prune_plan_schedule` | **04:30 UTC** | `scheduled_blob_prune`, plan-only |
 | `weekly_blob_prune_execute_schedule` | Monday **05:00 UTC** | `scheduled_blob_prune`, deletion |
 
-All schedules are STOPPED in code and are not started by `enable_automation.ps1`; start them in
-**Automation** only after review. Both blob-prune schedules read `<OUTPUT_DIR>/tombstones.json`, and
+All schedules are STOPPED in code. `enable_automation.ps1` starts only the daily schedule and review
+sensor; start tier and blob-prune schedules in **Automation** or the CLI after review. Both blob-prune
+schedules read `<OUTPUT_DIR>/tombstones.json`, and
 execution refuses an empty manifest, a missing Postgres reference verification, or a nonzero
 maintenance exit. See [05c — Governance](05c-governance.md#blob-prune).
 
@@ -156,6 +159,7 @@ ops:
       source_ids: [bbc, reuters]
       browser: true           # Reuters needs the headful browser
       retry_empty: true
+      retry_partial: true
       inference: offline
 ```
 
@@ -178,7 +182,9 @@ Enforced rules:
 - a batch with `skipped`/`pending` days fails the asset; Dagster's one retry re-enters the range, and completed batches are no-ops
 - a blocked *page* is a normal gap in the manifest; a source-wide discovery breakdown fails the batch unless `accept_source_gaps: true`
 
-**Step 4 — resume** by rerunning the same config. Never delete a manifest to force a replay. See [05b — Collection](05b-collection.md#dagster-batch-backfill) for scaling and canary guidance.
+**Step 4 — resume** by rerunning the same config. `retry_empty` re-enters empty days and
+`retry_partial` re-enters days with disclosed gaps. Never delete a manifest to force a replay. See
+[05b — Collection](05b-collection.md#dagster-batch-backfill) for scaling and canary guidance.
 
 ## 8. Reading the UI
 

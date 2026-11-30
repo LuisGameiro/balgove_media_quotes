@@ -19,23 +19,34 @@ closure.
 - Human first-hand sign-off is recorded for the 12 enabled sources. TASS, Xinhua and Global Times
   remain `claim_only=true`.
 - The active registry now has 26 sources. Anadolu is retired from collection and archived under
-  `data/retired_sources/`; Yonhap is deleted. AP remains Tier 5 and disabled pending counsel review.
+  `data/retired_sources/`; Yonhap is deleted. AP remains Tier 5 and is blocked as unlicensed.
 - Translation rights were approved on 2026-11-28 for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk
   and RIA/ru. Original text stays verbatim and English is stored separately. `TRANSLATION_MODE=off`
   remains a separate runtime choice.
+- The real-source Q4 setup is approved: 24 BBC/Reuters articles from 2026-10-01…2026-11-26, Manuel
+  and Luis as independent reviewers, Gameiro as adjudicator, and a sealed final split. Human labels
+  are still pending; see [the labeling packet](evidence/real-source-labeling-packet-2026-11-29.md).
+- The digest inference evidence will use the `openrouter/free` alias by user decision and generate
+  one digest per selected day. Formatting and fetch limits are accepted: verbatim text, not HTML
+  fragments, and a 10 MB fetch cap.
 - Tier 2 and Tier 3 Dagster schedules are confirmed to remain running. RV-21 is confirmed by the
   authorized manual Tier-1 partition on 2026-11-28: the run was `partial`, disclosed Reuters
   `no_daily_feed` and BBC `official_feed` gaps, produced a digest and passed all six asset checks.
   Archive/backfill runs remain fail-closed.
-- The quarterly restore cadence is approved; operator evidence records the local task registered for
-  02:00 on 01 Jan/Apr/Jul/Oct, next run 2027-01-01. Production hosts need their own service-account task.
+- The quarterly restore cadence is approved. The local workstation task was removed; production
+  service-account registration is documented in
+  [05d — Operations](05d-operations.md#production-registration-runbook) for the production host owner.
 - The operator chose local-only dashboard access. `dashboard.localhost:8443` is served through
   Caddy's internal CA and bound to `127.0.0.1`; no public domain or public reachability is required.
 - Live CLI commands remain available and print a non-blocking recommendation to use Dagster.
 - Dagster instance storage uses a separate Postgres `dagster` database. The launcher scripts export
   `.env` values. The shared collection concurrency limit is 1.
 - Re-running the backfill does not delete existing articles: completed days are skipped and
-  `--retry-empty` only re-enters days recorded as empty. The 57-day backfill sign-off remains deferred.
+  `--retry-empty` re-enters days recorded as empty; `--retry-partial` re-enters days with disclosed gaps.
+- Backfill sign-off (2026-11-29, Luis Ganeiro): accept the 57-day BBC/Reuters run as coverage and
+  provenance evidence with 429 disclosed gaps. Evidence:
+  `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`. This does not close estimator accuracy,
+  Q-4, or production-completeness work.
 - RV-10 review is complete for all five live flags: the three confirmed labels remain confirmed,
   and the operator rejected `Q-20261126-0343` and `Q-20261126-6050` as non-superseding same-interview
   pairs. Gold-set IDs and thresholds are unchanged.
@@ -46,31 +57,41 @@ closure.
 
 | ID | Decision | State | Recommendation | Evidence |
 | --- | --- | --- | --- | --- |
-| RV-01 | Sign off the completed 57-day backfill: 1,200 quotes, 429 gaps, zero fatal discovery issues | Deferred | Accept the evidence with disclosed gaps, or order a fresh run; rerunning does not delete existing articles | `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` |
+| RV-01 | Sign off the completed 57-day backfill: 1,200 quotes, 429 gaps, zero fatal discovery issues | Approved — accepted with disclosed gaps | Coverage/provenance evidence accepted on 2026-11-29; not production-completeness proof. Estimator accuracy and Q-4 remain open | [Tracked operator evidence](evidence/operator-decisions-2026-11-29.md#57-day-backfill) |
 | RV-02 | Decide strictness for guarding `mq run --live`, `mq fetch --live`, live CLI backfills and live source actions | Approved | Keep CLI paths available and print soft Dagster guidance | `src/media_quotes/cli/app.py`, [06 — What is left](06-whats-left.md#fr-23b--dagster-only-live-control-plane) |
 | RV-03 | Confirm whether Tier 2 and Tier 3 Dagster schedules should remain running | Confirmed | Keep both schedules running | `src/media_quotes/orchestration.py`, Dagster **Automation** |
-| RV-04 | AP counsel review and HTTP 401 remediation | Accepted — blocked/no license | Keep Tier 5 and disabled; revisit only when counsel approval and a working full-text route exist | `data/sources/ap.json`, [03 — Sources](03-sources.md) |
-| RV-05 | Provide a Guardian API key and licensed NYT full-text route | Accepted — blocked/no license | Keep Guardian RSS and NYT partial; revisit only when credentials or a licensed route are supplied | [03 — Sources](03-sources.md) |
-| RV-06 | Supply a licensed Reuters daily endpoint or authorised samples | Sample executed — content blocked | One-day brute-force sample discovered 6 URLs; 2 sitemap parts returned 404 and all 6 article pages returned 401. Daily feed remains blocked; no recurring schedule | `var/output/audit/production-readiness-2026-11-28.json`, `src/media_quotes/ingestion/brute.py` |
+| RV-04 | AP counsel review and HTTP 401 remediation | Confirmed blocked 2026-11-29 | Tier 5, disabled, `rights_status=blocked`, empty licence reference; revisit only with counsel approval and a working full-text route | `data/sources/ap.json`, [03 — Sources](03-sources.md) |
+| RV-05 | Provide a Guardian API key and licensed NYT full-text route | Confirmed blocked 2026-11-29 | Guardian Open Platform and NYT APIs disabled with blocked rights and no licence reference; Guardian RSS and NYT public RSS remain metadata-only | [03 — Sources](03-sources.md) |
+| RV-06 | Supply a licensed Reuters daily endpoint or authorised samples | Licence confirmed sufficient; route blocked | Operator confirmed the Reuters licence is sufficient on 2026-11-29. Daily feed remains unavailable (HTTP 401/404); no recurring schedule | `var/output/audit/production-readiness-2026-11-28.json`, `src/media_quotes/ingestion/brute.py` |
 | RV-07 | Decide whether to re-canary or delete Anadolu | Approved — retired | Remove from active collection and routes; archive the config only for approved v3 evaluation | `data/retired_sources/anadolu.json`, `data/gold_set/live-feed-v3-review.md` |
 | RV-08 | Decide whether to fix or delete Yonhap | Approved — deleted | Remove the source config, routes and synthetic fixtures | Canary manifest in `var/output/audit/backfills/` |
 | RV-09 | Translation-rights sign-off for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk and RIA/ru | Approved | Preserve original text and store English separately; runtime translation still requires `TRANSLATION_MODE=translate` | Four route configs in `data/sources/`, [03 — Sources](03-sources.md#other-sources-and-languages) |
 | RV-10 | Expand the three confirmed obsolete labels into a larger held-out set | Reviewed — expansion open | Both same-interview false positives were rejected by the operator; reconcile canonical IDs and obtain more human labels before expanding | [09a — Obsolescence review](09a-obsolescence-review.md) |
 | RV-11 | Add an approved quote to Le Monde or Suspilne | Optional | Only if broader gold-set coverage is wanted; governance already passes | `data/gold_set/live-feed-v3-review.md` |
-| RV-12 | Decide whether pending obsolescence proposals persist with `is_obsolete=false` before sign-off | Open | Keep proposals stored but excluded until human verdict, unless deletion is required | [05c — Governance](05c-governance.md#review) |
+| RV-12 | Decide whether pending obsolescence proposals persist with `is_obsolete=false` before sign-off | Decided 2026-11-29 | Keep proposals stored but excluded from publication until a human verdict | [05c — Governance](05c-governance.md#review) |
 | RV-13 | Deploy the dashboard with password secret and HTTPS reverse proxy | Closed — local HTTPS active | `dashboard.localhost:8443` and the localhost fallback return 200 through Caddy internal TLS; loopback-only, no public reachability required | `docker/caddy/Caddyfile`, `var/output/audit/production-readiness-2026-11-28.json`, [05d — Operations](05d-operations.md#dashboard) |
-| RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Open | Document the gap for now; code capture only if rendered formatting is required | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
-| RV-15 | Prove real-source cleaning, relevance and metadata accuracy, plus a live load test with no transaction over 60 seconds | Staging load test passed | 10 readers for 60 seconds per phase: HTTPS p95 125 ms, Postgres reads p95 406 ms, zero errors, no increase in idle transactions | `var/output/audit/production-readiness-2026-11-28.json`, [08 — Capabilities and operations](08-capabilities-and-operations.md) |
-| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local rehearsal passed; quarterly task registered | Postgres 16 dump/restore, bootstrap, doctor, database-backed restore-drill and reverify passed; 7 repaired and 1 expected quarantine. Local task next runs 2027-01-01; production hosts need their own service-account task | `var/output/audit/production-readiness-2026-11-28.json`, `scripts/ops/quarterly_restore_rehearsal.py`, `scripts/ops/schedule_restore_rehearsal.ps1` |
-| RV-17 | Provision a durable production OTLP exporter | Deferred by operator | Keep the existing collector config and spans; no managed endpoint/token is required unless the deferral is reversed | `.env.otel.example`, `otelcol-config.yaml`, `OTEL_ENABLED` |
-| RV-18 | Approve multi-host Dagster operation design | Approved / implemented — production use gated | Advisory locks exist; enable `MULTI_HOST=true` with `PERSIST_TO_POSTGRES=true` and a shared blob volume only in a reviewed multi-host deployment | `src/media_quotes/db/locking.py`, `var/dagster/dagster.yaml`, [06 — What is left](06-whats-left.md#production-operations) |
-| RV-19 | Authorise `scheduled_blob_prune` with `execute: true` and a tombstone manifest | Schedules exist — stopped, pending manifest approval | Keep both schedules stopped until an operator supplies a reviewed `<OUTPUT_DIR>/tombstones.json` and explicitly starts the weekly execute schedule | `daily_blob_prune_plan_schedule`, `weekly_blob_prune_execute_schedule`, [05c — Governance](05c-governance.md#blob-prune) |
+| RV-14 | Accept or close the `quote_html` formatting gap for text-only live extraction | Accepted — documented gap | No code capture for text-only extraction; keep the gap documented | [06 — What is left](06-whats-left.md#out-3-and-q-4--dashboard-and-quality) |
+| RV-15 | Prove real-source cleaning, relevance and metadata accuracy, plus a live load test with no transaction over 60 seconds | Staging load test passed; real-source labels pending | 10 readers for 60 seconds per phase: HTTPS p95 125 ms, Postgres reads p95 406 ms, zero errors, no increase in idle transactions. Human-label setup is approved; see [labeling packet](evidence/real-source-labeling-packet-2026-11-29.md) and [evaluation template](evidence/real-source-evaluation-2026-11-29.md) | [Tracked operator evidence](evidence/operator-decisions-2026-11-29.md#staging-checks), [08 — Capabilities and operations](08-capabilities-and-operations.md) |
+| RV-16 | Perform full backup/restore and quarterly restore-drill rehearsals | Local rehearsal passed; production scheduling documented | Postgres 16 dump/restore, bootstrap, doctor, database-backed restore-drill and reverify passed; 7 repaired and 1 expected quarantine. No local task remains registered; production service-account registration belongs to the production host owner | [Tracked operator evidence](evidence/operator-decisions-2026-11-29.md#restore-rehearsal), `scripts/ops/quarterly_restore_rehearsal.py`, [05d — Production registration](05d-operations.md#production-registration-runbook) |
+| RV-18 | Approve multi-host Dagster operation design | Approved / implemented — production use gated | `PERSIST_TO_POSTGRES=true` enables advisory locks; multi-host use also needs a shared blob volume and reviewed deployment. Legacy `MULTI_HOST` is unused | `src/media_quotes/db/locking.py`, `var/dagster/dagster.yaml`, [06 — What is left](06-whats-left.md#production-operations) |
+| RV-19 | Authorise `scheduled_blob_prune` with `execute: true` and a tombstone manifest | Plan schedule RUNNING; execute STOPPED | Empty reviewed manifest at `<OUTPUT_DIR>/tombstones.json`; plan runs at 04:30 UTC, weekly execute stays stopped until a real manifest is approved | `daily_blob_prune_plan_schedule`, `weekly_blob_prune_execute_schedule`, [05c — Governance](05c-governance.md#blob-prune) |
 | RV-20 | Resolve the offline v3 attribution regression | Closed — fixed | Preserve surface names (`Peskov`) alongside normalized speakers (`Dmitry Peskov`); bare cues and byline-as-speaker remain invalid. Full evaluation passes | `var/output/audit/eval-live-feed-v3.json`, `src/media_quotes/processing/verification.py`, `tests/unit/verification/test_verification_stages.py` |
 | RV-21 | Restore successful scheduled Tier-1 live collection | Closed — manual run confirmed | Authorized partition `2026-11-28` returned `partial` with two disclosed gaps, a digest and all six asset checks passing; archive/backfill remains fail-closed | `var/output/audit/runs/live-t1-r-bbe81173/audit-2026-11-28.json`, Dagster run `5a3ee53e-f563-4ecb-9592-d3a1ec83406a` |
 
+## Human evidence review checklist
+
+- **RV-10:** freeze approved IDs, reconcile candidates to canonical IDs, use independent labels and
+  adjudication, then version the expanded held-out set. Keep all thresholds unchanged.
+- **RV-15 / Q-4:** freeze the real-source sample by source and date, keep calibration and final samples
+  separate, double-label article relevance, quote/span, metadata, section and speaker, adjudicate
+  disagreements, and report per-source plus overall metrics with unresolved gaps.
+
+Reviewers own the labels and verdicts. Code and models may prepare packets and calculate metrics, but
+they must not invent human evidence.
+
 ## Integrated review — 2026-11-28
 
-Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits on `omos/senior-review-fixes`.
+Scope: the integrated `main` history through `000f885`, plus the principal-review fixes in the current working tree.
 
 | Check | Result |
 | --- | --- |
@@ -83,10 +104,12 @@ Scope: commits `5eacfb7..9d2ed41` plus the subsequent release-hardening commits 
 | 18:00 UTC scheduled Tier-1 run | Fail — stale Dagster code server; historical evidence |
 | Dagster control-plane reload | Pass — one daemon, webserver on 3000, schedules/sensor RUNNING |
 | Build, CLI smoke and requirements freshness | Pass |
-| Full pytest with coverage | 1,931 passed; coverage 91.82% |
+| Local Postgres/Neo4j integration | Pass |
+| Docker image build/runtime smoke | Build passes as `media-quotes:principal-fixes`; local runtime smoke blocked by an environmental `input/output error` that also affects unmodified `python:3.12-slim` |
+| Full pytest with coverage | 2,001 passed; coverage 90.58% |
 | Reuters one-day brute-force sample | Executed — 6 discovered, 0 fetched, 0 quotes; HTTP 401/404 blocked |
 | Scratch restore rehearsal | Pass — bootstrap, doctor, database-backed restore-drill and reverify; 1 expected quarantine |
-| Quarterly restore runner/task | Pass — real run cleaned up scratch DB/artifacts; operator evidence records task registration for 2027-01-01 |
+| Quarterly restore runner/runbook | Pass — real run cleaned up scratch DB/artifacts; production service-account registration documented; no local task registered |
 | Local dashboard HTTPS | Pass — `dashboard.localhost:8443`, Caddy internal TLS, root/health 200, loopback-only |
 | 60-second staging load test | Pass — 10 readers, zero errors, p95 125 ms HTTPS / 406 ms Postgres |
 

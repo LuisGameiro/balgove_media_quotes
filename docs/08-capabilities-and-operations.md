@@ -56,7 +56,7 @@ Key safety defaults:
 - `run_all.ps1` is a thin demo wrapper, not a production scheduler.
 ## Sources and rights
 
-There are 26 active registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. All carry an operator-attested licence reference, but only 12 are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times. Anadolu is archived under `data/retired_sources/` solely for approved gold-set evaluation, and Yonhap is deleted. AP is Tier 5 and disabled while rights are reviewed. Approval is not independently verified legal proof, and route approval is separate from runtime health.
+There are 26 active registered sources in `data/sources/*.json`; `data/sources.csv` and `data/source_topic_routes.csv` are generated mirrors. Twenty-three carry an operator-attested licence reference; AP, Guardian Open Platform and NYT APIs are blocked as unlicensed with empty references. Twelve are enabled: Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times. Anadolu is archived under `data/retired_sources/` solely for approved gold-set evaluation, and Yonhap is deleted. Approval is not independently verified legal proof, and route approval is separate from runtime health.
 
 The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it is enabled, has approved rights and a licence reference, has a permitted access mode, and uses an enumerable discovery method other than `web`. `availability_status` and `tier_block` are informational fields; they do not change the `usable` result. Reuters is therefore T0-usable despite its blocked route.
 
@@ -91,7 +91,7 @@ The T0 gate in `src/media_quotes/registry.py` marks a source usable only when it
 
 Five active state-controlled sources are claim-only: RT, TASS, RIA Novosti, Xinhua and Global Times. Their material is labelled perspective and never treated as established fact.
 
-BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Twelve Tier 1–3 sources are enabled; AP is Tier 5 pending counsel review, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-body gaps.
+BBC has a working daily RSS route and a lower-priority archive sitemap index for backfill. Reuters has no daily feed; its archive route walks dated HTML sitemap pages and usually needs the opt-in headful Playwright browser. Individual blocked Reuters pages remain disclosed gaps. Twelve Tier 1–3 sources are enabled; AP is Tier 5 and blocked as unlicensed, and Tier 4–5 remain disabled by operator choice. The Hindu and The Indian Express remain partial-body gaps.
 
 Translation rights are approved for Le Monde/fr, Ukrainska Pravda/uk, Suspilne/uk and RIA/ru; Reuters, BBC and the remaining routes are still unconfirmed. `TRANSLATION_MODE=off` remains the default. Enabling `translate` uses the approved routes only and still requires the pinned provider/model configuration.
 
@@ -108,7 +108,7 @@ A secondary `ai-policy` topic pack exists with a Guardian topic RSS route. Guard
 
 ## Postgres and Neon
 
-Local Compose starts Postgres 16, an OTLP collector and, with the `graph` profile, Neo4j. External Postgres, including Neon, uses the same SQLAlchemy/psycopg path; no application code assumes localhost except the default derived URL.
+Local Compose starts Postgres 16 and, with the `graph` profile, Neo4j. External Postgres, including Neon, uses the same SQLAlchemy/psycopg path; no application code assumes localhost except the default derived URL.
 
 ### Local Postgres
 
@@ -172,9 +172,9 @@ The dashboard shows read-only row counts for `sources`, `articles`, `quotes`, `p
 
 `scripts/ops/backup_restore_rehearsal.ps1` is the real rehearsal path: it pg_dumps the production `DATABASE_URL`, pg_restores into an empty, distinct scratch database, then runs `mq bootstrap`, `mq doctor`, `mq maintenance restore-drill --from-db`, and finally `mq maintenance reverify --execute`. Safety guards refuse a scratch URL sharing the production host/port/database or reusing its database name, refuse a non-empty scratch database, and redact URLs from logs. Native client tools are required unless `-PostgresClientImage` is supplied. Legacy `live_bing` retag stays explicit via `-AllowLegacyRetag`. Operator evidence records a successful 2026-11-28 Postgres 16 rehearsal: 7 records repaired and 1 expected quarantine.
 
-`scripts/ops/quarterly_restore_rehearsal.py` automates the guarded path with a unique scratch database and cleanup. `scripts/ops/schedule_restore_rehearsal.ps1` registers a 02:00 quarter-boundary Windows task; when registered, the next local run is 2027-01-01. Results are written under `var/output/audit/restore-rehearsals/`.
+`scripts/ops/quarterly_restore_rehearsal.py` automates the guarded path with a unique scratch database and cleanup. Production service-account registration is documented in [05d — Operations](05d-operations.md#production-registration-runbook); no task is registered on this local host. Results are written under `var/output/audit/restore-rehearsals/`.
 
-Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and set `MULTI_HOST=true` (with `PERSIST_TO_POSTGRES=true` and a shared blob volume) so Postgres advisory locks serialize artifact writes; local filesystem locks and manifests do not coordinate multiple hosts. Cost ceilings are estimates, not provider spend caps.
+Production cautions: take backups before destructive commands, keep one writer per backfill manifest scope, and enable `PERSIST_TO_POSTGRES=true` so Postgres advisory locks serialize artifact writes. Multi-host deployments also need a shared blob volume; the legacy `MULTI_HOST` setting is unused. Cost ceilings are estimates, not provider spend caps.
 
 ## Streamlit dashboard
 
@@ -260,18 +260,20 @@ and does not provide the UI daemon's queue or concurrency control.
 
 ### Backfill config
 
-The `archive_backfill` asset accepts `start`, `end`, `batch_days`, `execute`, `max_cost`, `topic_id`, `source_ids`, `retry_empty`, `browser`, `inference` and `accept_source_gaps`. `execute: false` is a network-free plan. Execution requires a positive `max_cost`. `inference: env` does not authorise paid calls; the service fails closed without a meter.
+The `archive_backfill` asset accepts `start`, `end`, `batch_days`, `execute`, `max_cost`, `topic_id`, `source_ids`, `retry_empty`, `retry_partial`, `browser`, `inference`, `accept_source_gaps`, `allow_paid` and `max_calls`. `execute: false` is a network-free plan. Execution requires a positive `max_cost`. `inference: env` does not authorise paid calls by itself; `allow_paid: true` also requires a positive `max_calls`.
 
-The gitignored `var/backfill.yaml` currently has `execute: true`, `browser: true`, Reuters only, `accept_source_gaps: true` and the window 2026-10-01 to 2026-10-31. Review it before running. Completed batches are skipped on re-run; changing `batch_days` or switching between CLI and Dagster starts fresh manifests. `retry_empty` re-enters empty days.
+The gitignored `var/backfill.yaml` currently has `execute: true`, `browser: true`, Reuters only, `accept_source_gaps: true` and the window 2026-10-01 to 2026-11-27. Review it before running. Completed batches are skipped on re-run; changing `batch_days` or switching between CLI and Dagster starts fresh manifests. `retry_empty` re-enters empty days and `retry_partial` re-enters days with disclosed gaps.
 
 ### Automation and production
 
-Schedules and the sensor default to stopped in code and `.env.example`, but local `.env` values can
-make definitions load as `RUNNING`, and Dagster persists running/stopped state. Check
-**Automation** before starting the daemon.
+Schedules and the sensor always default to stopped in code. `ENABLE_*` values are request flags for
+`enable_automation.ps1`, not default-status overrides. The script loads `.env` before checking them,
+so `.env` values can replace exported process values. Check `mq dagster` and **Automation** because
+persisted state is authoritative.
 
-`scripts/ops/enable_automation.ps1` reads process environment variables, not `.env`, and does not
-start the two blob-prune schedules. `daily_blob_prune_plan_schedule` (04:30 UTC) and
+`scripts/ops/enable_automation.ps1` starts only `daily_digest_schedule` and
+`review_queue_sla_sensor` when the matching switches are supplied. It does not start tier or
+blob-prune schedules. `daily_blob_prune_plan_schedule` (04:30 UTC) and
 `weekly_blob_prune_execute_schedule` (Monday 05:00 UTC) must be started explicitly in the UI or CLI
 after an operator reviews the manifest. Both read `<OUTPUT_DIR>/tombstones.json`; execution refuses
 an empty manifest, a missing Postgres reference verification, or a nonzero maintenance exit. See
@@ -280,20 +282,14 @@ an empty manifest, a missing Postgres reference verification, or a nonzero maint
 For a deployed instance, `docker-compose.yml` runs a single `dagster-daemon` service built from the
 root `Dockerfile` — there is no webserver or run worker service. It requires `DAGSTER_DATABASE_URL`
 for Postgres-backed instance storage and mounts `./var/dagster:/var/dagster` plus
-`./var/output:/app/var/output`; it also sets `PERSIST_TO_POSTGRES=true` and `MULTI_HOST=true`. Run
+`./var/output:/app/var/output`; it also sets `PERSIST_TO_POSTGRES=true` and the legacy
+`MULTI_HOST=true` value, which is currently unused. Run
 **one daemon per `DAGSTER_DATABASE_URL`** and never run a host `dagster dev` against the same
 instance database, or two schedulers will double-fire automation. Compose injects a
 `postgres:5432/dagster` URL for its own service network; host runs use `DAGSTER_DATABASE_URL` from
 `.env`, and external deployments must override the service environment explicitly. The local `dagster dev` process and
 SQLite instance remain development tools; a standalone `dagster-daemon run` needs your own durable
 instance and code location.
-
-The app sends traces to the Compose `otel-collector`, which forwards them to a managed
-`otlphttp/managed` endpoint. Collector-side `OTELCOL_EXPORTER_OTLP_ENDPOINT` is the managed base URL
-with no `/v1/traces` suffix and `OTELCOL_EXPORTER_OTLP_TOKEN` supplies the bearer token. Both are documented in
-`.env.otel.example` and must be merged into the collector's environment (the repo `.env` loaded by
-Compose); they are not `Settings` keys, so they are absent from `.env.example`. Minimal spans cover
-the daily pipeline and historical backfill. Managed OTLP deployment is deferred by the operator.
 
 ## Common runbooks
 
@@ -339,7 +335,7 @@ For Reuters, add `--browser`, install Playwright's bundled Chromium and do not o
 ```bash
 uv sync --frozen --all-extras --group render
 uv run playwright install chromium
-uv run python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 --source-id reuters --max-cost 50 --execute --live --browser --retry-empty
+uv run python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 --source-id reuters --max-cost 50 --execute --live --browser --retry-partial
 ```
 
 ### Opt-in data audit
@@ -371,7 +367,7 @@ uv run python -m media_quotes graph sync --from-db
 uv run python -m media_quotes graph context --max-tokens 4000
 ```
 
-Postgres graph sync excludes fixture quotes unless `--include-fixtures` is supplied. Quote nodes
+Postgres and JSONL graph sync exclude fixture quotes unless `--include-fixtures` is supplied. Quote nodes
 carry `provenance`; analytical queries and context packs exclude fixtures. Sync metadata is scoped
 by topic, provenance, scope, and report date, with run id and skipped-fixture counts. Legacy
 singleton metadata is removed on the next sync.
@@ -403,9 +399,17 @@ directory for diagnosis.
 
 ## Current workspace evidence
 
-The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright, both synthetic evaluations, build, CLI smoke, requirements freshness and 1,931 tests with 91.82% coverage. The local `.env` must include `DASHBOARD_TOKEN_SECRET`, `MULTI_HOST` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from `.env.example` without committing the credential file. See [09 — Review required](09-review-required.md#integrated-review--2026-11-28).
+The full repository gate passes: env sync, data validation, docs QA, Ruff, mypy, basedpyright,
+both synthetic evaluations, package build, CLI smoke, requirements freshness and 2,001 tests with
+90.58% coverage. Local Postgres/Neo4j integration tests pass, and the
+`media-quotes:principal-fixes` Docker image builds successfully. Container runtime smoke testing is
+blocked by the local Docker environment: both the project image and the unmodified
+`python:3.12-slim` base image fail with `input/output error`. The local `.env` must include
+`DASHBOARD_TOKEN_SECRET` and `OPENROUTER_MAX_COMPLETION_TOKENS`; add them from
+`.env.example` without committing the credential file. See
+[09 — Review required](09-review-required.md#integrated-review--2026-11-28).
 
-Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS returned 200, the authorized Tier-1 partition passed all six asset checks with `partial` status, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. Operator evidence records the quarterly restore task registered for 2027-01-01. Managed OTLP is deferred; public dashboard reachability is not required.
+Production-readiness staging evidence is summarized in `var/output/audit/production-readiness-2026-11-28.json`: the one-day Reuters sample was blocked by HTTP 401/404, the real scratch restore passed, Caddy HTTPS returned 200, the authorized Tier-1 partition passed all six asset checks with `partial` status, and the 60-second/10-reader load test passed with zero errors and no increase in idle transactions. The quarterly runner passed a real rehearsal; production service-account registration is documented and no local task remains registered. Public dashboard reachability is not required.
 
 The local workspace contains canonical digests, quotes and audits from 2026-10-01 through 2026-11-28. A generated `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md` reports a completed 57-day Dagster batch run with 1,200 quotes, 429 gaps and no fatal discovery issues, using BBC RSS plus the Reuters browser route. Individual Reuters pages still show many HTTP 401/404 gaps. These files are gitignored and are point-in-time workspace evidence, not portable production proof.
 

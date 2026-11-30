@@ -8,13 +8,12 @@ pyproject.toml             metadata, dependencies and tool configuration
 uv.lock                    locked dependency resolution
 requirements.txt           generated deployment artifact for Streamlit Cloud
 Makefile                   one-command quality gate (`make check`)
-docker-compose.yml         local Postgres, OTLP collector, one dagster-daemon and optional Neo4j graph profile
+docker-compose.yml         local Postgres, one dagster-daemon and optional Neo4j graph profile
 Dockerfile                 image for the Compose dagster-daemon (no webserver or run worker)
-docker/postgres-init/      first-boot creation of the separate Dagster instance database
+docker/dagster_entrypoint.py  builds a URL-safe Dagster Postgres URL before daemon startup
+docker/postgres-init/      first-boot Dagster database creation and pgstattuple extension
 .dockerignore              build-context exclusions for the Dockerfile
-otelcol-config.yaml        collector configuration; forwards traces to the managed OTLP exporter
 .env.example               operator-facing Settings keys with safe defaults; derived dirs come from OUTPUT_DIR
-.env.otel.example          collector-side OTELCOL_* variables; not Settings keys (see 05d)
 my_article.html            optional local sample page for test_scraper.py html --html-file
 data/                      registry, source configs, topic packs, fixtures and gold sets
 docs/                      this document set and the immutable original brief
@@ -31,7 +30,7 @@ var/output/                generated output root
 scripts/ci/           check.ps1 (full gate), validate_data.py, check_env_sync.py,
                       check_requirements.py and docs_qa.py
 scripts/ops/          run_all.ps1 (thin demo wrapper), manual_validate.ps1, run_dagster.ps1,
-                      run_dashboard.ps1, enable_automation.ps1, blob_prune_scheduled.ps1,
+                      run_dashboard.ps1, enable_automation.ps1, dotenv.ps1, blob_prune_scheduled.ps1,
                       backup_restore_rehearsal.ps1 (real scratch pg_dump/pg_restore rehearsal),
                       quarterly_restore_rehearsal.py and schedule_restore_rehearsal.ps1
 scripts/data/         gold-fixture and topic-matrix generators

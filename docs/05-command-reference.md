@@ -24,7 +24,7 @@ through hidden aliases.
 | `sources` | `--action`, `--tier`, `--rights-status`, `--source-id`, `--name`, `--homepage-url`, `--feed-url`, `--language`, `--country-region`, `--probe`, `--live`, `--max-cost`, `--topic` | List, add, sync, probe or backfill source configs |
 | `topics` | `--action`, `--topic`, `--name`, `--description` | List, show or scaffold topic packs |
 | `version` | none | Print the version manifest |
-| `backfill` | `--from`, `--to`, `--max-cost`, `--source-id`, `--execute`, `--from-blobs`, `--live`, `--retry-empty`, `--browser`, `--inference`, `--allow-paid`, `--max-calls`, `--dry-run`, `--topic` | Bounded historical replay over a date range |
+| `backfill` | `--from`, `--to`, `--max-cost`, `--source-id`, `--execute`, `--from-blobs`, `--live`, `--retry-empty`, `--retry-partial`, `--browser`, `--inference`, `--allow-paid`, `--max-calls`, `--dry-run`, `--topic` | Bounded historical replay over a date range |
 | `digest` | `--date`, `--topic`, `--out`, `--provenance` | Regenerate Markdown from a local quote store |
 | `export` | `--date`, `--topic`, `--out`, `--provenance`, `--from-db`, `--context`, `--max-tokens` | Write JSONL or a bounded context pack |
 | `dashboard` | none | Print Streamlit launch guidance; does not start Streamlit |
@@ -38,7 +38,7 @@ through hidden aliases.
 | `batch` | `--requests`, `--max-cost`, `--execute`, `--status`, `--apply` | OpenRouter batch plan, submit, status and apply |
 | `graph init` | none | Apply Neo4j constraints and indexes |
 | `graph status` | none | Check Neo4j connectivity and counts |
-| `graph sync` | `--date`, `--topic`, `--from-db`, `--include-fixtures` | Project local or Postgres quotes into Neo4j; fixtures are excluded from `--from-db` unless explicitly allowed |
+| `graph sync` | `--date`, `--topic`, `--from-db`, `--include-fixtures` | Project local JSONL or Postgres quotes into Neo4j; fixture records from either source require `--include-fixtures` |
 | `graph lineage` | `--quote-id` | Show a quote's supersession chain |
 | `graph speaker` | `--name`, `--topic` | Show quotes by speaker over time |
 | `graph divergence` | `--section`, `--topic` | Show tier and regional distribution |
@@ -84,7 +84,14 @@ one run, `env` uses the configured provider (`run` defaults to `env`, `backfill`
 Paid backfill requires `--allow-paid --max-calls N`; the call meter is a hard stop, counts real
 provider calls (cache hits are refunded), writes the total to the manifest as `paid_calls`, and
 marks skipped days when the cap is reached. `--max-cost` remains an estimate only; for a real
-spend ceiling also set a limit on the OpenRouter key.
+spend ceiling also set a limit on the OpenRouter key. Audit commands and `preflight --llm-chat-probe`
+now join the same call meter, capped at `--limit` calls for audits and one call for the probe.
+`OPENROUTER_MAX_COMPLETION_TOKENS` is part of each cache key; refused or incomplete replies are
+held in memory only, so an operator can retry them with a new cap. With Postgres enabled, the
+cache miss, provider call and cache write run under the shared advisory lock.
+
+`maintenance purge-fixtures --execute` deletes Postgres rows first and then graph nodes; a graph
+failure is a partial failure, not a rolled-back purge.
 
 ## Configuration
 
@@ -99,9 +106,8 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 | `POSTGRES_STATEMENT_TIMEOUT_MS` | `30000` | Runtime statement timeout; bootstrap DDL disables it |
 | `POSTGRES_POOL_SIZE`, `POSTGRES_POOL_MAX_OVERFLOW` | `5`, `10` | SQLAlchemy pool bounds for Postgres |
 | `PERSIST_TO_POSTGRES` | `false` | Enable database writes |
-| `MULTI_HOST` | `false` | Serialize artifact writes with a Postgres advisory lock; requires `PERSIST_TO_POSTGRES=true` and a shared blob volume |
+| `MULTI_HOST` | `false` | Legacy setting, currently unused; artifact locking is controlled by `PERSIST_TO_POSTGRES=true` |
 | `DAGSTER_DATABASE_URL` | empty | Separate Postgres database for Dagster instance storage; keep the credential in `.env` |
-| `OTEL_ENABLED` | `false` | Emit traces to the Compose OTLP collector |
 | `SYNC_TO_NEO4J` | `false` | Enable the derived graph projection (needs `docker compose --profile graph up -d`) |
 | `NEO4J_URI` | `bolt://127.0.0.1:7687` | Neo4j Bolt URI |
 | `NEO4J_USER` | `neo4j` | Neo4j user |
@@ -123,8 +129,8 @@ Copy [`.env.example`](../.env.example) to `.env`. Common settings:
 | `EXTRACTION_FALLBACK` | `off` | `off`, `static`, `rendered` (needs the `render` group and Playwright's bundled Chromium; see [05b — Collection](05b-collection.md#backfill)) |
 | `FETCH_*` | see `.env.example` | Timeout, rate, byte and connection limits |
 | `LIVE_ARTICLE_LIMIT` | `5` | Maximum articles fetched per source in a live run |
-| `ENABLE_TIER1_SCHEDULES` | `false` | Set default status to running for the daily and six-hour Tier-1 Dagster schedules |
-| `ENABLE_REVIEW_SLA_SENSOR` | `false` | Set default status to running for the obsolescence review SLA sensor |
+| `ENABLE_TIER1_SCHEDULES` | `false` | Legacy-named request flag; `enable_automation.ps1` uses it for `daily_digest_schedule`, not tier schedules, and it never changes code defaults |
+| `ENABLE_REVIEW_SLA_SENSOR` | `false` | Request flag for `enable_automation.ps1` to start `review_queue_sla_sensor`; it never changes code defaults |
 
 An explicit `DATABASE_URL` still overrides the derived one. Set `POSTGRES_PASSWORD` (and
 `NEO4J_PASSWORD` before enabling the graph) before the first `docker compose up`: the named volumes

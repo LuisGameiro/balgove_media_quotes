@@ -17,11 +17,11 @@ clearest example: a replacement retrieval path is built and documented below.
 | FR-2.1  | Implemented in persistent mode | Auditable quote database and LLM-friendly storage               | Postgres schema, strict JSONL export, content hashes, offsets, audit events and optional Neo4j. Offline JSONL is a local replay store.                                                                        |
 | FR-2.2  | Partial                        | Deterministic daily Reuters/BBC checks                          | Versioned topic rules, rights-gated adapters, exact-span verification and `mq run --live`; checked daily runs degrade with gaps when no relevant quotes exist, while archive/full backfills remain fail-closed. Workspace schedules are running; Reuters still has no daily feed and returns HTTP 401 on public pages. |
 | FR-2.3a | Implemented                    | Extract and verify quote text and metadata                      | Exact-span verifier, attribution and junk checks, first-hand evidence and rights guard. Covers fixtures, blobs and live pages.                                                                                |
-| FR-2.3b | Partial                        | Collect from 2026-10-01 onward                                  | `BACKFILL_START=2026-10-01`, bounded archive discovery and resumable partitions. A 57-day both-source backfill produced 1,200 quotes across all days with zero fatal discovery issues; direct cache-hit and duplicate-call counters now exist, while estimate accuracy awaits a repeat metered run. |
+| FR-2.3b | Partial                        | Collect from 2026-10-01 onward                                  | `BACKFILL_START=2026-10-01`, bounded archive discovery and resumable partitions. A 57-day both-source backfill produced 1,200 quotes across all days with zero fatal discovery issues; direct cache-hit and duplicate-call counters now exist. Estimate accuracy remains open against the existing three metered runs; the operator decided not to fund another run. |
 | FR-2.3c | Implemented                    | Select a historical period on request                           | `mq backfill --from ... --to ...` with a 365-day cap and `--source-id` filter; the Dagster `archive_backfill` asset runs the same service over a selected range in 5-day batches.                              |
 | FR-2.3d | Partial                        | Onboard another source on request                               | `mq sources --action add --probe --live` scaffolds a blocked config and probes admission. Rights grants and first-hand sign-off stay manual.                                                                  |
 | FR-2.4  | Partial                        | Daily 14-day digest with sections and inference                 | Deterministic renderer, six sections, obsolescence proposals and injectable inference. Text fields are capped and human review evidence is pending.                                                           |
-| OUT-3   | Partial                        | Dashboard and GitHub repository                                 | Tabbed Streamlit dashboard, read-only quote browser, structured logs, read-only Postgres counts and a configured remote. Deployment pending.                                                                  |
+| OUT-3   | Implemented — local HTTPS       | Dashboard and GitHub repository                                 | Tabbed Streamlit dashboard, read-only quote browser, structured logs, read-only Postgres counts, a configured remote and loopback-only Caddy HTTPS. Public reachability is not required by the operator.                         |
 | Q-4     | Partial                        | Relevant, clean, accurate, auditable, fault-tolerant processing | Verification, coverage gaps, audit reports, gold-set evaluation and CI gates. Real-source completeness is unproven.                                                                                           |
 
 ## Reuters workaround
@@ -86,7 +86,9 @@ Each non-empty section gets one or two sentences of inference.
 
 Current limits: obsolescence flags wait for human review, and the default inference is not a live
 model. A failed inference call inserts a fixed marker and an audit event
-without dropping quotes or logs. Licence territory is metadata only. See
+without dropping quotes or logs. “Original formatting” means verbatim quote text; HTML fragments
+are not captured for text-only extraction, and the 10 MB fetch cap and bounded PDF support are
+accepted operating limits. Licence territory is metadata only. See
 [06 — What is left](06-whats-left.md).
 
 ## Acceptance targets

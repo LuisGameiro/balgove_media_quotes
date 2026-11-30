@@ -18,6 +18,7 @@ and never edited; [01 — Requirements](01-requirements.md) traces it to the imp
 | [05c — Governance](05c-governance.md) | review, retention, restore, blob prune, purge-fixtures and graph |
 | [05d — Operations](05d-operations.md) | bootstrap, Dagster, dashboard, topics, version and batch |
 | [05e — Dagster guide](05e-dagster-guide.md) | From-zero Dagster walkthrough: commands, assets, checks, automation and backfill |
+| [Manual validation](manual-validation.md) | Command-by-command runbook for offline, mutating, Dagster, graph and ops validation |
 | [06 — What is left](06-whats-left.md) | Open work and completed milestones |
 | [07 — Decision log](07-decision-log.md) | Why the design is this way |
 | [08 — Capabilities and operations](08-capabilities-and-operations.md) | What the repo can do today: commands, scripts, sources, Postgres/Neon, Streamlit, Dagster, limits and current evidence |

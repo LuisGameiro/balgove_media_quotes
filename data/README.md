@@ -23,11 +23,12 @@ Generated output belongs under `../var/output/`, never here. Dated `quotes-YYYY-
 
 ## Registry rules
 
-The registry records 27 outlets as `license_held`; AP is `pending_counsel_review`. Nine sources are
-enabled (Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, TASS, Xinhua and Global Times).
-Anadolu, Kyiv Independent, The Hindu, The Indian Express and Yonhap await rights review, and AP plus
-Tier 4–5 (14 sources) remain disabled. Licence status is an operator attestation, not independently
-verified legal proof. Reuters and BBC remain mandatory. Reuters returned HTTP 401
+The active registry has 26 sources. Twenty-three record `rights_status=license_held`; AP, Guardian
+Open Platform and NYT APIs are blocked with empty licence references. Twelve sources are enabled:
+Reuters, BBC, Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian
+Express, TASS, Xinhua and Global Times. Anadolu is retired, Yonhap is deleted, and Tier 4–5 remain
+disabled. Licence status is an operator attestation, not independently verified legal proof.
+Reuters and BBC remain mandatory. Reuters returned HTTP 401
 on 2026-11-24 and is reported as a coverage gap; the dated-sitemap walk and opt-in headful browser
 route are described in [`../docs/01-requirements.md`](../docs/01-requirements.md#reuters-workaround).
 

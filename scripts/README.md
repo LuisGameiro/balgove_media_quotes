@@ -32,7 +32,7 @@ shims for the implementations under `diagnostics/`.
 | `run_all.ps1` | `-Date`, `-SkipCI`, `-LaunchDashboard` | Thin demo wrapper around CI, bootstrap, manual validation, evals when CI is skipped, Dagster materialization and the dashboard launcher |
 | `manual_validate.ps1` | `-Date` required, `-DryRun` | Validate, doctor, fixture run with local inference, then audit |
 | `run_dagster.ps1` | none | Pin `DAGSTER_HOME` to `var/dagster` and start the Dagster UI/daemon |
-| `enable_automation.ps1` | `-EnableSchedules`, `-EnableSensor` | Start existing automation only when both the switch and matching process environment flag are present |
+| `enable_automation.ps1` | `-EnableSchedules`, `-EnableSensor` | Load `.env`, then start the daily schedule and review sensor only when the matching effective flag and switch are present; tier and blob-prune schedules need UI/CLI activation |
 | `blob_prune_scheduled.ps1` | `-Tombstones PATH` required, `-Execute`, `-DryRun` | Plan by default; require `-Execute` for deletion; refuse missing/empty tombstone files |
 | `run_dashboard.ps1` | Streamlit pass-through args | Warn about a missing password, then start Streamlit on `127.0.0.1` |
 

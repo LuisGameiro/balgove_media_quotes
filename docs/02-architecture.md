@@ -49,14 +49,19 @@ Malformed feed XML and per-article failures are disclosed as gaps without aborti
 - **LLM.** `src/media_quotes/ai/llm_live.py` checks pinned snapshots, consults the decision cache, blocks obvious
   instruction overrides and rejects refusal or incomplete output. Live OpenRouter use requires
   Postgres. A failed section inference is disclosed in the digest with a fixed marker and an audit
-  event; quotes and logs are kept.
+  event; quotes and logs are kept. The cache key includes the completion-token cap; refused and
+  incomplete replies stay in memory only. `src/media_quotes/ai/audit_client.py` shares the pinned
+  client and strict JSON parser used by the two opt-in audits.
 - **Database.** `db/engine.py` builds the engine; `db/repository.py` owns writes. Business rows use
-  idempotent upserts. Audit events are replaced per run ID on retry so reruns stay idempotent.
-  Quote text and offsets are immutable.
-- **Multi-host locking.** `src/media_quotes/db/locking.py` serializes artifact writes with a
-  PostgreSQL session advisory lock when `MULTI_HOST=true` and `PERSIST_TO_POSTGRES=true` are set and
-  a shared blob volume is mounted; local manifests stay single-writer. Offline/single-host is a no-op
-  (the default). See [06 — What is left](06-whats-left.md#production-operations).
+  idempotent upserts. Audit events are appended once per unique event fingerprint, so a retry keeps
+  earlier attempts instead of deleting them. Quote text and offsets are immutable. Confirmed
+  obsolescence flags are never downgraded to hidden=false by an older backfill date.
+- **Artifact locking.** `src/media_quotes/db/locking.py` serializes artifact writes with a
+  PostgreSQL session advisory lock whenever `PERSIST_TO_POSTGRES=true`. Offline runs skip that lock,
+  but pipeline publication and blob prune share a file lock under `<OUTPUT_DIR>/artifacts.lock`.
+  The same advisory lock also serialises paid cache misses. Multi-host deployments need a shared
+  blob volume; the legacy `MULTI_HOST` setting is unused. See
+  [06 — What is left](06-whats-left.md#production-operations).
 - **Files.** `src/media_quotes/processing/export.py` uses atomic replace for JSONL, audit and digest artifacts.
 - **Artifact scoping.** Canonical daily paths belong to a complete `live_feed` run with no filter.
   Scoped runs write under `<artifact-root>/runs/<scope>/` and create no canonical digest manifest.
@@ -104,9 +109,11 @@ The current checkout exposes live collection through both the CLI and Dagster:
 
 Closing the Dagster browser tab does not stop the daemon or its schedules. Closing a terminal tab
 does not reliably stop child processes or tasks launched by a background shell/agent service.
-Schedules and the review sensor default to stopped in code and `.env.example`, but a local `.env`
-can override the defaults and Dagster persists running/stopped state. Check **Automation** before
-starting the daemon.
+Schedules and the review sensor always default to stopped in code. `ENABLE_*` values are request
+flags for `enable_automation.ps1`, not default-status overrides. The script loads `.env` before
+checking them and starts only the daily schedule and review sensor when the matching switch is
+supplied. Persisted Dagster state remains authoritative; check **Automation** before starting the
+daemon.
 
 For a UI-managed shutdown, terminate active or queued runs, stop schedules/sensor in **Automation**,
 then press Ctrl+C in the `dagster dev` terminal. Direct CLI jobs must be interrupted in the terminal
@@ -124,7 +131,8 @@ per-session lockout after five failed attempts for 15 minutes.
 checks; format and lint checks; strict `mypy` and `basedpyright`; both synthetic gold-set evaluations;
 pytest with an 85% branch-coverage floor; a package build; and CLI smoke tests.
 The pytest run includes integration tests: they use local Postgres/Neo4j when the `.env` opts in
-and skip otherwise. CI adds gitleaks and `uv lock --check`.
+and skip otherwise. CI also runs dedicated Postgres/Neo4j integration, Windows, and Docker
+build/entrypoint-smoke jobs, plus gitleaks and `uv lock --check`.
 Tests inject HTTP transports and fake LLM clients; unit tests need no network. Use
 `mq preflight` to report optional-service readiness: config analysis first, then Docker/Compose and
 service probes. OpenRouter is checked with a free `/models` request; `--llm-chat-probe` adds one tiny
@@ -145,12 +153,11 @@ to one registered source. `mq audit`, `mq digest`,
   with soft guidance rather than a strict guard.
 - Twelve of 26 active sources are enabled for collection (Reuters, BBC, Guardian, DW, Al Jazeera,
   Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
-  Anadolu is archived only for approved gold-set evaluation, Yonhap is deleted, AP is Tier 5 pending
-  counsel review, and Tier 4–5 (14 sources) remain disabled by operator choice. Route approval is
-  not runtime health.
-  Reuters returned
-  HTTP 401 on 2026-11-24; several other routes are stale or partial. The dated-sitemap walk and
-  opt-in headful Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).
+  Anadolu is archived only for approved gold-set evaluation, Yonhap is deleted, AP, Guardian Open
+  Platform and NYT APIs are blocked with no licence reference, and Tier 4–5 (14 sources) remain
+  disabled by operator choice. Route approval is not runtime health. Reuters returned HTTP 401 on
+  2026-11-24; several other routes are stale or partial. The dated-sitemap walk and opt-in headful
+  Playwright route are implemented; see [01 — Requirements](01-requirements.md#reuters-workaround).
 - Obsolescence proposals need held-out human labels and a proven review SLA.
 - Licence territory is metadata only. PDF extraction is not validated across production routes.
 

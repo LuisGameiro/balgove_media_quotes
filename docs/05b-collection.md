@@ -50,22 +50,23 @@ uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-c
 uv run python -m media_quotes backfill --from 2026-11-18 --to 2026-11-20 --max-cost 50 --source-id bbc --execute --live
 ```
 
-`--from-blobs` ingests downloaded pages instead of fixtures during `--execute`, and `--retry-empty`
-re-enters days previously recorded as empty.
+`--from-blobs` ingests downloaded pages instead of fixtures during `--execute`. `--retry-empty`
+re-enters days previously recorded as empty; `--retry-partial` re-enters days that produced quotes
+but still have disclosed gaps.
 
 `--browser` is an opt-in for the Reuters brute route: discovery and article fetches run in a real
 headful session in Playwright's bundled Chromium (no system Chrome channel) so the site's own
 JavaScript resolves its bot check. Install it once with `uv sync --frozen --all-extras --group render`
 followed by `uv run playwright install chromium` (or `uv run python -m playwright install chromium`).
 It applies only to Reuters; other sources keep the normal T0-gated HTTP path. The full route is
-described in [01 — Requirements](01-requirements.md#reuters-workaround). Use `--retry-empty` to
-re-enter days a previous run recorded as empty:
+described in [01 — Requirements](01-requirements.md#reuters-workaround). Use `--retry-partial` to
+re-enter blocked or incomplete days that a previous run recorded with gaps:
 
 ```bash
 uv sync --frozen --all-extras --group render
 uv run playwright install chromium
 uv run python -m media_quotes backfill --from 2026-10-01 --to 2026-10-02 \
-  --source-id reuters --max-cost 50 --execute --live --browser --retry-empty
+  --source-id reuters --max-cost 50 --execute --live --browser --retry-partial
 ```
 
 Backfill forces local inference by default, so a paid provider in `.env` does not affect it. Use
@@ -104,6 +105,7 @@ ops:
       source_ids: [bbc, reuters]
       browser: true
       retry_empty: true
+      retry_partial: true
       inference: offline
 ```
 
@@ -143,19 +145,20 @@ manifest — not as a coverage gap. Only source-wide discovery breakdowns (host/
 source failed, sitemap budget truncated) fail the batch so an incomplete backfill cannot look
 finished. Set `accept_source_gaps: true` to keep running while those failures stay in the manifest;
 each affected batch reports a `discovery_issues` count in the Dagster metadata. Combine it with
-`retry_empty: true` and rerun the same config later to re-enter days recorded as empty. Set
+`retry_partial: true` and rerun the same config later to re-enter days recorded with gaps; use
+`retry_empty: true` for empty days. Set
 `execute: false` for a network-free plan first with the same command. See
 [03 — Sources](03-sources.md#collection-strategy-at-a-glance) for why BBC uses RSS + an archive index
 and Reuters uses a browser-driven dated sitemap walk.
 
 `execute: false` is the default: it logs the batch plan and an estimate, makes no network calls and
 does not need `max_cost`. `start`/`end` default to `BACKFILL_START` and the report date; an empty
-`source_ids` means all usable sources. `inference: env` only helps when the configured provider is
-local and the optional modes are off — a paid provider still needs the CLI's
-`--allow-paid --max-calls`, which this asset does not expose, so the asset fails closed on it.
-Batches run sequentially and the `work=archive_backfill` tag in `var/dagster/dagster.yaml` caps the
-job at one run at a time. `retry_empty` means the same as on the CLI and the 365-day cap still
-applies. A batch with `skipped` days fails the asset so an incomplete range cannot look finished;
+`source_ids` means all usable sources. `inference: env` keeps the configured provider but does not
+authorise paid calls by itself. Set `allow_paid: true` and a positive `max_calls` to permit paid
+inference with a hard call cap; without both, the asset fails closed on a paid provider. Batches run
+sequentially and the `work=archive_backfill` tag in `var/dagster/dagster.yaml` caps the job at one
+run at a time. `retry_empty` and `retry_partial` mean the same as on the CLI, and the 365-day cap
+still applies. A batch with `skipped` days fails the asset so an incomplete range cannot look finished;
 Dagster's one retry re-enters the range and completed batches are no-ops.
 
 ## Scaling sources and topics
@@ -167,8 +170,8 @@ Dagster's one retry re-enters the range and completed batches are no-ops.
 - Reads stay bounded by the route's `max_articles_per_day`, `archive_article_limit`, the shared
   token bucket, `archive_fetch_concurrency` and the Dagster tag limit; paid inference stays opt-in
   with `max_calls`.
-- Re-run to resume: completed batches are no-ops and `retry_empty` only re-enters empty days. Never
-  delete a manifest to force a replay.
+- Re-run to resume: completed batches are no-ops. `retry_empty` re-enters empty days and
+  `retry_partial` re-enters days with disclosed gaps. Never delete a manifest to force a replay.
 - The T0 gate, quote word/attribution limits and coverage-gap disclosure still decide correctness;
   fixture records are never promoted to live evidence.
 

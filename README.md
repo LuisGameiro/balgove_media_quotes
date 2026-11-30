@@ -15,8 +15,8 @@ repeatable report offline.
 ## Quick start
 
 You need Git and [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs
-Python 3.12 for you. Docker runs the local Postgres, OTLP collector and optional Neo4j; start
-Docker Desktop before the service-backed commands.
+Python 3.12 for you. Docker runs the local Postgres and optional Neo4j. Start Docker Desktop before
+the service-backed commands.
 
 ```bash
 uv python install 3.12
@@ -61,10 +61,10 @@ Scoped runs (`--tier`, `--from-blobs`, `live_feed`, `manual_sample`) write under
 
 - **Deterministic core.** Discovery, topic relevance, extraction, exact-span verification, section
   assignment and deduplication are rules, not prompts. See [02 — Architecture](docs/02-architecture.md).
-- **Rights before retrieval.** All 26 active registered sources carry a licence reference; all 12
-  Tier 1–3 sources are enabled. Anadolu is archived only for approved gold-set evaluation, Yonhap is
-  deleted, AP is Tier 5 pending counsel review, and Tier 4–5 (14 sources) remain disabled. The T0
-  gate runs at the HTTP boundary. See [03 — Sources and rights](docs/03-sources.md).
+- **Rights before retrieval.** 23 of 26 active registered sources carry a licence reference; AP,
+  Guardian Open Platform and NYT APIs are blocked as unlicensed with no licence reference. All 12
+  Tier 1–3 sources are enabled. Anadolu is archived only for approved gold-set evaluation and Yonhap
+  is deleted. The T0 gate runs at the HTTP boundary. See [03 — Sources and rights](docs/03-sources.md).
 - **Provenance travels with the data.** `fixture`, `live_feed` and `manual_sample` tag
   articles, quotes, exports, digests and review queues; fixtures are never promoted to live evidence.
 - **Auditable by construction.** Content hashes, character offsets, audit events replaced per run on
@@ -127,21 +127,31 @@ For centralized run history, concurrency and cancellation, start the local UI an
 Then materialize `daily_quotes_digest` or `archive_backfill` from **Assets** in the UI. UI launches
 are submitted to the Dagster daemon; **Runs** is the control surface for logs and termination.
 
+The Streamlit dashboard has a read-only **Dagster** tab showing active runs, schedule/sensor status
+and recent run history. Its controls are disabled by default; set
+`DASHBOARD_ALLOW_DAGSTER_MUTATIONS=true` and keep the Dagster webserver running to enable
+terminate and start/stop buttons. Each action needs a typed run id or automation name and is
+appended to `var/output/audit/dashboard-actions.jsonl`. There is no "run now" button; live runs and
+backfills stay in the Dagster UI.
+
 `var/backfill.yaml` is a gitignored local file and may differ from documentation examples. Keep
 `execute: false` for a network-free plan and set it to `true` only for an intentional run. The
-config needs `max_cost`, a `start`/`end` range and a `source_ids` list; `retry_empty: true` re-enters
-days recorded as empty and `browser: true` enables the Reuters headful session in Playwright's
-bundled Chromium (no system Chrome channel). Set that up once with
+config needs `max_cost`, a `start`/`end` range and a `source_ids` list. `retry_empty: true` re-enters
+days recorded as empty; `retry_partial: true` re-enters days with disclosed gaps. `browser: true`
+enables the Reuters headful session in Playwright's bundled Chromium (no system Chrome channel). Set that up once with
 `uv sync --frozen --all-extras --group render` followed by `uv run playwright install chromium`.
 See [05b — Collection](docs/05b-collection.md#dagster-batch-backfill) for the full YAML and caveats.
 
 Without `--live`, `--execute` only replays local fixture/blob pages; registered archives need
 `--live`. `--max-cost` checks a flat local estimate; it does not cap provider spend.
 
-Schedules and the review sensor default to stopped in code and `.env.example`. A local `.env` can
-override those defaults, and Dagster persists running/stopped state, so check **Automation** before
-starting the daemon. Follow [Dagster automation](docs/05d-operations.md#dagster-automation) to start
-existing automation explicitly; `enable_automation.ps1` does not read `.env` for you.
+Schedules and the review sensor always default to stopped in code. `ENABLE_*` flags do not change
+that default; they are request flags for `enable_automation.ps1`. The script loads `.env` before
+checking them, so `.env` values can replace exported process values. It starts only
+`daily_digest_schedule` and `review_queue_sla_sensor` when the matching switch is supplied; start
+tier and blob-prune schedules in **Automation** or the CLI. Persisted Dagster state is authoritative,
+so check `mq dagster` and **Automation** before starting the daemon. See
+[Dagster automation](docs/05d-operations.md#dagster-automation).
 
 Live collection is not yet Dagster-only: direct CLI live commands and in-process materialization
 remain available. The migration to a UI-only live control plane is tracked in
@@ -162,6 +172,14 @@ PERSIST_TO_POSTGRES=true
 Models can write section summaries and optional translation, judge or obsolescence suggestions.
 They never choose quotes, verify them or bypass the source gate. See
 [Configuration](docs/05-command-reference.md#configuration) for every setting.
+
+Paid calls are metered. The cache key includes the model, prompt, schema, input and completion-token
+cap, so changing `OPENROUTER_MAX_COMPLETION_TOKENS` cannot reuse a stale answer. Refused or
+incomplete replies are held in memory for the life of that client, not written to Postgres:
+a later run can retry them, and one bad reply cannot poison a key forever. With persistence on,
+the cache miss, provider call and cache write share the Postgres advisory lock, so concurrent
+CLI and Dagster jobs cannot bill twice for one decision. Audit and preflight chat probes use the
+same call meter as backfill; `--max-cost` is still an estimate, not a dollar cap.
 
 ## Status, honestly
 

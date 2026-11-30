@@ -95,3 +95,16 @@ the closing statement in both cases. Same-date pairing alone is not supersession
 The live queue now records both rejections with reason code `not-superseded`. Before RV-10 expands
 `obsolete_quote_ids`, reconcile any future candidates to canonical IDs and obtain human labels; do
 not invent labels or lower the 0.90 obsolete-precision threshold.
+
+## Expansion review procedure
+
+1. Freeze the three approved IDs and the current gold-set version.
+2. Reconcile each candidate by canonical ID, article URL, exact quote text and span. Put unmatched,
+   duplicate and ambiguous cases in a separate exception list; do not guess.
+3. Build a review packet with the older and newer quotes, publication dates, article links, surrounding
+   context and an empty verdict field.
+4. Have two reviewers label independently. A later quote must explicitly change or replace the earlier
+   status or position; same date, same interview or related subject is not enough.
+5. Adjudicate disagreements and record reviewer, date, verdict and reason. Only then add the approved
+   IDs to a new held-out gold-set version.
+6. Re-run the full evaluation and keep every existing threshold, including obsolete precision ≥0.90.

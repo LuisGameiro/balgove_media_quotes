@@ -52,6 +52,12 @@ uv run python -m media_quotes maintenance review --action decide --quote-id Q-20
 Proposals need held-out human labels and a proven 24-hour SLA before production thresholds. The
 review SLA sensor is off by default; see [05d — Operations](05d-operations.md#dagster-automation).
 
+A daily run re-reads review flags under the queue lock immediately before persistence, so a verdict
+made during digest rendering is not overwritten. If `review --action decide` wrote the queue file
+but its Postgres write failed, repeating the same decision repairs the database instead of raising.
+Backfilling an older report date never turns a confirmed, hidden quote back on: the hold is checked
+against the real clock and an existing hidden flag is never downgraded.
+
 ## Retention
 
 `maintenance retention` prints the observed-month retention and lock-readiness plan. It is a report, not a
@@ -97,7 +103,8 @@ uv run python -m media_quotes maintenance prune --tombstones var/tombstones.json
 ```
 
 `--execute` also refuses an empty manifest, a missing Postgres reference verification, or a nonzero
-maintenance exit.
+maintenance exit. Offline runs use the shared `<OUTPUT_DIR>/artifacts.lock` file lock instead of the
+Postgres advisory lock, so a concurrent fixture replay cannot read a blob being removed.
 
 Two Dagster schedules exist but are **STOPPED by default** and are not started by
 `enable_automation.ps1`: `daily_blob_prune_plan_schedule` at 04:30 UTC (plan only) and
@@ -119,11 +126,11 @@ uv run python -m media_quotes maintenance purge-fixtures --execute
 ```
 
 The plan counts rows before anything is deleted and reports Postgres/Neo4j availability in the same
-JSON report. If Postgres is unavailable the plan still prints, but `--execute` fails. When Neo4j sync
-is enabled, the graph count and delete run before the Postgres delete; an unavailable graph aborts
-the purge before authoritative rows are removed. Neo4j nodes are only matched using fixture quote
-ids read from Postgres; without that list no graph work is required. Because the purge cannot be
-undone, take a backup before running `--execute`.
+JSON report. If Postgres is unavailable the plan still prints, but `--execute` fails. Postgres is
+authoritative and is committed first; graph nodes are deleted afterwards using fixture quote ids
+read from Postgres. A graph failure is reported as a partial failure and can be repaired by a later
+graph sync; it no longer leaves the database claiming rows already removed from the graph. Because
+the purge cannot be undone, take a backup before running `--execute`.
 
 ## Graph
 
@@ -132,12 +139,12 @@ The graph is an optional, derived Neo4j projection; Postgres stays authoritative
 instance). With sync enabled a projection failure fails the Dagster asset; with sync disabled no
 projection is attempted.
 
-Postgres sync excludes fixture-stamped quotes by default. Fixture exports can still be projected
-explicitly for offline work; all Quote nodes carry `provenance`, and analytical queries and
-GraphRAG context packs exclude fixtures. `mq graph sync --include-fixtures` is required to allow
-fixture records in a Postgres sync. `graph status` reports the latest non-fixture projection scope
-with its run id, counts, skipped fixtures, and errors; old singleton metadata is ignored and removed
-on the next sync. Each MERGE batch is one managed write transaction.
+Postgres and JSONL sync exclude fixture-stamped quotes by default. Fixture exports can still be
+projected explicitly for offline work; all Quote nodes carry `provenance`, and analytical queries
+and GraphRAG context packs exclude fixtures. `mq graph sync --include-fixtures` is required to allow
+fixture records from either Postgres or a local JSONL export. `graph status` reports the latest
+non-fixture projection scope with its run id, counts, skipped fixtures, and errors; old singleton
+metadata is ignored and removed on the next sync. Each MERGE batch is one managed write transaction.
 
 ```bash
 uv sync --frozen --all-extras

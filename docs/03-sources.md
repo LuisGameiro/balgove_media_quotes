@@ -10,21 +10,22 @@ what live access actually does. Approval and runtime health are separate facts.
 and `mq bootstrap` syncs the configs into Postgres. Route `path_prefixes` and
 `max_articles_per_day` are JSON-only settings for brute routes and are not mirrored to CSV.
 
-The active registry has **26 sources**. Twenty-five record `rights_status=license_held`; AP is
-`pending_counsel_review`. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
+The active registry has **26 sources**. Twenty-three record `rights_status=license_held`; AP,
+Guardian Open Platform and NYT APIs are `blocked` with empty licence references by operator decision
+on 2026-11-29. Twelve sources are enabled (Reuters, BBC, Guardian, DW, Al Jazeera,
 Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS, Xinhua and Global Times).
 Anadolu is retired from active collection and archived only for approved gold-set evaluation;
-Yonhap is deleted. AP is Tier 5 with its route disabled, and Tier 4 (3 sources) remains disabled.
-The grant scope is operator-attested; this checkout cannot verify the legal grants. Reuters and BBC
-still mark translation rights as unconfirmed. Of 28 route rows, 27 are approved; AP's route is
-disabled pending review. Approval is separate from runtime health.
-Counts are current as of 2026-11-28; route-health observations remain point-in-time evidence.
+Yonhap is deleted. Tier 4 (3 sources) remains disabled. The grant scope is operator-attested; this
+checkout cannot verify the legal grants. Reuters and BBC still mark translation rights as
+unconfirmed. Of 28 route rows, 25 are approved; AP, Guardian Open Platform and NYT API routes are
+disabled. Approval is separate from runtime health.
+Counts are current as of 2026-11-29; route-health observations remain point-in-time evidence.
 
 Operator first-hand sign-off was recorded on 2026-11-28 for the 12 enabled sources: Reuters, BBC,
 Guardian, DW, Al Jazeera, Interfax-Ukraine, Kyiv Independent, The Hindu, The Indian Express, TASS,
 Xinhua and Global Times. TASS, Xinhua and Global Times remain `claim_only=true`; sign-off permits
-their material as labelled perspective, never as established fact. AP remains pending counsel
-review and is not signed off.
+their material as labelled perspective, never as established fact. AP was blocked as unlicensed on
+2026-11-29 and is not signed off.
 
 Tiers are **category labels**, not priority or cadence. The mapping is:
 
@@ -97,20 +98,23 @@ that gap is disclosed rather than hidden.
   the DataDome challenge, so add `--browser`. It runs Playwright's bundled Chromium (no system Chrome
   channel); install once with `uv sync --frozen --all-extras --group render` followed by
   `uv run playwright install chromium` (or `uv run python -m playwright install chromium`).
-  Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_empty: true`); see
+  Run via CLI or the Dagster `archive_backfill` asset (`browser: true`, `retry_partial: true`); see
   [05b — Collection](05b-collection.md#dagster-batch-backfill). Blocked pages stay in the manifest
   as gaps; only source-wide discovery breakdowns fail a batch.
 
 ### Other sources and languages
 
-Most Tier 2 and 3 sources are **enabled**. AP remains Tier 5 and awaits counsel review. Anadolu is
+Most Tier 2 and 3 sources are **enabled**. AP remains Tier 5 and is blocked as unlicensed. Anadolu is
 retired from active collection; Yonhap is deleted. Tier 4 remains disabled by operator choice.
 Several enabled sources have live-verified routes (Guardian, DW, Al Jazeera, Interfax-Ukraine and
 Global Times); Xinhua still has a known access gap. To enable another source after rights review:
 set `enabled: true` and an approved route in `data/sources/<id>.json`, run
 `mq sources --action sync-csv` and `mq doctor`, probe with
 `mq sources --action probe --source-id <id> --live`, then canary a two- or three-day backfill before
-widening the range. Approval and runtime health are separate facts; a probe grants no rights.
+widening the range. Approval and runtime health are separate facts; a probe grants no rights. Indian Express now
+prefers its official world-section RSS over the fast-rotating homepage feed: a 2026-11-30 live
+check found dated Ukraine entries on the world feed that the homepage feed had already dropped,
+which explains the source's zero-discovery canary gap.
 
 `language`, `requires_translation` and each route's `translation_rights_confirmed` carry the
 language policy. `TRANSLATION_MODE` is `off`, `detect_only` or `translate`; `translate` requires a
@@ -172,8 +176,8 @@ flags travel with every quote.
 
 `mq sources --action add` creates a disabled, pending-review config. `add --probe --live` and
 `probe --source-id <id> --live` run bounded admission checks for robots/terms and route reachability;
-they grant no rights and enable nothing. `sources --action backfill --source-id <id>` needs a usable
-source and a positive `--max-cost`.
+they grant no rights and enable nothing. A probe with no feed URL or no sample article now fails
+closed: robots.txt evidence alone cannot set `admission_ready`. `sources --action backfill --source-id <id>` needs a usable source and a positive `--max-cost`.
 
 Human review still covers rights, access mode, canonical URLs, publication dates, bylines, archive
 depth to 2026-10-01 and first-hand reporting. Legacy approved configs default to

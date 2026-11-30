@@ -37,13 +37,14 @@ on a database role with extension privileges:
 CREATE EXTENSION IF NOT EXISTS pgstattuple;
 ```
 
-### Multi-host writes
+### Artifact writes and locking
 
-`MULTI_HOST=true` opts into distributed safety: it requires `PERSIST_TO_POSTGRES=true` and a shared
-blob volume mounted on every host. Artifact writes then take a PostgreSQL session advisory lock from
-`src/media_quotes/db/locking.py`, so two hosts cannot overwrite the same canonical artifacts; local
-backfill manifests remain single-writer and are not a distributed queue. The default `false` is a
-no-op for offline and single-host runs. See [06 — What is left](06-whats-left.md#production-operations).
+`PERSIST_TO_POSTGRES=true` enables a PostgreSQL session advisory lock in
+`src/media_quotes/db/locking.py`; offline runs are a no-op. The lock waits for the current holder,
+so persistent runs cannot overwrite the same canonical artifacts concurrently. Multi-host
+deployments also need a shared blob volume, and local backfill manifests remain single-writer rather
+than a distributed queue. The legacy `MULTI_HOST` setting is currently unused. See
+[06 — What is left](06-whats-left.md#production-operations).
 
 ### Backup and restore rehearsal
 
@@ -64,15 +65,41 @@ expected quarantine. `restore-drill` without `--from-db` only compares derived e
 The quarterly runner is `scripts/ops/quarterly_restore_rehearsal.py`. It selects the newest non-empty
 canonical export with passing audit gates, creates a uniquely named scratch database, runs the
 guarded rehearsal, drops only that generated database, cleans successful-run artifacts, and writes
-secret-free evidence under `var/output/audit/restore-rehearsals/`. Register the Windows task with:
+secret-free evidence under `var/output/audit/restore-rehearsals/`.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\ops\schedule_restore_rehearsal.ps1
-```
+Do not leave this task on a developer workstation. The local Windows task was intentionally removed;
+production registration belongs to the production host owner.
 
-The task runs at 02:00 on 01 Jan/Apr/Jul/Oct as the current interactive Windows user; when registered,
-the next local run is 2027-01-01. An unattended server needs a dedicated service-account principal.
-Use `-Unregister` to remove it. See [05c — Governance](05c-governance.md#restore-drill).
+### Production registration runbook
+
+1. Use a dedicated service account with **Log on as a batch job** rights. Do not use a personal or
+   administrator account.
+2. Grant the database role only the rights needed to create and drop scratch databases. It does not
+   need superuser.
+3. Install the source checkout, project virtualenv, Docker or matching PostgreSQL 16 client tools,
+   and a production `.env` with `DATABASE_URL` and the intended `OUTPUT_DIR` on the production host.
+4. Register the task on that host with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Program | `<repo>\.venv\Scripts\python.exe` |
+| Arguments | `"<repo>\scripts\ops\quarterly_restore_rehearsal.py"` |
+| Start in | `<repo>` |
+| Run as | Dedicated service account |
+| Run whether user is logged on or not | Enabled |
+| Highest privileges | Disabled |
+| Trigger | 02:00 UTC on 01 Jan/Apr/Jul/Oct |
+| If the task is already running | Do not start a new instance |
+
+`schedule_restore_rehearsal.ps1` remains a convenience for an interactive Windows session; it does
+not provision a production service-account principal. On Linux, use a systemd service for the same
+Python command and a timer with `OnCalendar=*-01-01 02:00:00 UTC` plus the Apr/Jul/Oct equivalents.
+
+Before accepting the schedule, run the command once as the service account. Confirm exit code 0,
+a new evidence JSON under `var/output/audit/restore-rehearsals/`, no leftover `mq_restore_*` database,
+and no temporary dump or scratch artifact directory. Record the task name, service-account owner,
+next run and evidence path in the operations register. See
+[05c — Governance](05c-governance.md#restore-drill).
 
 ### Dagster automation
 
@@ -111,18 +138,25 @@ uv sync --frozen --all-extras
 .\scripts\ops\run_dagster.ps1
 ```
 
+The Streamlit dashboard's Dagster tab reads the same instance state: active runs, automation status
+and recent runs. Its controls stay disabled unless `DASHBOARD_ALLOW_DAGSTER_MUTATIONS=true` and the
+Dagster webserver is reachable. Terminating a run or toggling automation requires typing the run id
+or automation name; every action is appended to `<OUTPUT_DIR>/audit/dashboard-actions.jsonl`.
+The tab never launches runs; live collection and backfills remain Dagster UI actions.
+
 `run_dagster.ps1` sets an absolute `DAGSTER_HOME` and starts both the webserver and daemon.
-`enable_automation.ps1` reads **process environment variables**, not `.env`. Export the flags in the
-same shell before running it:
+`enable_automation.ps1` loads `.env` into the process before checking the `ENABLE_*` flags, so `.env`
+values can replace exported process values. Set the desired flags in `.env` and confirm the
+effective values with `mq dagster`:
 
 ```powershell
-$env:ENABLE_TIER1_SCHEDULES = 'true'
-$env:ENABLE_REVIEW_SLA_SENSOR = 'true'
 .\scripts\ops\enable_automation.ps1 -EnableSchedules -EnableSensor
 ```
 
-The script still requires the explicit `-EnableSchedules` and/or `-EnableSensor` switches. For a
-from-zero walkthrough, see [05e — Dagster guide](05e-dagster-guide.md).
+The script still requires the explicit `-EnableSchedules` and/or `-EnableSensor` switches. It starts
+only `daily_digest_schedule` and `review_queue_sla_sensor`; start tier and blob-prune schedules in
+**Automation** or with the Dagster CLI. For a from-zero walkthrough, see
+[05e — Dagster guide](05e-dagster-guide.md).
 
 On an SLA breach the sensor logs at ERROR, writes `var/output/audit/sla-alerts.json` with the
 overdue quote IDs, and includes that path in its Dagster skip reason. The alert is emitted only
@@ -178,35 +212,20 @@ was not approved. See [06 — What is left](06-whats-left.md).
 started by Compose. The daemon is built from the root `Dockerfile`, sets `DAGSTER_HOME=/var/dagster`
 and reads Postgres-backed instance storage through the required `DAGSTER_DATABASE_URL`. It mounts
 `./var/dagster:/var/dagster` for instance state and `./var/output:/app/var/output` for shared
-artifacts, and sets `PERSIST_TO_POSTGRES=true` and `MULTI_HOST=true`.
+artifacts, and sets `PERSIST_TO_POSTGRES=true` plus the legacy `MULTI_HOST=true` value, which is
+currently unused.
 
 Run **one daemon per `DAGSTER_DATABASE_URL`**. Do not run a host `dagster dev` (which starts its own
 webserver and daemon) against the same instance database as the Compose daemon: two schedulers would
 double-fire automation and race the same runs. Use `dagster dev` for development or the Compose
 daemon for a deployed instance, never both on one database. Set `POSTGRES_PASSWORD` in `.env`
-before `docker compose up -d --wait`; Compose injects
-`postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres:5432/dagster` for its own service network.
-Host-run Dagster still uses `DAGSTER_DATABASE_URL` from `.env`. A deployment that uses an external
-Dagster database must override the service environment explicitly. For Compose, choose a
-`POSTGRES_PASSWORD` without URI-reserved characters because the service URL interpolates it raw;
-for a host-written `DAGSTER_DATABASE_URL`, percent-encode reserved characters. The init SQL creates
-`dagster` only on a new `pgdata` volume; create it manually when upgrading an existing volume.
-
-## Tracing and OTLP
-
-The app sends traces to the Compose `otel-collector` at
-`OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318/v1/traces`. The collector forwards them to a
-managed backend through its `otlphttp/managed` exporter, not to local-only debug output. Its settings
-are collector-side variables, not Python `Settings`: `OTELCOL_EXPORTER_OTLP_ENDPOINT` is the managed
-**base URL with no `/v1/traces` suffix** (the exporter appends it), and
-`OTELCOL_EXPORTER_OTLP_TOKEN` is a bearer token; empty sends an empty Authorization header, so remove the `headers` block for an unauthenticated endpoint.
-Both are documented in `.env.otel.example`; for Compose, **merge those values into the collector's
-environment (the repo `.env` loaded by `docker-compose.yml`)**. They are deliberately absent from
-`.env.example` because CI's env-sync check only accepts `Settings` keys.
-
-Minimal spans exist for the daily pipeline and the historical backfill. Managed OTLP deployment is
-deferred by operator decision on 2026-11-28; no endpoint/token is required unless that decision is
-reversed. See [06 — What is left](06-whats-left.md#production-operations).
+before `docker compose up -d --wait`. The image entrypoint builds
+`postgresql://<POSTGRES_USER>:<POSTGRES_PASSWORD>@postgres:5432/dagster` for its own service network
+and percent-encodes reserved characters in the user and password. Host-run Dagster still uses
+`DAGSTER_DATABASE_URL` from `.env`; percent-encode reserved characters in a host-written URL. A
+deployment that uses an external Dagster database must override the service environment explicitly.
+The init SQL creates `dagster` only on a new `pgdata` volume; create it manually when upgrading an
+existing volume.
 
 ## Dashboard
 

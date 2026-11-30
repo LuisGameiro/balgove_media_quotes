@@ -10,9 +10,10 @@ work below should not silently resolve them.
 
 ### FR-2.2 — daily source checks
 
-- Enable the daily and six-hour Tier-1 Dagster schedules deliberately in the target environment:
-  export the process flags and use `-EnableSchedules` or start them in the UI; check persisted
-  state first. See [Dagster automation](05d-operations.md#dagster-automation).
+- Start `daily_digest_schedule` deliberately with `enable_automation.ps1 -EnableSchedules` after
+  setting the effective `.env` flag. Start `tier1_six_hourly_schedule` separately in **Automation** or
+  with the Dagster CLI; the script does not start tier schedules. Check persisted state first. See
+  [Dagster automation](05d-operations.md#dagster-automation).
 - RV-21 is confirmed: the authorized manual Tier-1 partition `2026-11-28` returned `partial`, disclosed
   Reuters `no_daily_feed` and BBC `official_feed` gaps, produced a digest and passed all six asset
   checks. The single control plane is live with schedules/sensor running. Continue recording failures
@@ -22,7 +23,7 @@ work below should not silently resolve them.
   Playwright browser route collected real Reuters quotes in a live run, but DataDome still blocks
   some article pages intermittently and the strict topic gate rejects many fetched articles. Supply
   a licensed Reuters endpoint or authorised samples for fully reliable coverage.
-- Clear AP's 401 and complete its rights review before enabling it; provide a Guardian API key and licensed NYT full-text route.
+- AP, Guardian Open Platform and NYT APIs were blocked as unlicensed on 2026-11-29; leave them disabled with no licence reference until counsel/route evidence changes. Guardian RSS and NYT public RSS remain metadata-only and are not quote sources.
 - Twelve Tier 1–3 sources are enabled. AP remains Tier 5 and Tier 4 remains disabled. Anadolu is
   retired from active collection and archived only for approved gold-set evaluation; Yonhap is
   deleted. The historical 2026-11-27..28 canary produced 20 quotes from 334 discovered / 328 fetched
@@ -48,15 +49,17 @@ work below should not silently resolve them.
 
 ### FR-2.3 — live collection and backfill
 
-- Operator sign-off for the completed 57-day both-source backfill is still deferred. The evidence
-  remains in `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`: 1,200 quotes, 429 gaps
-  and zero fatal discovery issues.
+- Operator sign-off was recorded on 2026-11-29: the completed 57-day both-source backfill is
+  accepted as coverage and provenance evidence with its 429 gaps disclosed. The evidence remains
+  in `var/output/audit/backfill-audit-2026-10-01-2026-11-26.md`: 1,200 quotes and zero fatal
+  discovery issues. This is not proof of production completeness; estimator accuracy and Q-4
+  remain open.
 - The estimator now calibrates `expected_cache_hit_rate` from the prior identical run's paid calls.
-  Re-run a metered window to confirm the ±20% target with the direct counters.
+  Operator decided 2026-11-29 to use the existing 2026-11-27 metered evidence; the ±20% target remains open.
 - `CallMeter` now reports attempted calls, billed calls, cache hits and duplicate billed calls in
   backfill manifests, replacing the earlier indirect duplicate-call evidence.
 - Human first-hand sign-off is recorded for all 12 enabled sources. TASS, Xinhua and Global Times
-  remain claim-only; AP is not signed off while counsel review is pending.
+  remain claim-only; AP is blocked as unlicensed and is not signed off.
 
 ### FR-2.3b — Dagster-only live control plane
 
@@ -84,8 +87,8 @@ while offline fixture/blob runs remain available from the CLI.
 ### FR-2.4 — digest fidelity
 
 - Enable the review SLA sensor deliberately (export the process flag and use `-EnableSensor`, or
-  start it in the UI; [how](05d-operations.md#dagster-automation)). The sensor is running and its
-  alert path is tested; a live 24-hour breach drill remains an operational rehearsal.
+  start it in the UI; [how](05d-operations.md#dagster-automation)). The sensor is running; the
+  24-hour breach path passed its drill on 2026-11-29 via the two orchestration sensor tests.
 - Expand the three confirmed obsolete labels into a larger held-out set. The RV-10 review is
   complete for all five flags: the operator rejected both same-interview false positives, and the
   three confirmed labels remain unchanged. Canonical-ID reconciliation and more human labels are
@@ -107,44 +110,42 @@ while offline fixture/blob runs remain available from the CLI.
   reachability is required by the operator; the internal root is not publicly trusted.
 - The dashboard mode label now follows the selected audit's `provenance` and `source_mode`, not only
   the Postgres provider configuration.
-- `quote_html` is not captured for text-only live extraction; the formatting gap is documented and
-  remains open.
-- Confirm whether pending obsolescence proposals should persist with `is_obsolete=false` before
-  human sign-off.
-- Measure cleaning, relevance and metadata accuracy on real mandatory-source articles.
-- Run a live load test with no transaction over 60 seconds.
+- `quote_html` is not captured for text-only live extraction. Operator accepted the documented gap
+  on 2026-11-29; no code capture is planned for this extraction path.
+- Pending obsolescence proposals are kept with `is_obsolete=false` and excluded from publication
+  until a human verdict (decision recorded 2026-11-29).
+- Existing `live-feed-v3` accuracy evidence and the 60-second staging load test are recorded. The
+  real-source sample, reviewers (Manuel and Luis), adjudicator (Gameiro) and sealed final split are
+  approved; the human labels are still pending (RV-15/Q-4).
 - Cold-partition detachment and tombstone-hash restore tests exist. The database-backed
-  `restore-drill --from-db` path and quarterly rehearsal runner are implemented; register the
-  production service-account task and retain each run's evidence.
+  `restore-drill --from-db` path and quarterly runner are implemented; production service-account
+  registration is documented in [05d — Operations](05d-operations.md#production-registration-runbook)
+  and is intentionally not registered on this local host.
 
 ### Production operations
 
 - `scripts/ops/backup_restore_rehearsal.ps1` performs a real scratch `pg_dump`/`pg_restore` with
   empty-DB and production-URL guards, then bootstraps, doctors, verifies restored records with
   `restore-drill --from-db`, and re-verifies isolated scratch artifacts. Operator evidence records a
-  successful 2026-11-28 Postgres 16 rehearsal. `quarterly_restore_rehearsal.py` and
-  `schedule_restore_rehearsal.ps1` implement the approved quarterly cadence; operator evidence records
-  the local task registered for 2027-01-01. A production host still needs its own service-account task
-  (RV-16).
-- Managed OTLP deployment is **deferred by operator decision** on 2026-11-28. The collector config
-  and minimal pipeline/backfill spans remain implemented, but no endpoint/token is required unless
-  the deferral is reversed (RV-17).
+  successful 2026-11-28 Postgres 16 rehearsal. `quarterly_restore_rehearsal.py` implements the
+  approved quarterly cadence. The local task was removed; the production service-account procedure
+  is documented for the production host owner (RV-16).
 - `docker-compose.yml` runs one `dagster-daemon` (no webserver or run worker) with Postgres-backed
   `DAGSTER_DATABASE_URL` and shared `var/dagster` and `var/output` mounts. Run one daemon per
   instance database; do not run a host `dagster dev` against the same database.
-- `MULTI_HOST=true` with `PERSIST_TO_POSTGRES=true` and a shared blob volume enables Postgres
-  advisory locks that serialize artifact writes; local manifests stay single-writer and offline
-  single-host use is a no-op. The design is approved and implemented, but multi-host production
-  enablement is gated (RV-18).
+- `PERSIST_TO_POSTGRES=true` enables Postgres advisory locks that serialize artifact writes;
+  offline runs are a no-op. Multi-host deployments also need a shared blob volume, while local
+  manifests stay single-writer. The legacy `MULTI_HOST` setting is unused. Production multi-host
+  enablement remains gated (RV-18).
 - Browser setup uses Playwright's bundled Chromium: `uv sync --frozen --all-extras --group render`
   then `uv run playwright install chromium` (no system Chrome channel). The bounded 2026-11-28
   Reuters sample used that route: 6 URLs discovered, 0 fetched, 0 quotes; article pages returned 401
   and two sitemap parts returned 404. No recurring Reuters schedule was created.
-- `daily_blob_prune_plan_schedule` (04:30 UTC) and `weekly_blob_prune_execute_schedule` (Monday
-  05:00 UTC) exist but are STOPPED and are not started by `enable_automation.ps1`. Both read
-  `<OUTPUT_DIR>/tombstones.json`; execution refuses an empty manifest, a missing Postgres reference
-  verification, or a nonzero maintenance exit. Starting the delete schedule awaits a reviewed
-  manifest (RV-19).
+- `daily_blob_prune_plan_schedule` (04:30 UTC) is RUNNING with an empty reviewed
+  `<OUTPUT_DIR>/tombstones.json`; it reports plan-only results. `weekly_blob_prune_execute_schedule`
+  (Monday 05:00 UTC) remains STOPPED and is not started by `enable_automation.ps1`. Execution refuses
+  an empty manifest, a missing Postgres reference verification, or a nonzero maintenance exit.
+  Starting the delete schedule awaits a real reviewed manifest (RV-19).
 
 ## Completed
 
@@ -187,13 +188,14 @@ while offline fixture/blob runs remain available from the CLI.
 - RV-21 confirmed by the authorized manual Tier-1 partition: zero relevant quotes degraded to
   `partial` with disclosed gaps and a digest, and every asset check passed. Archive/backfill remains
   fail-closed.
-- Full repository gate passes: 1,931 tests, 91.82% coverage, build, smoke, requirements, static
+- Full repository gate passes: 2,001 tests, 90.58% coverage, build, smoke, requirements, static
   checks and both synthetic evaluations.
 - One-day Reuters brute-force sample executed: 6 URLs discovered, 0 fetched, 0 quotes; article
   pages returned HTTP 401 and two sitemap parts returned 404.
 - Real Postgres 16 scratch restore rehearsal passed: bootstrap, doctor, database-backed
   restore-drill and reverify; 7 records repaired and 1 expected quarantine. The schema now permits
-  `quarantined`, and operator evidence records the quarterly task active for 2027-01-01.
-- Caddy HTTPS staging passed for the dashboard root and health endpoint.
+  `quarantined`; production scheduling is documented and no local task remains registered.
+- Local dashboard HTTPS is active at `https://dashboard.localhost:8443`; the root and health endpoint
+  return 200 through Caddy internal TLS.
 - 60-second staging load test passed with 10 readers: zero errors, HTTPS p95 125 ms, Postgres
   read p95 406 ms, and no increase in idle transactions.
